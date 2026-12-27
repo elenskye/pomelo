@@ -1,7 +1,6 @@
 // 见字如面 in the browser mock (`?mock`): made-up articles and the same rules as modules/articles.rs, simplified
 // (titles from the first line with words, tags outside code, the six lists, the trash, locking with 芝麻开门 open,
 // [[links]] by title). mockIpc wraps the writes in its undo and keeps `ar` in its snapshots.
-import { fileNamed } from "@/shared/attachments/api";
 
 type Args = Record<string, unknown>;
 type FileInfo = { id: number; name: string; kind: "image" | "file"; bytes: number; missing: boolean };
@@ -151,23 +150,6 @@ function put(r: ARow, content: string) {
   r.content = content;
   r.title = titleOf(content);
   r.updatedAt = now();
-}
-
-/** articles.rs `update`: a file the article has and the new text still names stays linked whatever the page sent. */
-function keptFiles(r: ARow, ids: number[], content: string | undefined): number[] {
-  if (content === undefined) return ids;
-  const named = new Set([...content.matchAll(/\]\(<?([^)\s>]+)/g)].map((m) => {
-    try {
-      return decodeURIComponent(m[1]);
-    } catch {
-      return m[1];
-    }
-  }));
-  const had = deps.aOf("article", r.id);
-  const map = (files: typeof had) => new Map(files.map((f) => [f.name, f]));
-  const [all, sent] = [map(had), map(had.filter((f) => ids.includes(f.id)))];
-  const stay = new Set([...named].filter((n) => !fileNamed(sent, n)).map((n) => fileNamed(all, n)));
-  return [...ids, ...had.filter((f) => !ids.includes(f.id) && stay.has(f)).map((f) => f.id)];
 }
 
 // ---------- tags ----------
@@ -401,19 +383,16 @@ export const articleHandlers: Record<string, (a: Args) => unknown> = {
   articles_titles: () => ar.rows.filter((r) => !r.trashedAt && r.title).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map((r) => ({ id: r.id, title: r.title })),
   article_get: (a) => full(get(Number(a.id))),
   article_create: (a) => {
-    const p = a.patch as { content?: string; attachments?: number[]; pinned?: boolean };
+    const p = a.patch as { content?: string; pinned?: boolean };
     const t = now();
     const r: ARow = { id: ar.next++, content: p.content ?? "", title: titleOf(p.content ?? ""), locked: false, pinned: !!p.pinned, archived: false, trashedAt: null, createdAt: t, updatedAt: t, files: [] };
     ar.rows.push(r);
-    deps.aSet("article", r.id, p.attachments);
     return full(r);
   },
   article_update: (a) => {
     const r = get(Number(a.id));
-    if (a.createdAt != null && a.createdAt !== r.createdAt) throw "找不到这篇笔记，可能已经被删除了";
-    const p = a.patch as { content?: string; pinned?: boolean; archived?: boolean; attachments?: number[] };
+    const p = a.patch as { content?: string; pinned?: boolean; archived?: boolean };
     if (p.content !== undefined && p.content !== r.content) put(r, p.content);
-    if (p.attachments) deps.aSet("article", r.id, keptFiles(r, p.attachments, p.content));
     if (p.pinned !== undefined) r.pinned = p.pinned;
     if (p.archived !== undefined) r.archived = p.archived;
     return full(r);

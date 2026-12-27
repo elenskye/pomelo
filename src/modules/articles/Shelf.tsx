@@ -1,7 +1,7 @@
 // 书架: while writing, a narrow column of 念念不忘 at the right of the text (282 wide): find a note (words, a tag), and
 // drag one into the text — it goes in as `![[念念不忘/…]]` (the note set in as a small card; links.rs). The drag is
-// pointer events (not the browser's own): the note under the pointer leans a little, its place in the column fades, a
-// line in the text shows where it lands; Esc puts it back.
+// pointer events (not the browser's own): the note under the pointer leans a little, its place in the column fades; the
+// editor draws it from there and shows where it lands (Carry.swift). Esc puts it back.
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Dropdown } from "@/shared/Dropdown";
@@ -14,24 +14,20 @@ import { linksApi } from "@/shared/links/links";
 import { LinkLookup, LinkMark } from "@/shared/links/LinkParts";
 import { pad } from "@/shared/dates";
 import { listDate } from "./api";
-import type { EditorHandle } from "./Editor";
+import type { EditorHandle } from "./types";
 
 function when(iso: string) {
   const d = new Date(iso);
   return `${listDate(iso)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** `flat`: having its picture taken; `away`: the native editor draws it. */
+/** `flat`: having its picture taken; `away`: the editor draws it. */
 type Drag = { note: Note; x: number; y: number; w: number; flat?: boolean; away?: boolean };
 
 export function Shelf(props: {
   onClose: () => void;
-  /** Over the text: where it would go (false: not over it). */
-  onHover: (x: number, y: number) => boolean;
-  /** Let go: put the note's set-in line there (false: not over the text). */
-  onDrop: (x: number, y: number, line: string) => boolean;
-  /** The native editor's own way. */
-  carry?: () => EditorHandle["carry"];
+  /** The editor's half of it (none: no text to write in is open). */
+  carry: () => EditorHandle["carry"] | undefined;
 }) {
   const [q, setQ] = useState("");
   const [query, setQuery] = useState("");
@@ -50,17 +46,17 @@ export function Shelf(props: {
   useEffect(() => () => drop.current?.(), []);
 
   const start = (n: Note) => (e: React.PointerEvent<HTMLElement>) => {
-    if (e.button !== 0) return;
+    const carry = e.button === 0 && props.carry();
+    if (!carry) return;
     const card = e.currentTarget.getBoundingClientRect();
     const sx = e.clientX;
     const sy = e.clientY;
     let d: Drag | null = null;
-    const native = props.carry?.();
     // the page's card holds still till it has been painted flat and its picture is asked for: a frame or two
     const pick = () => requestAnimationFrame(() => requestAnimationFrame(() => {
       const r = copy.current?.getBoundingClientRect();
       if (!d?.flat || !r) return;
-      native!.start({ x: r.left, y: r.top, w: r.width, h: r.height }, { x: sx - card.left, y: sy - card.top }, (on) => {
+      carry.start({ x: r.left, y: r.top, w: r.width, h: r.height }, { x: sx - card.left, y: sy - card.top }, (on) => {
         if (!on) stop();
         else if (d) setDrag(d = { ...d, away: true });
       });
@@ -73,10 +69,9 @@ export function Shelf(props: {
       const first = !d;
       if (first) window.getSelection()?.removeAllRanges();
       if (d?.flat) return;
-      d = { ...d, note: n, x: ev.clientX - (sx - card.left), y: ev.clientY - (sy - card.top), w: card.width, flat: first && !!native };
+      d = { ...d, note: n, x: ev.clientX - (sx - card.left), y: ev.clientY - (sy - card.top), w: card.width, flat: first };
       setDrag(d);
-      if (native) return first ? void pick() : undefined;
-      props.onHover(ev.clientX, ev.clientY);
+      if (first) pick();
     };
     const stop = () => {
       drop.current = null;
@@ -90,25 +85,12 @@ export function Shelf(props: {
       stop();
       if (!d) return;
       const target = targetOf.current.get(n.id);
-      if (native) {
-        void native.end(target ? { x: ev.clientX, y: ev.clientY } : null, target ? `![[${target}]]` : null).catch((e) => toast(errorText(e), "error"));
-        if (!target) toast("这条还没准备好", "error");
-        return;
-      }
-      if (!target) {
-        props.onHover(-1, -1);
-        return toast("这条还没准备好", "error");
-      }
-      try {
-        props.onDrop(ev.clientX, ev.clientY, `![[${target}]]`);
-      } catch (err) {
-        toast(errorText(err), "error");
-      }
+      void carry.end(target ? { x: ev.clientX, y: ev.clientY } : null, target ? `![[${target}]]` : null).catch((e) => toast(errorText(e), "error"));
+      if (!target) toast("这条还没准备好", "error");
     };
     const cancel = () => {
       stop();
-      if (native) return void (d && native.end(null, null));
-      props.onHover(-1, -1);
+      if (d) void carry.end(null, null);
     };
     const key = (ev: KeyboardEvent) => {
       if (ev.key !== "Escape") return;

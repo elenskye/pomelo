@@ -254,7 +254,7 @@ impl Open {
     }
     pub fn file(&self, name: &str) -> Option<i64> { self.holds(name).map(|(_, id)| id) }
     /// What it is to be called: its own name, or the first with a number that is free or has these very bytes already. A picture
-    /// has none (EditorParts.tsx `named` calls a pasted one so); one there is will do.
+    /// has none of its own (pasted); one there is will do.
     fn called(&self, c: &Connection, come: &mut Come) -> Result<(String, Option<i64>), String> {
         let same = |id: i64| !come.not.contains(&id) && attachments::sha_of(c, id).is_ok_and(|s| s == come.file.sha);
         if come.picture {

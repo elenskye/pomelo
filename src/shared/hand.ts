@@ -57,7 +57,7 @@ function forgetWiped() {
 /** WebKit, when a scroller's 12px scrollbar comes or goes: the box gets narrower, what's inside isn't laid out again
  *  until something in it changes — and then the old painted edges stay on screen next to the new ones (two right edges).
  *  So when that happens the contents are laid out at once and the layers in it painted anew. */
-const SCROLLERS = ":is([class*=overflow-y-auto], [class*=overflow-auto], .paper-scroll, .deskpage, .bin, .hiddenlist, .sres, .ar-rows, .ar-scroll, .ar-shelf-list, .brief-body, .txt):not(textarea, .cm-scroller)";
+const SCROLLERS = ":is([class*=overflow-y-auto], [class*=overflow-auto], .paper-scroll, .deskpage, .bin, .hiddenlist, .sres, .ar-rows, .ar-shelf-list, .brief-body, .txt):not(textarea, .cm-scroller)";
 const gutterOf = (el: HTMLElement) => el.offsetWidth - el.clientWidth;
 function relayout(el: HTMLElement) {
   for (const layer of el.querySelectorAll<HTMLElement>("[data-hand-painted]")) {

@@ -1,10 +1,8 @@
 // 柚子链接's parts: the chip a `[[目标]]` is drawn as, the Pomelo link a `[[目标|字]]` is, opening what a link names,
-// the 「柚子链接 · N」 lists (panels, a note's card, an article's end) and the `[[` suggestions (links.ts, links.rs).
+// the 「柚子链接 · N」 lists (panels, a note's card, over an article) and the `[[` suggestions (links.ts, links.rs).
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { ModuleIcon } from "@/app/ModuleIcon";
-import { stickerHtml } from "@/app/looks";
-import { useModuleLooks } from "@/app/moduleLooks";
 import { moduleById } from "@/app/modules";
 import { useHiddenModules } from "@/app/hidden";
 import { useTabs } from "@/app/tabs";
@@ -42,13 +40,6 @@ export function useLinkThings(text: string): (target: string) => Thing | null | 
   const own = useLookup(shared || !text.includes("[[") ? [] : foundIn(text).map((f) => f.target));
   const map = shared ?? own;
   return (t) => map.get(t);
-}
-
-/** A module's sticker as HTML (what it wears, in its color), `size` px: for texts drawn as HTML (见字如面's editor). */
-export function useStickerHtml(size = 16): (module: string) => string {
-  const { eff } = useModuleLooks();
-  const n = useRef(0);
-  return useCallback((module: string) => stickerHtml(moduleById(module), eff.get(module), size, `lk${++n.current}`), [eff, size]);
 }
 
 /** A module's sticker, small. */
@@ -122,7 +113,7 @@ export function BacklinkList(props: { module: string; id: number }) {
 }
 
 /** 「柚子链接 · N」 over an article (its head, beside 导出): the count; a click lists them, a row opens one. Nothing
- *  while nothing links here. The same ones stand as chips after the text (BacklinkChips). */
+ *  while nothing links here. The same ones stand after the text (NativeEditor.tsx, Foot.swift). */
 export function BacklinkButton(props: { module: string; id: number }) {
   const { data = [] } = useBacklinks(props.module, props.id);
   const open = useOpenThing();
@@ -147,26 +138,6 @@ export function BacklinkButton(props: { module: string; id: number }) {
       </button>
       {menu && <Menu {...menu} onClose={() => setMenu(null)} />}
     </>
-  );
-}
-
-/** 「柚子链接 · N」 at an article's end: a row of chips (sticker, title, date). */
-export function BacklinkChips(props: { items: Backlink[] }) {
-  const open = useOpenThing();
-  if (!props.items.length) return null;
-  return (
-    <div className="pm-bkx">
-      <p className="pm-bkh">柚子链接 · {props.items.length}</p>
-      <div className="flex flex-wrap gap-2">
-        {props.items.map((b) => (
-          <button key={`${b.module}${b.id}`} type="button" className="pm-lk pm-lk-lg" onClick={() => open(b)}>
-            <LinkMark module={b.module} size={16} />
-            <span className="max-w-72 truncate">{b.title || "无标题"}</span>
-            <span className="pm-lk-d">{shortDay(b.date)}</span>
-          </button>
-        ))}
-      </div>
-    </div>
   );
 }
 

@@ -199,7 +199,6 @@ export const handlers: Record<string, (a: Args) => unknown> = {
   notify_open_system: () => null,
   app_info: () => ({
     appVersion: "0.8.0-mock",
-    nativeEditor: new URLSearchParams(location.search).has("native"),
     isDev: true,
     dataDir: "/mock/Pomelo OS Dev",
     dbPath: "/mock/Pomelo OS Dev/pomelo.db",
@@ -217,6 +216,7 @@ export const handlers: Record<string, (a: Args) => unknown> = {
   articles_titles: articleHandlers.articles_titles,
   article_get: (a) => withBack(articleHandlers.article_get(a)),
   search_articles_similar: articleHandlers.search_articles_similar,
+  // (no command of its own: nativeMock.ts writes with these two, as native_editor/save.rs does)
   article_create: undoable("新建笔记", (a) => withBack(articleHandlers.article_create(a))),
   article_update: undoable("修改笔记", (a) => withBack(articleHandlers.article_update(a))),
   article_trash: undoable("删除笔记", articleHandlers.article_trash),

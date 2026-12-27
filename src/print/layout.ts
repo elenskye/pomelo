@@ -1,5 +1,5 @@
-// 见字如面's PDF pages and Word blocks (the print page; print.rs). An article is drawn by the writing box's own renderer
-// (bear.ts drawDoc: no caret, nothing folded, every mark hidden, the tags left out), the title, 标签和日期 and 目录 on
+// 见字如面's PDF pages and Word blocks (the print page; print.rs). An article is drawn by bear.ts (drawDoc:
+// every mark hidden, the tags left out), the title, 标签和日期 and 目录 on
 // top of the first page, then cut into A4 pages (1 CSS px = 1 pt) line by line: a heading never ends a page, a gap
 // never starts one, a picture / formula / diagram stays whole (scaled to fit the page). Two looks (print.css):
 // 柚儿园 and 印刷. Word gets the same lines as blocks and runs (docx.rs); formulas and diagrams as pictures.
@@ -86,7 +86,6 @@ async function lookOf(item: Item, text: string): Promise<Look> {
     math: renderMath,
     mermaid: (src) => diagrams.get(src) ?? { error: "画不出来" },
     code: renderCode,
-    folds: new Set(),
   };
 }
 
@@ -97,7 +96,7 @@ async function drawLines(item: Item, flow: HTMLElement) {
   const t = titleIndex(lines);
   const text = lines.map((l, i) => (i === t ? "" : l)).join("\n");
   const look = await lookOf(item, text);
-  flow.innerHTML = drawDoc(text, null, null, look)
+  flow.innerHTML = drawDoc(text, look)
     .map((h, i) => h.replace(/^<div class="ln/, `<div data-i="${i}" class="ln`))
     .join("");
   // the tags, and the source lines a diagram / formula / table's rule stands for, go
@@ -111,10 +110,9 @@ async function drawLines(item: Item, flow: HTMLElement) {
       else gap = true;
       continue;
     }
-    if (kind.contains("hid")) kind.remove("hid");
     gap = false;
   }
-  // tables: as wide as the page, the columns shared out as the writing box has them (each row's --w<n>, bear.ts)
+  // tables: as wide as the page, the columns shared out in the proportions they have (each row's --w<n>, bear.ts)
   let row: HTMLElement[] = [];
   const flush = () => {
     if (!row.length) return;

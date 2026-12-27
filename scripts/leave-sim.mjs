@@ -101,7 +101,7 @@ const article = {
   },
   article_trash: ({ id }) => { rows.delete(id); },
 };
-globalThis.location = { search: "?mock&native" };
+globalThis.location = { search: "?mock" };
 const { nativeHandlers } = await import("../src/dev/nativeMock.ts");
 let mock = nativeHandlers(() => article);
 mockIPC((cmd, a) => mock[cmd](a), { shouldMockEvents: true });
@@ -123,7 +123,7 @@ await invoke("native_close", { open: 1 });
 assert.equal((await invoke("native_open", args)).kind, "gone");
 console.log("ok native mock open, create, save, freeze, thaw, stale open");
 
-globalThis.location = { search: "?mock&native&nativefail" };
+globalThis.location = { search: "?mock&nativefail" };
 mock = (await import("../src/dev/nativeMock.ts?fail")).nativeHandlers(() => article);
 assert.equal((await invoke("native_open", args)).kind, "open");
 await invoke("native_mock_edit", { open: 1, text: "# failed" });
@@ -137,7 +137,7 @@ await invoke("native_close", { open: 3 });
 assert.equal(await invoke("native_mock_read", { open: 3 }), null);
 console.log("ok native mock failed save, stuck, adopt, drop");
 
-globalThis.location = { search: "?mock&native&nativeconflict" };
+globalThis.location = { search: "?mock&nativeconflict" };
 mock = (await import("../src/dev/nativeMock.ts?conflict")).nativeHandlers(() => article);
 assert.equal((await invoke("native_open", { ...args, id: 1 })).kind, "open");
 await invoke("native_mock_edit", { open: 1, text: "# mine" });
@@ -189,17 +189,6 @@ check("quit replies false while discard is awaiting an answer", async () => {
   try { assert.deepEqual(replies, [{ n: 2, ok: false }]); }
   finally { answer(false); await job; await reply; }
 });
-check("hidden composition never requests a frame", async () => {
-  const settling = ref(true);
-  let frames = 0, flushed = 0;
-  const finish = evaluate("", {
-    composing: ref(false), settling, ref: ref(null), document: { hidden: true },
-    flush: () => flushed++, requestAnimationFrame: () => frames++, window: { setTimeout: (f) => { settling.current = false; f(); } },
-  }, part(source("src/shared/editor/LiveText.tsx"), "finishComposition: async () => {", ",\n  }));").replace("finishComposition: ", ""));
-  assert.equal(await finish(), true);
-  assert.equal(frames, 0);
-  assert.equal(flushed, 1);
-});
 check("late conflict reply retries after an event was resolved, again reopens", async () => {
   const src = source("src/modules/articles/NativeEditor.tsx");
   const dialogs = [], calls = [];
@@ -243,29 +232,8 @@ check("pin and unpin keep the selected article first", async () => {
   await tick();
   assert.deepEqual(calls, ["save", "save", false]);
 });
-check("legacy saves keep the identity received when the draft was created", async () => {
-  const sent = [];
-  const textRef = ref("# A"), props = { seed: "# ", onCreated: () => {} };
-  const saveNow = evaluate(part(source("src/modules/articles/Editor.tsx"), "const saveNow =", "  const saveRef ="), {
-    textRef, props, creating: ref(null), saved: ref(""), id: ref(null), createdAt: ref(undefined), failed: ref(false),
-    filesRef: ref(new Map()), namesIn: () => new Set(), fileNamed: () => undefined,
-    articlesApi: { create: async () => ({ id: 1, createdAt: "old" }), update: async (a) => { sent.push(a); return a; } },
-    took: () => {}, qc: { invalidateQueries: () => {} }, ARTICLES_KEY: [], linksChanged: () => {}, toast: assert.fail, errorText: String,
-  }, "saveNow");
-  assert.equal(await saveNow(), true);
-  props.article = { id: 1, createdAt: "replacement" };
-  textRef.current = "# A甲";
-  assert.equal(await saveNow(), true);
-  assert.deepEqual(sent, [{ id: 1, createdAt: "old", patch: { content: "# A甲", attachments: [] } }]);
-
-  const row = { id: 1, content: "B", createdAt: "replacement" };
-  const update = evaluate("", { get: () => row, put: (r, v) => { r.content = v; }, full: (r) => r }, part(source("src/dev/articlesMock.ts"), "article_update: (a) => {", ",\n  article_trash:").replace("article_update: ", ""));
-  assert.throws(() => update({ id: 1, createdAt: "old", patch: { content: "A甲" } }), /找不到这篇笔记/);
-  assert.equal(row.content, "B");
-  assert.equal(update({ id: 1, patch: { pinned: true } }).pinned, true);
-});
 check("refresh preserves the conflict version originally shown", async () => {
-  globalThis.location = { search: "?mock&native&nativeconflict" };
+  globalThis.location = { search: "?mock&nativeconflict" };
   mock = (await import("../src/dev/nativeMock.ts?refresh")).nativeHandlers(() => article);
   await invoke("native_open", { ...args, id: 1 });
   await invoke("native_mock_edit", { open: 1, text: "# edited" });
@@ -278,7 +246,7 @@ check("refresh preserves the conflict version originally shown", async () => {
 });
 check("adopt after a successful delayed close reloads the saved draft", async () => {
   for (const closeFirst of [true, false]) {
-    globalThis.location = { search: "?mock&native" };
+    globalThis.location = { search: "?mock" };
     let fail = true;
     const delayed = { ...article, article_create: (a) => { if (fail) throw new Error("disk"); return article.article_create(a); } };
     mock = (await import(`../src/dev/nativeMock.ts?delayed=${closeFirst}`)).nativeHandlers(() => delayed);
@@ -317,56 +285,36 @@ const hooks = () => {
     },
   };
 };
-/** ArticlesPage.tsx `Writer`, and 设置's `useWhich`, over a cache that remembers what was read (a failure isn't). */
+/** ArticlesPage.tsx `Writer`. */
 const writer = (o) => {
   const cache = new Map(), toasts = [], h = hooks(), props = { article: { id: 1, createdAt: "1", title: "A", trashedAt: null }, ...o.props };
   const src = source("src/modules/articles/ArticlesPage.tsx");
-  const qc = {
-    fetchQuery: async (q) => { const k = q.queryKey.join(); if (!cache.has(k)) cache.set(k, await q.queryFn()); return cache.get(k); },
-    setQueryData: (k, v) => void cache.set(k.join(), v), invalidateQueries: () => {},
-  };
   const scope = {
-    ...h, api: { appInfo: async () => ({ nativeEditor: o.can ?? true }), settingsGet: o.get, settingsSet: o.set }, articlesApi: { kept: async (a) => (o.kept ?? []).includes(a.id) },
+    ...h, articlesApi: { kept: async (a) => { if (o.fail) throw o.fail; return (o.kept ?? []).includes(a.id); } },
     vaultApi: { status: async () => o.vault }, VAULT_STATUS_KEY: ["vault"], useVaultStatus: () => ({ data: cache.get("vault") }), errorText: String,
-    useQueryClient: () => qc, useQuery: (q) => ({ data: cache.get(q.queryKey.join()) }), useToast: () => (m) => toasts.push(m), forwardRef: (f) => f,
-    NativeEditor: "native", ArticleEditor: "web", Shut: "gate", React: { createElement: (type, p, ...kids) => type ?? kids.find((k) => k) ?? null, Fragment: null },
+    useQueryClient: () => ({ setQueryData: (k, v) => void cache.set(k.join(), v) }), useToast: () => (m) => toasts.push(m), forwardRef: (f) => f,
+    NativeEditor: "native", Shut: "gate", React: { createElement: (type, p, ...kids) => type ?? kids.find((k) => k) ?? null, Fragment: null },
   };
-  const { Writer, useWhich } = evaluate(ts.transpile(part(src, 'type Which = "native"', "function Shut("), { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React }, "a.tsx"), scope, "{ Writer, useWhich }");
-  return { cache, toasts, shown: () => h.draw(() => Writer(props, null)), useWhich };
+  const { Writer } = evaluate(ts.transpile(part(src, "async function keptShut(", "function Shut("), { target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.React }, "a.tsx"), scope, "{ Writer }");
+  return { cache, toasts, shown: () => h.draw(() => Writer(props, null)) };
 };
-check("an open article keeps the editor it was opened in", async () => {
-  let saved = "web";
-  const w = writer({ get: async () => saved });
+check("an article opens in the editor; a new one, or one taken over, at once", async () => {
+  const w = writer({});
   assert.equal(w.shown(), null);
   await tick();
-  assert.equal(w.shown(), "web");
-  for (const now of ["native", null, undefined]) { w.cache.set("articles.editor", now); assert.equal(w.shown(), "web"); }
+  assert.equal(w.shown(), "native");
   assert.equal(writer({ props: { adopt: {} } }).shown(), "native");
-  const old = writer({ can: false, get: () => assert.fail("asked") });
-  old.shown();
-  await tick();
-  assert.equal(old.shown(), "web");
+  assert.equal(writer({ props: { article: null } }).shown(), "native");
 });
-check("a setting that couldn't be read is said, and read again", async () => {
-  let fail = true;
-  const w = writer({ get: async () => { if (fail) throw "读不到"; return "web"; } });
+check("whether something of it was kept couldn't be asked: said, and it opens", async () => {
+  const w = writer({ fail: "读不到" });
   w.shown();
   await tick();
   assert.equal(w.shown(), "native");
   assert.deepEqual(w.toasts, ["读不到"]);
-  assert.equal(w.cache.has("articles.editor"), false);
 });
-check("a setting that couldn't be written goes back, and is said", async () => {
-  const w = writer({ get: async () => null, set: async () => { throw "写不进"; } });
-  w.cache.set("app_info", { nativeEditor: true }).set("articles.editor", "web");
-  const job = w.useWhich().set("native");
-  assert.equal(w.useWhich().which, "native");
-  await job;
-  assert.equal(w.useWhich().which, "web");
-  assert.deepEqual(w.toasts, ["写不进"]);
-});
-check("what the native editor has kept opens in it whatever is set, behind the lock while it is shut", async () => {
-  const w = writer({ get: async () => "web", kept: [1], vault: { state: "locked" } });
+check("what the editor has kept waits behind the lock while it is shut", async () => {
+  const w = writer({ kept: [1], vault: { state: "locked" } });
   w.shown();
   await tick();
   assert.equal(w.shown(), "gate");
@@ -375,7 +323,7 @@ check("what the native editor has kept opens in it whatever is set, behind the l
   w.cache.set("vault", { state: "locked" });
   assert.equal(w.shown(), "native", "shut again: the open one stays");
   for (const o of [{ vault: { state: "open" } }, { vault: { state: "new" } }, { vault: { state: "locked" }, props: { article: { id: 1, createdAt: "1", trashedAt: "x" } } }]) {
-    const v = writer({ get: async () => "web", kept: [1], ...o });
+    const v = writer({ kept: [1], ...o });
     v.shown();
     await tick();
     assert.equal(v.shown(), "native");

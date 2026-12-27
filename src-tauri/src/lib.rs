@@ -129,7 +129,6 @@ struct AppInfo {
     db_path: String,
     schema_version: Option<i64>,
     startup_error: Option<String>,
-    native_editor: bool,
 }
 
 #[tauri::command]
@@ -141,7 +140,6 @@ fn app_info(app: tauri::AppHandle, state: State<AppState>) -> AppInfo {
         db_path: state.paths.db.display().to_string(),
         schema_version: state.with_db(|c| db::user_version(c)).ok(),
         startup_error: state.startup_error.clone(),
-        native_editor: native_editor::enabled(),
     }
 }
 
@@ -659,7 +657,6 @@ pub fn run() {
             modules::articles::articles_overview,
             modules::articles::articles_titles,
             modules::articles::article_get,
-            modules::articles::article_create,
             modules::articles::article_update,
             modules::articles::article_trash,
             modules::articles::article_restore,

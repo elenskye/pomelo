@@ -1,23 +1,16 @@
-// 见字如面's Markdown on LiveText, after Bear: CommonMark plus Bear's own (~underline~, ==highlight== with its colour
-// patches 🟢🔴🔵🟡🟣 inside, `> [!NOTE]` callouts, $math$ / $$math$$, ```mermaid, folding), drawn as it will read.
-// One div per line (LiveText), the text is the model. Marks show only where the caret is (Bear 2): an inline construct
-// (`**b**`, a link, `code`, $math$ …, a `.fx` group) while an end of the selection is in it or right next to it; a block's
-// (a quote's `>`, a code fence, a rule) while the caret is in that block; a table's never (see「tables」). Elsewhere they are hidden and a few are drawn as what they mean instead:
-// a task's `- [ ]` is a checkbox, a picture's `![](…)` the picture, a formula / diagram its rendering, a link's
-// address hidden. A backslash before ASCII punctuation is a mark too (CommonMark): what follows it is only itself (`\*`,
-// `\#号`, `1\. `); in code, formulas and addresses it is a letter. Rendered bits are `data-pv` (editable.ts: they count for nothing in the text) and
-// contenteditable=false; clicking one puts the caret into its source (Editor.tsx).
-// A heading's `#` marks (after Bear 2) sit in the left margin as one unit the caret steps over, drawn as the level
-// (lines and its number) on every line, the caret's too; ⌫ right after it takes it whole (the line is text again).
-// Folding (headings, list items with children) is the page's state, keyed by the line's text and its occurrence; Bear's
-// mark that a line is folded (`<!-- {"fold":true} -->` at its end, brought by 搬家) opens it shut, the mark drawn as a mark.
+// 见字如面's Markdown as it reads, in HTML, after Bear: CommonMark plus Bear's own (~underline~, ==highlight== with its
+// colour patches 🟢🔴🔵🟡🟣 inside, `> [!NOTE]` callouts, $math$ / $$math$$, ```mermaid). It is written in the native editor
+// (native/editor), which reads it with a parser of its own: scripts/editor-parity.mjs holds the two together. Drawn here:
+// the pages of an export or a print (src/print) and the settings' sample.
+// One div per line of the text (`.ln`), every character of it there, the marks hidden by the styles (articles.css) and a
+// few drawn as what they mean: a task's `- [ ]` is a checkbox, a picture's `![](…)` the picture, a formula / diagram its
+// rendering, a link's address hidden. A backslash before ASCII punctuation is a mark too (CommonMark): what follows it is
+// only itself (`\*`, `\#号`, `1\. `); in code, formulas and addresses it is a letter. What isn't the text's own is `data-pv`.
+// Bear's mark that a line is folded (`<!-- {"fold":true} -->` at its end, brought by 搬家) is a mark; nothing is drawn folded.
 // 柚子链接 (shared/links): `[[目标]]` the module's sticker and the name, `[[目标|字]]` the words as a Pomelo link, a line that
-// is only `![[念念不忘/…]]` the note as a small card (its source shows above it on the caret's line).
-import { showGroups } from "@/shared/editor/editable";
+// is only `![[念念不忘/…]]` the note as a small card.
 import { iconHtml } from "@/shared/editor/inlineIcon";
-import { nextMarker } from "@/shared/editor/lists";
 import { esc } from "@/shared/editor/markdown";
-import type { Flavor, Format, LineKind } from "@/shared/editor/LiveText";
 import { KINDS, targetOf, type Thing } from "@/shared/links/links";
 import { noteCardHtml } from "@/shared/links/noteHtml";
 import { markSvg } from "@/shared/marks";
@@ -34,14 +27,10 @@ export type Look = {
   sticker: (module: string) => string;
   /** Rendered formula HTML (null: bad TeX). */
   math: (tex: string, display: boolean) => string | null;
-  /** A diagram's SVG once rendered (null: not yet / failed — the Editor draws again when it's ready). */
+  /** A diagram's SVG once rendered (null: not yet). */
   mermaid: (src: string) => { svg: string } | { error: string } | null;
   /** Highlighted HTML of a code block, one string per line (null: plain). */
   code: (src: string, lang: string) => string[] | null;
-  /** Folded keys (see foldKey). */
-  folds: Set<string>;
-  /** How wide `text` reads in the body font, in em (a table's auto columns); without it the letters are counted. */
-  measure?: (text: string, bold: boolean) => number;
 };
 
 /** ASCII punctuation: what a backslash can escape. */
@@ -61,7 +50,7 @@ const FOOTDEF = /^(\[\^[^\]\s]+\]:)([ \t]*)(.*)$/;
 /** A line that is only a set-in thing: `![[…]]`. */
 const EMBED_ONLY = /^\s*!\[\[((?:\\[!-/:-@[-`{-~]|[^\]\\\n]|\\(?![!-/:-@[-`{-~]))+)\]\]\s*$/;
 const CALLOUT = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]([+-]?)/i;
-/** The five callouts: its name (menus, the Word export), its tint and the icon that heads it in the text. */
+/** The five callouts: its name (the Word export), its tint and the icon that heads it in the text. */
 export const CALLOUTS: Record<string, { label: string; tint: string; icon: string }> = {
   note: { label: "备注", tint: "sky", icon: "pen-line" },
   tip: { label: "提示", tint: "mint", icon: "lightbulb" },
@@ -73,14 +62,7 @@ export const CALLOUTS: Record<string, { label: string; tint: string; icon: strin
 const calloutHead = (c: { label: string; icon: string }) =>
   pv((markSvg(`icons/${c.icon}`) ?? "").replace(/^<svg[^>]*>/, '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">'), `class="co-head" data-label="${esc(c.label)}"`);
 /** Bear's highlighter colours: the patch goes right after `==`. */
-export const HIGHLIGHTS: { patch: string; label: string; tint: string | null }[] = [
-  { patch: "", label: "默认", tint: null },
-  { patch: "🟢", label: "绿", tint: "mint" },
-  { patch: "🔴", label: "红", tint: "pink" },
-  { patch: "🔵", label: "蓝", tint: "sky" },
-  { patch: "🟡", label: "黄", tint: "yuzu" },
-  { patch: "🟣", label: "紫", tint: "grape" },
-];
+const HIGHLIGHTS: Record<string, string> = { "🟢": "mint", "🔴": "pink", "🔵": "sky", "🟡": "yuzu", "🟣": "grape" };
 
 /** A backslash that escapes: in a cell one before a `<br>` is only a backslash (CellText.swift). */
 const ESCAPE = new RegExp(String.raw`\\(${PUNCT})`, "g");
@@ -101,7 +83,7 @@ const escMarks = (s: string) => {
   return html + esc(s.slice(last));
 };
 
-export const decodeName = (u: string) => {
+const decodeName = (u: string) => {
   const name = u.replace(/^<|>$/g, "");
   try {
     return decodeURIComponent(name);
@@ -118,8 +100,6 @@ export function namesIn(text: string): Set<string> {
   }
   return out;
 }
-/** A file link's label (articles.rs `file_label`): the name, its [ ] as the full-width ones — a ] would end the label early (the target has the real name). */
-export const fileLabel = (n: string) => n.replace(/\[/g, "［").replace(/\]/g, "］");
 /** An attachment's name as written in a link (articles.rs `encode_name`, Attach.swift): what would end the address, or be a
  * cell's, code's or an escape's. */
 export const encodeName = (n: string) => n.replace(/[%\s()#?<>|\\`]/g, (c) => (c < "\x80" ? `%${c.charCodeAt(0).toString(16).toUpperCase().padStart(2, "0")}` : encodeURIComponent(c)));
@@ -166,17 +146,12 @@ const cls = (st: St, base = "") =>
   [base, st.b && "b", st.i && "i", st.s && "s", st.u && "u", st.hl !== undefined && `hl hl-${st.hl ?? "def"}`, st.link && "lk"].filter(Boolean).join(" ");
 const txt = (st: St, t: string, html = esc(t)) => (t ? `<span${cls(st) ? ` class="${cls(st)}"` : ""}>${html}</span>` : "");
 
-/** Where the selection's ends are in the line being drawn (offsets in the line); none when the box isn't focused. */
-type Ends = readonly number[];
-const NO_ENDS: Ends = [];
-/** One inline construct with marks, [a, b] in its line: its marks show while an end of the selection is in it or right
- * next to it (Bear 2); elsewhere it reads as what it means. `onCaret` keeps the class right as the caret moves. No
- * offsets in the HTML: typing before it mustn't change how its line is drawn (LiveText keeps a line the browser typed). */
-const group = (a: number, b: number, ends: Ends, html: string) => `<span class="fx${ends.some((e) => e >= a && e <= b) ? " on" : ""}">${html}</span>`;
+/** One inline construct with its marks. */
+const fx = (html: string) => `<span class="fx">${html}</span>`;
 
-/** `at`: where `text` starts in its line (for the groups' offsets). `cuts`: in a table's cell, all of its units in that line
+/** `at`: where `text` starts in its line `cuts`: in a table's cell, all of its units in that line
  * (`cellCuts`). */
-function inline(text: string, look: Look, st: St = {}, at = 0, ends: Ends = NO_ENDS, cuts?: Cut[]): string {
+function inline(text: string, look: Look, st: St = {}, at = 0, cuts?: Cut[]): string {
   const cell = !!cuts;
   const read = (t: string, from: number) => (cuts ? cellHtml(t, from, cutsIn(cuts, from, from + t.length)) : esc(t));
   const plain = (t: string, from: number) => txt(st, t, read(t, from));
@@ -196,8 +171,7 @@ function inline(text: string, look: Look, st: St = {}, at = 0, ends: Ends = NO_E
     const len = all.length;
     /** How long its marks are, before and after the words. */
     const open = f.s - f.a, close = f.b - f.e;
-    const fx = (html: string) => group(a, a + len, ends, html);
-    const sub = (s2: St) => inline(words, look, s2, at + f.s, ends, cuts);
+    const sub = (s2: St) => inline(words, look, s2, at + f.s, cuts);
     /** Marks around words that are read again. */
     const around = (kind: string, s2: St, more?: object) => {
       if (rec) took(kind, a, len, open, close, more);
@@ -272,7 +246,7 @@ function inline(text: string, look: Look, st: St = {}, at = 0, ends: Ends = NO_E
         around("strike", { ...st, s: true });
         break;
       case "highlight": {
-        const tint = open > 2 ? (HIGHLIGHTS.find((h) => h.patch && all.startsWith(h.patch, 2))?.tint ?? null) : null;
+        const tint = open > 2 ? (HIGHLIGHTS[all.slice(2, 4)] ?? null) : null;
         around("highlight", { ...st, hl: tint }, tint ? { tint } : {});
         break;
       }
@@ -315,13 +289,13 @@ function inline(text: string, look: Look, st: St = {}, at = 0, ends: Ends = NO_E
 /** `open`: a fence nothing closes (its last line is code). */
 type Block = { kind: "fence" | "math" | "table" | "quote"; from: number; to: number; lang?: string; open?: boolean; callout?: string; fold?: boolean };
 
-/** Code fences, $$ blocks, tables and quotes (callouts) as line ranges, inclusive. */
 /** The lines inside code and math blocks. */
-export const fencedLines = (bs: Block[]) => new Set<number>(bs.filter((b) => b.kind === "fence" || b.kind === "math").flatMap((b) => Array.from({ length: b.to - b.from + 1 }, (_, k) => b.from + k)));
+const fencedLines = (bs: Block[]) => new Set<number>(bs.filter((b) => b.kind === "fence" || b.kind === "math").flatMap((b) => Array.from({ length: b.to - b.from + 1 }, (_, k) => b.from + k)));
 
 /** A fence's code. */
 export const codeOf = (lines: string[], b: Block) => lines.slice(b.from + 1, b.open ? b.to + 1 : b.to).join("\n");
 
+/** Code fences, $$ blocks, tables and quotes (callouts) as line ranges, inclusive. */
 export function blocks(lines: string[]): Block[] {
   const out: Block[] = [];
   for (let i = 0; i < lines.length; i++) {
@@ -383,7 +357,7 @@ function codeEnd(line: string, i: number): number {
 }
 
 /** A table row's cells as [start, end) offsets in the line (between the pipes). */
-export function cells(line: string): [number, number][] {
+function cells(line: string): [number, number][] {
   const out: [number, number][] = [];
   let start = line.indexOf("|") + 1;
   if (start === 0) return out;
@@ -408,18 +382,16 @@ export function cells(line: string): [number, number][] {
 // ---------- tables ----------
 // A table is drawn as Bear does (articles.css): a frame, the head row shaded, every other row tinted, lines between the
 // cells. Its marks never show: each row is a line drawn as a row of cells; a cell holds its words and, in front of them,
-// its pipe with the spaces around it as a unit of no size the caret steps over (the last cell the closing one too); the
-// rule line under the head isn't drawn. A `\|` in a cell is a pipe, its `\` a unit too. What changes as one types (the
-// columns' widths) is only in the row's own style (LiveText keeps the nodes of a line whose words didn't change), as is
-// --tx, how far the table is scrolled sideways: the box's --tsx-<table's number> (Editor.tsx).
+// its pipe with the spaces around it as a unit of no size (the last cell the closing one too); the rule line under the
+// head isn't drawn. A `\|` in a cell is a pipe, its `\` a unit too. The columns' widths are in the row's own style.
 // Widths: a rule cell of exactly `---` is an auto column (its widest cell, 3–24em); more dashes are a width set by hand,
-// half an em each (dragging a line writes it: tableWidths / withTableWidths are the only readers and writers).
+// half an em each (the native editor writes it as a line is dragged).
 
 /** A rule cell: its alignment (from the colons) and its width set by hand in em (null: auto). */
-export type TableCol = { align: "left" | "center" | "right" | null; w: number | null };
+type TableCol = { align: "left" | "center" | "right" | null; w: number | null };
 
 /** The columns a table's rule line writes. */
-export function tableCols(sep: string): TableCol[] {
+function tableCols(sep: string): TableCol[] {
   return (sep.match(/:?-+:?/g) ?? []).map((t) => {
     const dashes = (t.match(/-/g) ?? []).length;
     const l = t.startsWith(":");
@@ -427,33 +399,8 @@ export function tableCols(sep: string): TableCol[] {
     return { align: l && r ? "center" : r ? "right" : l ? "left" : null, w: dashes > 3 ? dashes / 2 : null };
   });
 }
-/** A rule line for these columns (its indent kept from `sep`). */
-export function tableRule(sep: string, cols: TableCol[]): string {
-  const cell = (c: TableCol) => {
-    const d = "-".repeat(c.w === null ? 3 : Math.max(5, Math.round(c.w * 2)));
-    return c.align === "center" ? `:${d}:` : c.align === "right" ? `${d}:` : c.align === "left" ? `:${d}` : d;
-  };
-  return `${/^\s*/.exec(sep)![0]}| ${cols.map(cell).join(" | ")} |`;
-}
-/** The columns' widths set by hand (em; null: auto), read from the rule line. */
-export const tableWidths = (sep: string): (number | null)[] => tableCols(sep).map((c) => c.w);
-/** The rule line with these widths (null: auto; columns past its end added). */
-export function withTableWidths(sep: string, widths: (number | null)[]): string {
-  const cols = tableCols(sep);
-  if (widths.length <= cols.length) {
-    let c = 0;
-    return sep.replace(/-+/g, (d) => {
-      const w = widths[c];
-      const old = cols[c++].w;
-      return w === undefined || w === old ? d : "-".repeat(w === null ? 3 : Math.max(5, Math.round(w * 2)));
-    });
-  }
-  widths.forEach((w, i) => (cols[i] = { align: cols[i]?.align ?? null, w }));
-  return tableRule(sep, cols);
-}
-
 /** A table row's cells: [start, end) between the pipes, and [from, to) the words as drawn (the spaces around them go
- * with the pipes; a cell of spaces only keeps them: the caret's place). */
+ * with the pipes; a cell of spaces only keeps them). */
 export function cellSpans(line: string): { s: number; e: number; from: number; to: number }[] {
   return cells(line).map(([s, e]) => {
     const t = line.slice(s, e);
@@ -523,11 +470,11 @@ const cellWords = (t: string) =>
     .replace(/(\*\*|__|~~|==[🟢🔴🔵🟡🟣]?|`+)/gu, "")
     .replace(/(^|\s)[*_~]|[*_~](\s|$)/g, "$1$2")
     .replace(/[\ue000-\ue07f]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xe000));
-/** Without a measure: CJK about 1em, the rest about half. */
+/** How wide the letters are, counted: CJK about 1em, the rest about half. */
 const countWide = (s: string) => [...s].reduce((n, c) => n + (/[ᄀ-￿]/.test(c) ? 1.05 : 0.6), 0);
 const em = (n: number) => `${Math.round(n * 100) / 100}em`;
-/** How wide a cell reads (em): its words in the body font, its inline code in its own (articles.css .cd: mono at 0.86em, 0.25em each side). */
-function cellEm(raw: string, bold: boolean, look: Look): number {
+/** How wide a cell reads (em): its words, its inline code in its own (articles.css .cd: mono at 0.86em, 0.25em each side). */
+function cellEm(raw: string, bold: boolean): number {
   const rows: string[] = [];
   let from = 0;
   for (const [a, b] of cellBreaks(raw)) {
@@ -542,15 +489,15 @@ function cellEm(raw: string, bold: boolean, look: Look): number {
   })).join("\n");
   return cellWords(rest).split("\n").reduce((most, line, i) => {
     const t = line.trim();
-    const width = (code[i] ?? 0) + (t ? (look.measure ? look.measure(t, bold) : countWide(t) * (bold ? 1.06 : 1)) : 0);
+    const width = (code[i] ?? 0) + countWide(t) * (bold ? 1.06 : 1);
     return Math.max(most, width);
   }, 0);
 }
 /** A cell's room around its words (articles.css .td: 0.8em each side), a bit more for the line between. */
 const CELL_PAD = 1.7;
 
-type TableLook = { n: number; widths: number[]; aligns: (string | null)[]; head: number; last: number; style: string };
-function tableLook(lines: string[], b: Block, k: number, look: Look): TableLook {
+type TableLook = { n: number; head: number; last: number; style: string };
+function tableLook(lines: string[], b: Block): TableLook {
   const rows = lines.slice(b.from, b.to + 1);
   const cols = tableCols(rows[1] ?? "");
   const spans = rows.map((r, i) => (i === 1 ? [] : cellSpans(r)));
@@ -561,20 +508,19 @@ function tableLook(lines: string[], b: Block, k: number, look: Look): TableLook 
     let most = 0;
     spans.forEach((s, i) => {
       if (!s[c]) return;
-      most = Math.max(most, cellEm(rows[i].slice(s[c].from, s[c].to), i === 0, look));
+      most = Math.max(most, cellEm(rows[i].slice(s[c].from, s[c].to), i === 0));
     });
     return Math.min(24, Math.max(3, most + CELL_PAD));
   });
   const aligns = Array.from({ length: n }, (_, c) => cols[c]?.align ?? null);
-  const style = [...widths.map((w, c) => `--w${c}:${em(w)}`), ...aligns.flatMap((a, c) => (a ? [`--a${c}:${a}`] : [])), `--tx:var(--tsx-${k},0px)`].join(";");
-  return { n, widths, aligns, head: b.from, last: b.to === b.from + 1 ? b.from : b.to, style };
+  const style = [...widths.map((w, c) => `--w${c}:${em(w)}`), ...aligns.flatMap((a, c) => (a ? [`--a${c}:${a}`] : []))].join(";");
+  return { n, head: b.from, last: b.to === b.from + 1 ? b.from : b.to, style };
 }
 
 const unit = (text: string) => (text ? `<span class="tp" contenteditable="false">${esc(text)}</span>` : "");
 
-
 /** One row of a table (not its rule line). */
-function tableRow(l: string, i: number, t: TableLook, look: Look, ends: Ends, hid: string): string {
+function tableRow(l: string, i: number, t: TableLook, look: Look): string {
   const spans = cellSpans(l);
   let html = "";
   let at = 0;
@@ -583,7 +529,7 @@ function tableRow(l: string, i: number, t: TableLook, look: Look, ends: Ends, hi
   spans.forEach((sp, c) => {
     const raw = l.slice(sp.from, sp.to);
     const cuts = cellCuts(raw).map(([a, b]): Cut => [sp.from + a, sp.from + b]);
-    let inner = unit(l.slice(at, sp.from)) + inline(raw, look, {}, sp.from, ends, cuts);
+    let inner = unit(l.slice(at, sp.from)) + inline(raw, look, {}, sp.from, cuts);
     at = sp.to;
     if (rec) rec.take({ of: "cell", line: i, kind: "cell", range: [rec.at + sp.s, rec.at + sp.e], content: [rec.at + sp.from, rec.at + sp.to], html: inner });
     if (c === spans.length - 1) inner += unit(l.slice(at));
@@ -591,13 +537,13 @@ function tableRow(l: string, i: number, t: TableLook, look: Look, ends: Ends, hi
   });
   for (let c = Math.max(1, spans.length); c < t.n; c++) html += td(c, "", "td tdx", ' contenteditable="false"');
   const body = i - t.head - 2;
-  return `<div class="ln tr${i === t.head ? " th" : ""}${i === t.last ? " tlast" : ""}${body >= 0 && body % 2 ? " tz" : ""}${hid}" style="${t.style}">${html}</div>`;
+  return `<div class="ln tr${i === t.head ? " th" : ""}${i === t.last ? " tlast" : ""}${body >= 0 && body % 2 ? " tz" : ""}" style="${t.style}">${html}</div>`;
 }
 
 /** Bear's mark that a line is folded, at a heading's or list item's end (articles.rs `without_fold`). */
 const FOLD_MARK = /\s*(?<!\\)<!--\s*\{"fold":true\}\s*-->\s*$/;
 
-/** The folds Bear's marks ask for (a new box opens with them shut). */
+/** The folds Bear's marks ask for (the native editor opens with them shut; editor-parity.mjs asks). */
 export function markedFolds(text: string): Set<string> {
   const out = new Set<string>();
   if (!text.includes("<!--")) return out;
@@ -621,7 +567,7 @@ const indentOf = (l: string) => l.replace(/\t/g, "    ").match(/^ */)![0].length
 
 /** Which lines a fold at line `i` hides (a heading: up to the next heading as big; a list item: its deeper lines, a block
  * that starts among them whole). */
-export function foldRange(lines: string[], i: number, fenced: Set<number>, bs?: Block[]): [number, number] | null {
+function foldRange(lines: string[], i: number, fenced: Set<number>, bs?: Block[]): [number, number] | null {
   const h = HEADING.exec(lines[i]);
   if (h && !fenced.has(i)) {
     let j = i + 1;
@@ -642,17 +588,15 @@ export function foldRange(lines: string[], i: number, fenced: Set<number>, bs?: 
 }
 
 /** `margin`: a heading's marks go into the left margin as its level (not inside a quote). `at`: where `line` starts in its
- * line of text; `ends`: the selection's ends there. */
-function lineHtml(line: string, look: Look, margin = false, at = 0, ends: Ends = NO_ENDS): { cls: string; html: string; style?: string } {
+ * line of text. */
+function lineHtml(line: string, look: Look, margin = false, at = 0): { cls: string; html: string; style?: string } {
   let m: RegExpExecArray | null;
   if ((m = HEADING.exec(line))) {
     const n = m[1].length;
     const words = at + n + m[2].length;
     if (rec) tookLine("heading", [[at, words]], [words, at + line.length], { level: n });
     const marks = margin ? `<span class="hg" contenteditable="false" data-level="${n}"><span class="hg-src">${esc(m[1] + m[2])}</span></span>` : mk(m[1] + m[2], "hm");
-    // an empty heading: a <br> after the margin's unit gives the caret its place at the line's start (WebKit draws a caret
-    // right after a non-editable unit that ends the line at the line's far end)
-    return { cls: `h h${n}`, html: marks + (m[3] ? inline(m[3], look, {}, at + m[1].length + m[2].length, ends) : margin ? "<br>" : "") };
+    return { cls: `h h${n}`, html: marks + (m[3] ? inline(m[3], look, {}, at + m[1].length + m[2].length) : margin ? "<br>" : "") };
   }
   if (RULE.test(line)) {
     if (rec) tookLine("rule", [[at, at + line.length]]);
@@ -660,7 +604,7 @@ function lineHtml(line: string, look: Look, margin = false, at = 0, ends: Ends =
   }
   if ((m = FOOTDEF.exec(line))) {
     if (rec) tookLine("footnoteDef", [[at, at + m[1].length]], [at + m[1].length + m[2].length, at + line.length], { id: m[1].slice(2, -2) });
-    return { cls: "fndef", html: mk(m[1]) + esc(m[2]) + inline(m[3], look, {}, at + m[1].length + m[2].length, ends) };
+    return { cls: "fndef", html: mk(m[1]) + esc(m[2]) + inline(m[3], look, {}, at + m[1].length + m[2].length) };
   }
   if ((m = EMBED_ONLY.exec(line)) && targetOf(wikiParts(m[1])[0]).module === "notes") {
     const target = wikiParts(m[1])[0].trim();
@@ -691,89 +635,62 @@ function lineHtml(line: string, look: Look, margin = false, at = 0, ends: Ends =
       const more = { indent: m[1].length, level, marker: m[2], ...(ordered ? { number: parseInt(m[2]) } : {}), ...(m[4] ? { done: !!done } : {}) };
       tookLine("list", [[at + m[1].length, words]], [words, at + line.length], more);
     }
-    return { cls: `li${done ? " done" : ""}`, style: `--hang:${hang}em`, html: ind + marker + box + inline(m[5], look, {}, at + line.length - m[5].length, ends) };
+    return { cls: `li${done ? " done" : ""}`, style: `--hang:${hang}em`, html: ind + marker + box + inline(m[5], look, {}, at + line.length - m[5].length) };
   }
   if (rec) tookLine("paragraph", [], [at, at + line.length]);
-  return { cls: "p", html: inline(line, look, {}, at, ends) };
+  return { cls: "p", html: inline(line, look, {}, at) };
 }
 
 /** A blank line (white space it holds is still the text's). */
-const gap = (l: string, i: number, pending: number | null) => `<div class="ln${i === pending ? "" : " gap"}">${esc(l) || "<br>"}</div>`;
+const gap = (l: string) => `<div class="ln gap">${esc(l) || "<br>"}</div>`;
 
-/** The whole text, one HTML string per line; `active`: the caret's line (its block shows its marks). */
-export function drawDoc(text: string, pending: number | null, active: number | null | undefined, look: Look, sel?: [number, number] | null): string[] {
+/** The whole text, one HTML string per line. */
+export function drawDoc(text: string, look: Look): string[] {
   const lines = text.split("\n");
-  // each line's start, and the selection's ends in the lines holding them (groups there show their marks)
   const startOf: number[] = [];
   for (let i = 0, p = 0; i < lines.length; p += lines[i].length + 1, i++) startOf.push(p);
-  const endsOf = (i: number): Ends => (sel && active != null ? [sel[0], sel[1]].filter((e) => e >= startOf[i] && e <= startOf[i] + lines[i].length).map((e) => e - startOf[i]) : NO_ENDS);
   const bs = blocks(lines);
   const blockOf = new Map<number, Block>();
   for (const b of bs) for (let i = b.from; i <= b.to; i++) blockOf.set(i, b);
-  // fold keys in one pass (foldKey's rule); a block's source, rendering and widths once per block
-  const seen = new Map<string, number>();
-  const keys = lines.map((l) => {
-    const n = seen.get(l) ?? 0;
-    seen.set(l, n + 1);
-    return `${n}:${l}`;
-  });
+  // a block's source, rendering and widths once per block
   const per = new Map<Block, { code?: string; hl?: string[] | null; math?: string; html?: string | null; table?: TableLook }>();
-  // each table's number in the text (its sideways scroll: --tsx-<n>)
-  const tableNo = new Map(bs.filter((b) => b.kind === "table").map((b, k) => [b, k]));
   const of = (b: Block) => per.get(b) ?? (per.set(b, {}), per.get(b)!);
-  const fenced = fencedLines(bs);
-  const curBlock = active != null ? blockOf.get(active) : undefined;
-  const isCur = (i: number) => active === i || (!!curBlock && i >= curBlock.from && i <= curBlock.to);
   if (rec) for (const b of bs) {
     const kind = b.kind === "table" ? { cols: tableCols(lines[b.from + 1]) } : b.kind === "fence" ? { lang: b.lang } : b.kind === "quote" && b.callout ? { callout: b.callout, folded: !!b.fold } : {};
     rec.take({ of: "block", line: b.from, kind: b.kind, range: [startOf[b.from], startOf[b.to] + lines[b.to].length], ...kind });
   }
-  // folds
-  const hidden = new Set<number>();
-  const folded = new Set<number>();
-  const foldable = new Set<number>();
-  for (let i = 0; i < lines.length; i++) {
-    if (hidden.has(i)) continue;
-    const r = foldRange(lines, i, fenced, bs);
-    if (!r) continue;
-    foldable.add(i);
-    if (rec) rec.take({ of: "line", line: i, folds: [startOf[r[0]], startOf[r[1]] + lines[r[1]].length] });
-    if (look.folds.has(keys[i]) && !(active != null && active > r[0] - 1 && active <= r[1])) {
-      folded.add(i);
-      for (let j = r[0]; j <= r[1]; j++) hidden.add(j);
-    }
+  if (rec) {
+    const fenced = fencedLines(bs);
+    lines.forEach((_, i) => {
+      const r = foldRange(lines, i, fenced, bs);
+      if (r) rec!.take({ of: "line", line: i, folds: [startOf[r[0]], startOf[r[1]] + lines[r[1]].length] });
+    });
   }
   const out: string[] = [];
   for (let i = 0; i < lines.length; i++) {
     const l = lines[i];
-    const cur = isCur(i) ? " cur" : "";
-    const hid = hidden.has(i) ? " hid" : "";
     const b = blockOf.get(i);
-    const fold = foldable.has(i) ? pv("", `class="fold${folded.has(i) ? " shut" : ""}" data-fold="${esc(keys[i])}" aria-label="${folded.has(i) ? "展开" : "折叠"}"`) : "";
-    const more = folded.has(i) ? pv("…", 'class="folded"') : "";
     if (rec) [rec.line, rec.at] = [i, startOf[i]];
     if (b?.kind === "fence") {
       const edge = i === b.from || (i === b.to && !b.open);
       if (rec) tookLine(edge ? "fence" : "code", edge ? [[0, l.length]] : [], edge ? undefined : [0, l.length]);
       const c = of(b);
       const code = (c.code ??= codeOf(lines, b));
-      if (b.lang === "mermaid" && !isCur(i)) {
+      if (b.lang === "mermaid") {
         if (i === b.from) {
           const r = look.mermaid(code);
           const body = r && "svg" in r ? r.svg : r ? `<span class="pv-err">${esc(r.error)}</span>` : `<span class="pv-wait">正在画图…</span>`;
-          out.push(`<div class="ln mm${hid}">${span("srchid", l)}${pv(body, `class="diagram" data-at="${b.from}"`, "div")}</div>`);
-        } else out.push(`<div class="ln srcline${hid}">${esc(l) || "<br>"}</div>`);
+          out.push(`<div class="ln mm">${span("srchid", l)}${pv(body, `class="diagram"`, "div")}</div>`);
+        } else out.push(`<div class="ln srcline">${esc(l) || "<br>"}</div>`);
         continue;
       }
-      const r = b.lang === "mermaid" && i === b.to && isCur(i) ? look.mermaid(code) : null;
-      const after = r && "svg" in r ? pv(r.svg, 'class="diagram under"', "div") : "";
       if (edge) {
-        out.push(`<div class="ln fence${cur}${hid}${i === b.from ? " top" : " bottom"}">${mk(l) || "<br>"}${after}</div>`);
+        out.push(`<div class="ln fence${i === b.from ? " top" : " bottom"}">${mk(l) || "<br>"}</div>`);
         continue;
       }
       const hl = c.hl === undefined ? (c.hl = look.code(code, b.lang ?? "")) : c.hl;
       const html = hl?.[i - b.from - 1] ?? esc(l);
-      out.push(`<div class="ln code${cur}${hid}">${html || "<br>"}${after}</div>`);
+      out.push(`<div class="ln code">${html || "<br>"}</div>`);
       continue;
     }
     if (b?.kind === "math") {
@@ -781,28 +698,23 @@ export function drawDoc(text: string, pending: number | null, active: number | n
       const c = of(b);
       const src = (c.math ??= lines.slice(b.from, b.to + 1).join("\n").trim().replace(/^\$\$|\$\$/g, ""));
       const html = c.html === undefined ? (c.html = look.math(src, true)) : c.html;
-      if (!isCur(i)) {
-        if (i === b.from) out.push(`<div class="ln mm${hid}">${span("srchid", l)}${pv(html ?? `<span class="pv-err">${esc(src)}</span>`, `class="formula" data-at="${b.from}"`, "div")}</div>`);
-        else out.push(`<div class="ln srcline${hid}">${esc(l) || "<br>"}</div>`);
-        continue;
-      }
-      const after = i === b.to && html ? pv(html, 'class="formula under"', "div") : "";
-      out.push(`<div class="ln mathsrc cur${hid}">${esc(l) || "<br>"}${after}</div>`);
+      if (i === b.from) out.push(`<div class="ln mm">${span("srchid", l)}${pv(html ?? `<span class="pv-err">${esc(src)}</span>`, 'class="formula"', "div")}</div>`);
+      else out.push(`<div class="ln srcline">${esc(l) || "<br>"}</div>`);
       continue;
     }
     if (b?.kind === "table") {
-      const t = (of(b).table ??= tableLook(lines, b, tableNo.get(b)!, look));
+      const t = (of(b).table ??= tableLook(lines, b));
       if (rec) tookLine(i === b.from + 1 ? "tableRule" : "tableRow", [], undefined, i === b.from + 1 ? {} : { head: i === b.from });
-      out.push(i === b.from + 1 ? `<div class="ln tsep${hid}">${unit(l)}</div>` : tableRow(l, i, t, look, endsOf(i), hid));
+      out.push(i === b.from + 1 ? `<div class="ln tsep">${unit(l)}</div>` : tableRow(l, i, t, look));
       continue;
     }
     if (b?.kind === "quote") {
       const q = QUOTE.exec(l)!;
       const c = b.callout ? CALLOUTS[b.callout] : null;
       const tint = c ? ` co co-${c.tint}` : "";
-      // a callout's first line with nothing after `[!TIP]` is only its mark: away from the caret it is not drawn and
-      // the icon heads the next line (the box starts there); with the caret in the box it shows, the icon on it
-      const bare = !!c && b.to > b.from && !isCur(b.from) && !QUOTE.exec(lines[b.from])![2].replace(CALLOUT, "").trim();
+      // a callout's first line with nothing after `[!TIP]` is only its mark: it is not drawn and the icon heads the next
+      // line (the box starts there)
+      const bare = !!c && b.to > b.from && !QUOTE.exec(lines[b.from])![2].replace(CALLOUT, "").trim();
       const first = bare ? b.from + 1 : b.from;
       const edge = `${i === first ? " qtop" : ""}${i === b.to ? " qbottom" : ""}`;
       const head = c && i === first ? calloutHead(c) : "";
@@ -811,92 +723,27 @@ export function drawDoc(text: string, pending: number | null, active: number | n
         const cm = CALLOUT.exec(q[2])!;
         const words = q[1].length + cm[0].length;
         if (rec) tookLine("paragraph", [[q[1].length, words]], [words, l.length]);
-        out.push(`<div class="ln q${tint}${bare ? " cohid" : edge}${cur}${hid}">${mk(q[1])}${mk(cm[0], "comark")}${head}${inline(q[2].slice(cm[0].length), look, {}, q[1].length + cm[0].length, endsOf(i))}</div>`);
+        out.push(`<div class="ln q${tint}${bare ? " cohid" : edge}">${mk(q[1])}${mk(cm[0], "comark")}${head}${inline(q[2].slice(cm[0].length), look, {}, q[1].length + cm[0].length)}</div>`);
         continue;
       }
       if (!q[2].trim()) {
         if (rec) tookLine("blank", []);
-        out.push(`<div class="ln q${tint}${edge}${cur}${hid}">${mk(q[1])}${head}${esc(q[2])}</div>`);
+        out.push(`<div class="ln q${tint}${edge}">${mk(q[1])}${head}${esc(q[2])}</div>`);
         continue;
       }
-      const { cls: c2, html, style } = lineHtml(q[2], look, false, q[1].length, endsOf(i));
-      out.push(`<div class="ln q ${c2}${tint}${edge}${cur}${hid}"${style ? ` style="${style}"` : ""}>${mk(q[1])}${head}${html}</div>`);
+      const { cls: c2, html, style } = lineHtml(q[2], look, false, q[1].length);
+      out.push(`<div class="ln q ${c2}${tint}${edge}"${style ? ` style="${style}"` : ""}>${mk(q[1])}${head}${html}</div>`);
       continue;
     }
     if (!l.trim()) {
       if (rec) tookLine("blank", []);
-      out.push(hidden.has(i) ? `<div class="ln hid">${esc(l) || "<br>"}</div>` : gap(l, i, pending));
+      out.push(gap(l));
       continue;
     }
     const fm = FOLD_MARK.exec(l);
     if (rec && fm) tookLine(undefined, [[fm.index, l.length]]);
-    const { cls: c2, html, style } = lineHtml(fm ? l.slice(0, fm.index) : l, look, true, 0, endsOf(i));
-    out.push(`<div class="ln ${c2}${cur}${hid}"${style ? ` style="${style}"` : ""}>${fold}${html}${fm ? mk(fm[0], "foldmk") : ""}${more}</div>`);
+    const { cls: c2, html, style } = lineHtml(fm ? l.slice(0, fm.index) : l, look, true);
+    out.push(`<div class="ln ${c2}"${style ? ` style="${style}"` : ""}>${html}${fm ? mk(fm[0], "foldmk") : ""}</div>`);
   }
   return out;
-}
-
-// ---------- writing ----------
-
-/** ↩ continues lists (a task's next one is open; numbers: lists.ts), quotes and callouts; an empty one ends. */
-function lineKind(line: string): LineKind | null {
-  const li = RULE.test(line) ? null : LIST.exec(line);
-  if (li) return { kind: "list", indent: li[1].length, empty: !li[5].trim(), next: li[1] + nextMarker(li[2]) + li[3] + (li[4] ? "[ ] " : "") };
-  const q = QUOTE.exec(line);
-  return q ? { kind: "quote", indent: 0, empty: !q[2].trim(), next: q[1].endsWith(" ") ? q[1] : `${q[1]} ` } : null;
-}
-
-const LINE_PREFIX = /^ *(?:#{1,6} +|[-*+] +(?:\[[ xX]\] +)?|\d+[.)] +|>+ ?)/;
-
-/** The right-click list: Bear's marks, 念念不忘's keys where the two differ. In layers (MdMenu's groups) — the page's
- * own on top (`lead`: 记到念念不忘, 柚子链接…), then 文字 / 段落 / 插入 and what the page adds to them or after them (公式,
- * 提示框, a table's rows and columns). */
-function formats(extra: Format[]): Format[] {
-  const lead = extra.filter((f) => f !== "-" && f.lead);
-  const rest = extra.filter((f) => f === "-" || !f.lead);
-  return [...lead, ...(lead.length ? ["-" as const] : []), ...BASE, ...rest];
-}
-
-const BASE: Format[] = [
-  { label: "加粗", keys: "⌘B", wrap: "**", group: "文字" },
-  { label: "斜体", keys: "⌘I", wrap: "*", group: "文字" },
-  { label: "下划线", keys: "⌘U", wrap: "~", group: "文字" },
-  { label: "删除线", keys: "⌘⇧E", wrap: "~~", group: "文字" },
-  { label: "高亮", keys: "⌘⇧H", wrap: "==", group: "文字" },
-  { label: "行内代码", keys: "⌘⇧C", wrap: "`", group: "文字" },
-  { label: "链接", keys: "⌘⇧K", around: ["[", "](https://)"], group: "文字" },
-  { label: "大标题", keys: "⌥⌘1", line: "# ", group: "段落" },
-  { label: "中标题", keys: "⌥⌘2", line: "## ", group: "段落" },
-  { label: "小标题", keys: "⌥⌘3", line: "### ", group: "段落" },
-  { label: "列表", line: "- ", group: "段落" },
-  { label: "编号列表", line: "1. ", group: "段落" },
-  { label: "待办", keys: "⌘⇧L", line: "- [ ] ", group: "段落" },
-  { label: "引用", line: "> ", group: "段落" },
-  { label: "代码块", around: ["```\n", "\n```"], block: true, group: "插入" },
-  { label: "表格", insert: "| 列 1 | 列 2 |\n| --- | --- |\n|  |  |", group: "插入" },
-  { label: "分隔线", insert: "---", group: "插入" },
-];
-
-/** 见字如面's flavor; `look` is read at every draw (folds, pictures, renders change without a new flavor). `menu`: a
- * right-click's own list (a table's: Editor.tsx). */
-export function bearFlavor(look: () => Look, extra: () => Format[], menu?: Flavor["menu"]): Flavor {
-  return {
-    menu,
-    caretAware: true,
-    draw: (text, pending, active, sel) => drawDoc(text, pending, active, look(), sel),
-    onCaret: showGroups,
-    line: lineKind,
-    wraps: [
-      { key: "b", mark: "**" },
-      { key: "i", mark: "*" },
-      { key: "u", mark: "~" },
-      { key: "e", shift: true, mark: "~~" },
-      { key: "h", shift: true, mark: "==" },
-      { key: "c", shift: true, mark: "`" },
-    ],
-    get formats() {
-      return formats(extra());
-    },
-    linePrefix: LINE_PREFIX,
-  };
 }

@@ -40,7 +40,7 @@ const scanner = await vite.ssrLoadModule("/src/modules/articles/scan.ts");
 const own = (name) => !name.includes("://") && /\.(png|jpg|pdf)$/.test(name);
 const LOOK = {
   image: (n) => (own(n) ? "x" : null), file: () => false, thing: () => undefined, sticker: () => "",
-  math: () => "<i></i>", mermaid: () => null, code: () => null, folds: new Set(),
+  math: () => "<i></i>", mermaid: () => null, code: () => null,
 };
 const unesc = (s) => s.replace(/&(amp|lt|gt|quot|#39|#8203);/g, (_, k) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", "#8203": "" })[k]);
 /** What a cell's HTML reads as: its breaks as line breaks, no units, marks, sources or rendered bits. */
@@ -53,7 +53,7 @@ const reads = (html) => unesc(html
 
 const RANK = { block: 0, line: 1, cell: 2, inline: 3 };
 function fromBear(text) {
-  const drawn = bear.recorded(() => bear.drawDoc(text, null, null, LOOK));
+  const drawn = bear.recorded(() => bear.drawDoc(text, LOOK));
   const lines = text.split("\n");
   const starts = [];
   for (let i = 0, p = 0; i < lines.length; p += lines[i++].length + 1) starts.push(p);
@@ -184,7 +184,7 @@ for (const bit of ["[", "![", "[[", "**a ", "*a ", "~~", "~a ", "==", "==🟢a "
     let ms = Infinity;
     for (let k = 0; k < 5 && ms > 25; k++) {
       const from = performance.now();
-      bear.drawDoc(text, null, null, LOOK);
+      bear.drawDoc(text, LOOK);
       ms = Math.min(ms, performance.now() - from);
     }
     if (ms > slowest[0]) slowest = [ms, text.slice(0, 12)];

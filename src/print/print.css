@@ -1,6 +1,6 @@
 /* 见字如面's PDF pages (src/print, print.rs): A4 at 1 CSS px = 1 pt, the two looks of the canvas 「见字如面」 (visual-
    atelier canvases/pomelo-explore/notes: Notes-PDF-Pomelo, Notes-PDF-Print). 柚儿园 follows the palette (light);
-   印刷's colours are fixed. The article's lines are the writing box's (articles.css), every mark hidden. */
+   印刷's colours are fixed. The article's lines are drawn as in articles.css, every mark hidden. */
 /* nothing clips (index.css clips the app's body to the window; the pages are absolute while drawn) */
 html, body { margin: 0; padding: 0; background: transparent; overflow: visible !important; height: auto !important; }
 .pv-host { position: relative; }
@@ -31,9 +31,9 @@ html:has(.pv-preview), body.pv-preview { overflow: auto !important; height: auto
 .pv-tocl i { flex: 1; min-width: 12px; border-bottom: 1.2px dotted currentColor; opacity: 0.55; transform: translateY(-3px); }
 .pv-tocl .n { font-variant-numeric: tabular-nums; }
 
-/* the lines: 11 pt, nothing of the writing box but the text */
-.pv-text { --ar-size: 11px; --ar-leading: 1.85; --gut: 0px; min-height: 0 !important; color: var(--foreground); }
-.pv-text .mk, .pv-text .hg, .pv-text .fold, .pv-text .folded, .pv-text .msrc, .pv-text .srchid, .pv-text .srcline, .pv-text .tsep { display: none !important; }
+/* the lines: 11 pt */
+.pv-text { --ar-size: 11px; --ar-leading: 1.85; --gut: 0px; color: var(--foreground); }
+.pv-text .mk, .pv-text .hg, .pv-text .msrc, .pv-text .srchid, .pv-text .srcline, .pv-text .tsep { display: none !important; }
 .pv-text > .ln:first-child { margin-top: 0; }
 .pv-text .ln.gap { height: 0.55em; line-height: 0.55em; }
 .pv-text .h1 { --hs: 1.8; }
@@ -43,9 +43,8 @@ html:has(.pv-preview), body.pv-preview { overflow: auto !important; height: auto
 .pv-text .h { margin-top: 0.6em; line-height: 1.4; }
 .pv-text .hr { height: 1.2em; }
 .pv-text .hr::after { left: 0; }
-/* a table as wide as the page, its columns in proportion (layout.ts); nothing to scroll or drag */
+/* a table as wide as the page, its columns in proportion (layout.ts) */
 .pv-text .ln.tr { width: 100%; max-width: none; }
-.pv-text .td { left: 0; }
 .pv-print .pv-text .ln.tr { --tline: #bdbdb6; }
 .pv-print .pv-text .ln.tr.th { background: #efefea; }
 .pv-print .pv-text .ln.tr.tz { background: #f7f7f3; }

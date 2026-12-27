@@ -43,7 +43,6 @@ export type Article = {
   updatedAt: string;
 };
 export type Filter = { view?: View; tag?: string; q?: string; id?: number };
-type Patch = { content?: string; pinned?: boolean; archived?: boolean; attachments?: number[] };
 type Counts = Record<View, number>;
 type Overview = { counts: Counts; tags: TagCount[]; pinned: string[] };
 
@@ -63,8 +62,7 @@ export const articlesApi = {
   overview: () => invoke<Overview>("articles_overview"),
   titles: () => invoke<Link[]>("articles_titles"),
   get: (id: number) => invoke<Article>("article_get", { id }),
-  create: (patch: Patch) => invoke<Article>("article_create", { patch }),
-  update: (v: { id: number; patch: Patch; createdAt?: string }) => invoke<Article>("article_update", v),
+  update: (v: { id: number; patch: { pinned?: boolean; archived?: boolean } }) => invoke<Article>("article_update", v),
   trash: (id: number) => invoke<void>("article_trash", { id }),
   restore: (id: number) => invoke<void>("article_restore", { id }),
   remove: (id: number) => invoke<void>("article_delete", { id }),
@@ -84,7 +82,7 @@ export const articlesApi = {
   bearPreview: () => invoke<BearPreview>("articles_bear_preview"),
   bearImport: () => invoke<ImportReport>("articles_bear_import"),
   importFiles: (paths: string[]) => invoke<ImportReport>("articles_import_files", { paths }),
-  /** Something of it couldn't be saved when 芝麻开门 shut, and the native editor has it. */
+  /** Something of it couldn't be saved when 芝麻开门 shut, and the editor still has it. */
   kept: (a: { id: number; createdAt: string }) => invoke<boolean>("native_kept", { id: a.id, createdAt: a.createdAt }),
 };
 
@@ -96,36 +94,19 @@ export const useArticlesOverview = (enabled = true) => useQuery({ queryKey: [...
 export const useTitles = () => useQuery({ queryKey: [...ARTICLES_KEY, "titles"], queryFn: articlesApi.titles });
 export const oneKey = (id: number | null) => [...ARTICLES_KEY, "one", id];
 
-// The editor's saves and the reads of one article take turns. The commands run off the main thread (articles.rs), so a
-// read sent while a save is on its way can come back with the text from before it; an editor starting from that (or
-// taking it as "changed elsewhere") would write the old text over the new one with its next save. Every save of the
-// editor is announced with `whileSaving` the moment it is asked for; a read waits for those and reads again when one
-// was asked for meanwhile.
+// A read sent while a save is on its way can come back with the text from before it (the commands run off the main thread,
+// articles.rs); the page would take that as "changed elsewhere". So a read is made again when a save landed meanwhile.
 let saves = 0;
-/** A native save landed: reads sent before it must read the article again. */
 export const nativeSaved = () => { saves++; };
-let settled: Promise<void> = Promise.resolve();
-export function whileSaving<T>(job: Promise<T>): Promise<T> {
-  saves++;
-  const quiet = job.then(
-    () => {},
-    () => {},
-  );
-  settled = Promise.all([settled, quiet]).then(() => {});
-  return job;
-}
 async function readArticle(id: number): Promise<Article> {
   for (;;) {
-    let waited: Promise<void>;
-    do await (waited = settled);
-    while (waited !== settled);
     const at = saves;
     const a = await articlesApi.get(id);
     if (at === saves) return a;
   }
 }
 /** One article for the editor: not kept once nobody shows it (gcTime 0: the editor starts from a fresh read, never from
- * what an earlier visit left) and kept in step with the editor's own saves (Editor.tsx writes each saved article here). */
+ * what an earlier visit left) and kept in step with the editor's own saves (NativeEditor.tsx writes each saved article here). */
 export const useArticle = (id: number | null) => useQuery({ queryKey: oneKey(id), queryFn: () => readArticle(id!), enabled: id !== null, gcTime: 0, staleTime: 0 });
 
 export function useArticleMutations() {

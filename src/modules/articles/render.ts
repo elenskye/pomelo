@@ -1,5 +1,5 @@
 // 见字如面's renders, cached across articles: formulas (KaTeX), code (highlight.js, cut into lines), Mermaid diagrams.
-// The writing box (Editor.tsx) and the print page (src/print) draw with the same ones.
+// The native editor (through src/render) and the print page (src/print) draw with the same ones.
 import katex from "katex";
 import "katex/dist/katex.min.css";
 import { errorText } from "@/shared/feedback";
@@ -79,7 +79,7 @@ type Diagram = { svg: string } | { error: string };
 const diagramCache = new Drawn<Diagram>(300);
 const diagramWaits = new Map<string, Promise<void>>();
 let mermaidSeq = 0;
-export function renderDiagram(src: string, dark: boolean, then: () => void): Diagram | null {
+function renderDiagram(src: string, dark: boolean, then: () => void): Diagram | null {
   const k = `${dark ? "d" : "l"}\u0000${src}`;
   const done = diagramCache.get(k);
   if (done) return done;
@@ -99,7 +99,6 @@ export function renderDiagram(src: string, dark: boolean, then: () => void): Dia
   } else void diagramWaits.get(k)!.then(then);
   return null;
 }
-
 
 /** A diagram once drawn (for the print page, which waits for it). */
 export function diagramReady(src: string, dark: boolean): Promise<Diagram> {

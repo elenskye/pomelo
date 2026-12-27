@@ -7,15 +7,12 @@
 // 专心写 fills the window (the top bar too) with the article and 「缩小」: the article is always drawn into one node of
 // its own (a portal), which moves between the card and <body> — the box stays mounted (caret, its ⌘Z). A new article is written straight away and
 // kept from its first word: it starts as an empty first-level heading (the caret there) and, in a tag view, that tag on
-// the second line. 「设置」 is the module's second page (纸签), the only one with a title. Both editors save before
-// a navigation or a row action can replace them; 设置「写字框」 says which is used (`articles.editor`), the native one unless
-// told. That is settled as an article opens (`Writer`) and stays so until it is left; one the native editor has unsaved
-// words of (native_editor/save.rs `Kept`) opens in that one whatever is set.
+// the second line. 「设置」 is the module's second page (纸签), the only one with a title. The editor saves before
+// a navigation or a row action can replace it.
 import { forwardRef, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { leave } from "@/app/leave";
-import { api } from "@/shared/ipc";
 import { moduleById } from "@/app/modules";
 import { usePageContext } from "@/app/pageContext";
 import { useSubNav, useSubPage } from "@/app/subpage";
@@ -31,13 +28,13 @@ import { TagTree, type TagScope } from "@/modules/notes/TagTree";
 import { Unlock, useOpenVault } from "@/modules/vault/Gate";
 import { VAULT_STATUS_KEY, useVaultStatus, vaultApi, type VaultStatus } from "@/modules/vault/api";
 import { articlesApi, listDate, oneKey, useArticle, useArticleMutations, useArticles, useArticlesOverview, useSimilarArticles, useTitles, type Article, type Filter, type Summary, type View } from "./api";
-import { ArticleEditor, type BarMode, type EditorHandle, type EditorProps, type Look2 } from "./Editor";
 import { NativeEditor, type NativeProps, type Stuck } from "./NativeEditor";
 import { drawDoc, type Look } from "./bear";
 import { BearDialog, ExportDialog, useImportFiles } from "./Transfer";
 import type { ExportTarget } from "./api";
 import { useSwipes } from "./swipe";
 import { Shelf } from "./Shelf";
+import { DEFAULT_LOOK, type BarMode, type EditorHandle, type EditorProps, type Look2 } from "./types";
 import { BacklinkButton } from "@/shared/links/LinkParts";
 import { Menu, type MenuAt, type MenuRow } from "@/app/Menu";
 import "./articles.css";
@@ -67,8 +64,6 @@ const MAX = { t: 300, l: 440 };
 // widths saved before a minimum went up open at the new minimum
 const atLeast = (c: Cols): Cols => ({ t: Math.max(MIN.t, c.t), l: Math.max(MIN.l, c.l) });
 
-/** Bear's spacing (its default, measured): 17 px, lines 1.9 apart, a fifth of the size after each line, blank lines whole. */
-const DEFAULT_LOOK: Look2 = { size: 17, leading: 1.9, para: 0.2, width: 680, bar: "always" };
 const isLook = (v: unknown): v is Look2 => {
   const l = v as Look2;
   return !!l && typeof l.size === "number" && typeof l.leading === "number" && (l.para === undefined || typeof l.para === "number") && (l.width === null || typeof l.width === "number") && (l.bar === "always" || l.bar === "select");
@@ -78,66 +73,38 @@ function useLook() {
   const [look, setLook] = useSetting<Look2>("articles.look", DEFAULT_LOOK, isLook);
   return [{ ...look, para: look.para ?? DEFAULT_LOOK.para }, setLook] as const;
 }
-/** Which editor writes: the native one, or the page's own (kept a while in case). */
-type Which = "native" | "web";
-const INFO = { queryKey: ["app_info"], queryFn: api.appInfo, staleTime: Infinity };
-const WHICH = { queryKey: ["articles.editor"], queryFn: () => api.settingsGet<unknown>("articles.editor"), staleTime: Infinity };
-/** 设置's row; `which` is null until it is read. */
-function useWhich() {
-  const qc = useQueryClient();
-  const toast = useToast();
-  const info = useQuery(INFO);
-  const saved = useQuery(WHICH);
-  const which: Which | null = !info.data?.nativeEditor || saved.data === undefined ? null : saved.data === "web" ? "web" : "native";
-  const set = async (v: Which) => {
-    const was = saved.data;
-    qc.setQueryData(WHICH.queryKey, v);
-    try {
-      await api.settingsSet("articles.editor", v);
-    } catch (e) {
-      qc.setQueryData(WHICH.queryKey, was);
-      void qc.invalidateQueries({ queryKey: WHICH.queryKey });
-      toast(errorText(e), "error");
-    }
-  };
-  return { which, set };
-}
-/** `shut`: the native one, once 芝麻开门 is open (what it has unsaved is under its key, the article encrypted no longer). */
-async function pickEditor(qc: QueryClient, a: Article | null): Promise<Which | "shut"> {
-  if (!(await qc.fetchQuery(INFO)).nativeEditor) return "web";
-  if (a && (await articlesApi.kept(a))) {
-    const vault = await vaultApi.status();
-    qc.setQueryData(VAULT_STATUS_KEY, vault);
-    return vault.state === "locked" && !a.trashedAt ? "shut" : "native";
-  }
-  return (await qc.fetchQuery(WHICH)) === "web" ? "web" : "native";
+/** Something of it couldn't be saved while it was encrypted (native_editor/save.rs `Kept`): that is under 芝麻开门's key, so
+ * the article, encrypted no longer, opens once that is open. */
+async function keptShut(qc: QueryClient, a: Article): Promise<boolean> {
+  if (!(await articlesApi.kept(a))) return false;
+  const vault = await vaultApi.status();
+  qc.setQueryData(VAULT_STATUS_KEY, vault);
+  return vault.state === "locked" && !a.trashedAt;
 }
 /** The box an article is written in, one mount for as long as it is open. */
 const Writer = forwardRef<EditorHandle, EditorProps & NativeProps>(function Writer(props, handle) {
   const qc = useQueryClient();
   const toast = useToast();
   const vault = useVaultStatus().data;
-  // (what couldn't be saved is kept by the native one)
-  const [which, setWhich] = useState<Which | "shut" | null>(props.adopt ? "native" : null);
+  /** null: not known yet. */
+  const [shut, setShut] = useState<boolean | null>(props.adopt || !props.article ? false : null);
   useEffect(() => {
-    if (which) return;
+    if (shut !== null || !props.article) return;
     let live = true;
-    // not read: the usual one, this once
-    const failed = (e: unknown) => (live && toast(errorText(e), "error"), "native" as const);
-    void pickEditor(qc, props.article).catch(failed).then((w) => live && setWhich(w));
+    const failed = (e: unknown) => (live && toast(errorText(e), "error"), false);
+    void keptShut(qc, props.article).catch(failed).then((s) => live && setShut(s));
     return () => {
       live = false;
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
-    if (which === "shut" && vault?.state === "open") setWhich("native");
-  }, [which, vault?.state]);
-  if (which === "native") return <NativeEditor ref={handle} {...props} />;
-  if (which === "web") return <ArticleEditor ref={handle} {...props} />;
+    if (shut && vault?.state === "open") setShut(false);
+  }, [shut, vault?.state]);
+  if (shut === false) return <NativeEditor ref={handle} {...props} />;
   return (
     <>
       {props.head}
-      {which === "shut" && props.article && vault && <Shut title={props.article.title} vault={vault} />}
+      {shut && props.article && vault && <Shut title={props.article.title} vault={vault} />}
     </>
   );
 });
@@ -187,7 +154,7 @@ function Slider(props: { label: string; value: number; min: number; max: number;
 }
 
 const SAMPLE = "# 东京的第三天\n早上被楼下面包店的香味叫醒。今天的计划是谷中银座和根津，走累了就找一家咖啡店坐下来，把昨天的照片挑一挑。\n\n下午下了一阵雨，躲进一家旧书店，买到一本 1987 年的旅行手册。\n- 谷中银座的炸肉饼\n- 根津神社的千本鸟居";
-const SAMPLE_LOOK: Look = { image: () => null, file: () => false, thing: () => undefined, sticker: () => "", math: () => null, mermaid: () => null, code: () => null, folds: new Set() };
+const SAMPLE_LOOK: Look = { image: () => null, file: () => false, thing: () => undefined, sticker: () => "", math: () => null, mermaid: () => null, code: () => null };
 
 function Settings() {
   const [saved, setLook] = useLook();
@@ -205,9 +172,8 @@ function Settings() {
     }, 250);
   };
   useEffect(() => () => window.clearTimeout(keep.current), []);
-  const sample = useMemo(() => drawDoc(SAMPLE, null, null, SAMPLE_LOOK).join(""), []);
+  const sample = useMemo(() => drawDoc(SAMPLE, SAMPLE_LOOK).join(""), []);
   const isDefault = look.size === DEFAULT_LOOK.size && look.leading === DEFAULT_LOOK.leading && look.para === DEFAULT_LOOK.para && look.width === DEFAULT_LOOK.width;
-  const editor = useWhich();
   const [bear, setBear] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [importFiles, importDialog] = useImportFiles();
@@ -235,11 +201,6 @@ function Settings() {
         <Row label="格式条">
           <Segmented<BarMode> ariaLabel="格式条" value={look.bar} onChange={(bar) => set({ bar })} options={[{ value: "always", label: "一直在" }, { value: "select", label: "选中时" }]} />
         </Row>
-        {editor.which && (
-          <Row label="写字框">
-            <Segmented<Which> ariaLabel="写字框" value={editor.which} onChange={(v) => void editor.set(v)} options={[{ value: "native", label: "原生" }, { value: "web", label: "旧的" }]} />
-          </Row>
-        )}
         <Row label="从 Bear 搬家">
           <Button onClick={() => setBear(true)}>开始…</Button>
         </Row>
@@ -260,7 +221,7 @@ function Settings() {
       </div>
       <div className="pm-card min-w-0 flex-1 self-start !py-5 !pr-6" data-hand="card" data-seed={1461}>
         <div className="ar-sample" style={{ "--ar-size": `${look.size}px`, "--ar-leading": look.leading, "--ar-para": `${look.para}em`, maxWidth: look.width ?? undefined, paddingLeft: `calc(${look.size}px * 2.7)` } as CSSProperties}>
-          <div className="ar-text !min-h-0" aria-hidden dangerouslySetInnerHTML={{ __html: sample }} />
+          <div className="ar-text" aria-hidden dangerouslySetInnerHTML={{ __html: sample }} />
         </div>
       </div>
     </div>
@@ -351,7 +312,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
   /** 专心写, in and out: the caret stays, and the keyboard is the text's again (the button had taken it). */
   const setFocused = (on: boolean) => {
     setFocus(on);
-    editor.current?.focus?.();
+    editor.current?.focus();
   };
   const [drag, setDrag] = useState<"t" | "l" | null>(null);
   /** ⌘ / ⇧-clicked (two or more: the right side offers to export them). */
@@ -756,7 +717,7 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
         </div>
         <div ref={slot as React.RefObject<HTMLDivElement>} className="ar-slot" />
         {shelf && !focus && showEditor && (
-          <Shelf onClose={toggleShelf} onHover={(x, y) => editor.current?.dropHint(x, y) ?? false} onDrop={(x, y, line) => editor.current?.dropLine(x, y, line) ?? false} carry={() => editor.current?.carry} />
+          <Shelf onClose={toggleShelf} carry={() => editor.current?.carry} />
         )}
         {createPortal(
           <>
@@ -810,7 +771,6 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
               ref={editor}
               article={fresh ? null : article}
               seed={fresh?.seed}
-              titles={titles}
               tags={tagNames}
               look={look}
               onBar={(bar) => setLook({ ...look, bar })}
@@ -830,7 +790,6 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
                 else toast(`没有叫「${t}」的笔记`);
               }}
               onOpenTag={(t) => void go(null, t)}
-              onOpenId={(id) => void open(id)}
               readOnly={!!article?.trashedAt}
               head={head(fresh ? null : article)}
             />

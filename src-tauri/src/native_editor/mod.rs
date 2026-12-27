@@ -396,8 +396,8 @@ impl Coordinator {
     }
 }
 
-/// It is in the window. Whether it writes is the page's setting (ArticlesPage.tsx `useWhich`).
-pub fn enabled() -> bool { EDITOR.load(Ordering::Acquire) != 0 }
+/// It is in the window.
+fn enabled() -> bool { EDITOR.load(Ordering::Acquire) != 0 }
 pub fn init(app: &AppHandle) {
     let _ = APP.set(app.clone());
     quit::install();

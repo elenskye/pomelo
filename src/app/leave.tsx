@@ -7,7 +7,7 @@
 // - every other navigation to another path (links inside pages, the folder tabs, a page's own sub-page switch) goes
 //   through the router's navigator, which `LeaveGate` wraps.
 // Editors register a saver: navigation waits for the saved text, or asks before dropping it. A second way out
-// during the handshake is ignored. Quit saves the web editors before the native side decides whether to exit.
+// during the handshake is ignored. Quit saves what the page holds before the native side decides whether to exit.
 import { useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { UNSAFE_NavigationContext as NavigationContext, useLocation, type To } from "react-router";
 import { DISCARD, useConfirm } from "@/shared/feedback";

@@ -1,6 +1,6 @@
 // What the native editor wears (Wear.swift `Worn`): 设置's sizes and articles.css's colours as they are now. It can't read
 // CSS, so they are worked out here and handed over whole whenever 设置, the palette or the light changes.
-import type { Look2 } from "./Editor";
+import type { Look2 } from "./types";
 
 const TONES = { comment: "--muted-foreground", keyword: "--chart-4", string: "--pm-up", number: "--chart-3", title: "--pm-link", meta: "--chart-2", deletion: "--destructive" };
 const BOXES = { note: "sky", tip: "mint", important: "grape", warning: "orange", caution: "pink" };

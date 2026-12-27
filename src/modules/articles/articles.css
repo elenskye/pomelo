@@ -1,4 +1,4 @@
-/* 见字如面 (modules/articles): the page's columns, the writing box drawn by bear.ts, the format bar. Body in PingFang
+/* 见字如面 (modules/articles): the page's columns, the text as bear.ts draws it. Body in PingFang
    (--font-reading, the second exception after 柚子's messages), headings in the hand font; colours are variables. */
 
 /* ---------- the page: three columns on the paper, only the two lines between them ---------- */
@@ -26,41 +26,26 @@
 .ar-focus { position: fixed; inset: 0; z-index: 80; isolation: isolate; background: var(--color-paper); display: flex; flex-direction: column; font-family: var(--font-sans); color: var(--foreground); }
 .ar-focus .ar-head { padding: 14px 18px 0; }
 .ar-paper { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
-/* the window's lower edge is right there: the bar stands higher, so the tags hanging under its buttons show whole */
-.ar-focus .ar-bar-dock { bottom: 56px; }
-.ar-focus .ar-page { padding-bottom: 128px; }
 
-/* ---------- the writing box ---------- */
+/* ---------- the editor (the native one stands in its box) ---------- */
 .ar-editor { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .ar-editor.dropping { box-shadow: inset 0 0 0 2px var(--primary); border-radius: 14px; }
 .ar-head { display: flex; align-items: center; justify-content: flex-end; gap: 4px; padding: 0 12px 0; min-height: 34px; }
-.ar-scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; }
-.ar-page { max-width: var(--ar-width, 680px); margin: 0 auto; padding: 10px 40px 48px calc(var(--ar-size, 17px) * 2.7); }
-.ar-text { --gut: calc(var(--ar-size, 17px) * 2.6); font-family: var(--font-reading); font-size: var(--ar-size, 17px); line-height: var(--ar-leading, 1.75); color: var(--foreground); min-height: 60vh; }
-/* with 柚子链接 after the text, a short article doesn't push them out of sight (a click below still writes: Editor.tsx) */
-.ar-page.linked .ar-text { min-height: 9em; }
-.ar-text .ln { position: relative; }
-/* drawn bits are never picked: with one that can be at the box's very start or end (a heading's fold arrow, a folded line's 「…」) WebKit's select-all (⌘A) ends as a caret at the end */
-.ar-text [data-pv] { -webkit-user-select: none; user-select: none; }
-.ar-text .ln.gap { height: 0.7em; line-height: 0.7em; }
-/* the writing box spaces lines as Bear does (设置): a blank line is a whole line, every line has --ar-para after it
-   (blocks drawn as one piece — code, formulas, tables, callouts — set their own padding and keep theirs) */
-.ar-editor .ar-text .ln.gap, .ar-sample .ln.gap { height: auto; line-height: inherit; }
-.ar-editor :where(.ar-text > .ln), .ar-sample :where(.ar-text > .ln) { padding-bottom: var(--ar-para, 0em); }
-.ar-text .ln.tr, .ar-text .ln.tsep { padding-bottom: 0; }
-.ar-text .ln.hid, .ar-text .srcline, .ar-text .srchid { display: none; }
 
-/* marks (bear.ts): drawn only where the caret is, as in Bear 2. An inline construct's (.fx) while an end of the selection
-   is in it or next to it (a nested one only when the caret is in that one); a block's (direct children of the line: a
-   quote's >, a fence, a picture's source, a fold mark …) on the caret's line or block. A table keeps its pipes' room
-   and a rule its line; a footnote keeps its label. */
-.ar-text .mk { color: var(--muted-foreground); opacity: 0.75; }
-.ar-text .fx:not(.on) .mk, .ar-text .fx:not(.on) .msrc { display: none; }
-.ar-text .fx.on > .mrender, .ar-text .fx.on > .img-inline { display: none; }
-.ar-text .fx.on > .mk.imgsrc { font-size: 0.8em; }
-.ar-text .ln:not(.cur) > .mk { display: none; }
-.ar-text .ln.fndef > .mk { display: inline; }
-.ar-text .cur > .mk.imgsrc { font-size: 0.8em; }
+/* ---------- the text as bear.ts draws it: exports and prints (print.css on top), the sample in 设置, src/render ---------- */
+.ar-text { --gut: calc(var(--ar-size, 17px) * 2.6); font-family: var(--font-reading); font-size: var(--ar-size, 17px); line-height: var(--ar-leading, 1.75); color: var(--foreground); }
+.ar-text .ln { position: relative; }
+.ar-text .ln.gap { height: 0.7em; line-height: 0.7em; }
+/* the sample spaces lines as Bear does (设置): a blank line is a whole line, every line has --ar-para after it
+   (blocks drawn as one piece — code, formulas, tables, callouts — set their own padding and keep theirs) */
+.ar-sample .ln.gap { height: auto; line-height: inherit; }
+.ar-sample :where(.ar-text > .ln) { padding-bottom: var(--ar-para, 0em); }
+.ar-text .ln.tr, .ar-text .ln.tsep { padding-bottom: 0; }
+.ar-text .srcline, .ar-text .srchid { display: none; }
+
+/* marks (bear.ts) aren't drawn; a rule keeps its line's height, a footnote its label */
+.ar-text .mk, .ar-text .msrc { display: none; }
+.ar-text .ln.fndef > .mk { display: inline; color: var(--muted-foreground); opacity: 0.75; }
 
 /* headings: the hand font; --hs is the size against the body's */
 .ar-text .h { --hs: 1; font-family: var(--font-sans); font-weight: 700; line-height: max(1.35, calc(var(--ar-leading, 1.75) * 0.74)); margin-top: 0.85em; margin-bottom: 0.25em; font-size: calc(var(--hs) * 1em); }
@@ -93,15 +78,12 @@
 .ar-text .hl-grape { background: var(--pm-cat-grape-bg); }
 .ar-text .lk { color: var(--pm-link); text-decoration: underline; text-underline-offset: 0.16em; text-decoration-color: color-mix(in srgb, var(--pm-link) 45%, transparent); cursor: pointer; }
 /* 柚子链接 in the text (links.css draws the chip and the Pomelo link): the sticker sits in front of the name; a set-in note
-   is a small white card in 念念不忘's 手札体, its source above it (dimmed) on the caret's line, the card's edge then bolder */
+   is a small white card in 念念不忘's 手札体 */
 .ar-text .pm-lk { white-space: normal; padding: 0 0.28em 0 0.14em; }
 .ar-text .pm-lk-mk { display: inline-block; vertical-align: -0.18em; margin-right: 0.2em; line-height: 0; }
 .ar-text .embline { display: block; }
-.ar-text .embline:not(.cur) > .mk.embsrc { display: none; }
-.ar-text .embline.cur > .mk.embsrc { display: block; font-family: var(--font-sans); font-size: 0.8em; color: var(--muted-foreground); }
 .ar-text .emb { display: block; margin: 0.35em 0 0.2em; cursor: default; }
 .emb-card { border: 1.5px solid color-mix(in srgb, var(--pm-pen) 55%, transparent); border-radius: 12px; background: var(--card); padding: 11px 16px 13px; font-family: var(--font-sans); box-shadow: 0 1px 0 var(--pm-shadow); }
-.ar-text .embline.cur .emb-card { border-width: 2.4px; border-color: var(--primary); }
 .emb-card.gone { border-style: dashed; background: none; color: var(--muted-foreground); font-size: 14px; box-shadow: none; }
 .emb-card.wait { opacity: 0.6; }
 .emb-h { display: flex; align-items: center; gap: 7px; font-size: 13px; line-height: 18px; color: var(--muted-foreground); }
@@ -155,7 +137,7 @@
 .ar-text .ln.cohid { display: none; }
 
 /* code */
-.ar-text .code, .ar-text .fence, .ar-text .mathsrc { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.82em; line-height: 1.65; background: color-mix(in srgb, var(--muted) 75%, transparent); padding: 0 1em; white-space: pre-wrap; }
+.ar-text .code, .ar-text .fence { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.82em; line-height: 1.65; background: color-mix(in srgb, var(--muted) 75%, transparent); padding: 0 1em; white-space: pre-wrap; }
 .ar-text .fence.top { border-radius: 10px 10px 0 0; padding-top: 0.35em; }
 .ar-text .fence.bottom { border-radius: 0 0 10px 10px; padding-bottom: 0.35em; margin-bottom: 0.2em; }
 .ar-text .hljs-comment, .ar-text .hljs-quote { color: var(--muted-foreground); font-style: italic; }
@@ -168,71 +150,30 @@
 
 /* tables (bear.ts, after Bear): a rounded frame drawn row by row, the head shaded and bold, every other row tinted,
    lines between the cells. A row is a line of cells side by side, as wide as its columns (--w<n> in its style; the
-   column's alignment --a<n>), never wider than the text: past that the cells slide in it by --tx (Editor.tsx scrolls it).
-   The pipes (.tp) and the rule line aren't drawn. WebKit takes a row's cells for lines one under another (↑ ↓ went
-   sideways): Editor.tsx moves the caret up and down itself. */
+   column's alignment --a<n>), never wider than the text. The pipes (.tp) and the rule line aren't drawn. */
 .ar-text .ln.tr { --tline: color-mix(in srgb, var(--pm-pen) 24%, var(--border)); display: flex; width: fit-content; max-width: 100%; box-sizing: border-box; overflow-x: clip; border: solid var(--tline); border-width: 0 1px 1px; line-height: 1.6; }
 .ar-text .ln.tr.th { border-top-width: 1px; border-radius: 8px 8px 0 0; margin-top: 0.45em; background: color-mix(in srgb, var(--pm-pen) 9%, transparent); font-weight: 700; }
 .ar-text .ln.tr.tlast { border-radius: 0 0 8px 8px; margin-bottom: 0.6em; }
 .ar-text .ln.tr.th.tlast { border-radius: 8px; }
 .ar-text .ln.tr.tz { background: color-mix(in srgb, var(--pm-pen) 3.5%, transparent); }
-.ar-text .td { position: relative; left: calc(-1 * var(--tx, 0px)); flex: none; box-sizing: border-box; min-width: 0; min-height: 2.5em; padding: 0.45em 0.8em; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ar-text .td { position: relative; flex: none; box-sizing: border-box; min-width: 0; min-height: 2.5em; padding: 0.45em 0.8em; white-space: pre-wrap; overflow-wrap: anywhere; }
 .ar-text .td + .td { border-left: 1px solid var(--tline); }
 .ar-text .td .img-inline img { max-height: 12em; }
 /* KaTeX's words for screen readers (a 1px box): clip, as a hidden box in WebKit takes the wheel */
 .ar-text .katex-mathml { overflow: clip; }
-/* not drawn at all: WebKit's caret steps over a unit of no size only when it isn't (→ stopped at a cell's end) */
 .ar-text .tp { display: none; }
-/* A cell break is a fixed source unit, not a clickable image/formula preview. */
-.ar-text .tbr [data-pv] { pointer-events: none; }
 .ar-text .ln.tsep { display: none; }
-/* a line between columns that a drag can move (Editor.tsx), the bar a wide table scrolls by */
-.ar-scroll.ar-colhit, .ar-scroll.ar-colhit .ar-text { cursor: col-resize; }
-.ar-tbar { position: absolute; height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--pm-pen) 10%, transparent); cursor: default; }
-.ar-tbar-thumb { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: color-mix(in srgb, var(--pm-pen) 38%, transparent); transition: background-color 150ms; }
-.ar-tbar:hover .ar-tbar-thumb, .ar-tbar.on .ar-tbar-thumb { background: color-mix(in srgb, var(--pm-pen) 60%, transparent); }
 
 /* rules, pictures, formulas, diagrams */
 .ar-text .hr { position: relative; }
-.ar-text .ln.hr:not(.cur) > .mk { display: inline; color: transparent; }
+.ar-text .ln.hr > .mk { display: inline; color: transparent; }
 .ar-text .hr::after { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1.5px dashed color-mix(in srgb, var(--pm-pen) 45%, transparent); pointer-events: none; }
-.ar-text .hr.cur::after { left: 3em; }
 .ar-text .img, .ar-text .img-inline { display: block; padding: 0.3em 0; cursor: text; user-select: none; }
 .ar-text .img img, .ar-text .img-inline img { max-width: 100%; max-height: 520px; border-radius: 10px; border: 1px solid var(--border); }
 .ar-text .formula, .ar-text .diagram { display: block; text-align: center; padding: 0.4em 0; cursor: text; user-select: none; overflow-x: auto; }
 .ar-text .diagram svg { max-width: 100%; height: auto; }
-.ar-text .formula.under, .ar-text .diagram.under { border-top: 1px dashed var(--border); margin-top: 0.3em; }
 .ar-text .pv-err { color: var(--destructive); font-size: 0.85em; }
 .ar-text .pv-wait { color: var(--muted-foreground); font-size: 0.85em; }
-
-/* folding (the arrow sits over a heading's level mark .hg, which reaches into the same margin) */
-.ar-text .fold { position: absolute; z-index: 1; left: -1.35em; top: 0.35em; width: 1em; height: 1em; cursor: pointer; opacity: 0; transition: opacity 150ms; text-indent: 0; }
-.ar-text .fold::before { content: ""; position: absolute; left: 0.3em; top: 0.22em; border: solid var(--pm-pen); border-width: 0 0.12em 0.12em 0; width: 0.38em; height: 0.38em; transform: rotate(45deg); transition: transform 150ms; }
-.ar-text .fold.shut::before { transform: rotate(-45deg); left: 0.18em; top: 0.3em; }
-.ar-text .ln:hover > .fold, .ar-text .fold.shut { opacity: 0.75; }
-.ar-text .h > .fold { font-size: var(--ar-size); left: calc(-1 * var(--gut) - var(--ar-size) * 0.1); top: calc(var(--hs) * var(--ar-size) * 0.7 - 0.5em); }
-.ar-text .folded { margin-left: 0.4em; padding: 0 0.35em; border-radius: 6px; background: var(--muted); color: var(--muted-foreground); font-size: 0.85em; text-indent: 0; cursor: pointer; }
-.ar-text .folded:hover { color: var(--foreground); }
-
-/* ---------- the format bar ---------- */
-.ar-bar-dock { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 5; max-width: calc(100% - 24px); }
-.ar-bar { position: relative; display: flex; align-items: center; gap: 1px; padding: 5px 7px; background: var(--card); border-radius: 12px; box-shadow: 0 1px 2px var(--pm-shadow), 0 8px 18px var(--pm-shadow); white-space: nowrap; }
-.ar-bar.float { padding: 4px 6px; }
-.ar-float-at { position: fixed; z-index: 60; }
-.ar-fb { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: 1px; min-width: 30px; height: 30px; padding: 0 4px; border-radius: 8px; color: var(--pm-pen); outline: none; transition: background-color 150ms; }
-.ar-fb:hover { background: var(--muted); }
-.ar-fb.on { background: var(--accent); }
-.ar-fb:focus-visible { box-shadow: 0 0 0 2px var(--ring); }
-.ar-sep { width: 1px; height: 18px; margin: 0 4px; background: var(--border); flex: none; }
-.ar-fdot { position: absolute; right: 3px; bottom: 4px; width: 6px; height: 6px; border-radius: 50%; background: var(--pm-marker); }
-.ar-pop { position: fixed; z-index: 70; min-width: 168px; }
-.ar-swatch { width: 12px; height: 12px; border-radius: 50%; flex: none; border: 1px solid var(--border); }
-.ar-swatch.hl-def { background: var(--pm-marker); }
-.ar-swatch.hl-mint { background: var(--pm-cat-mint); }
-.ar-swatch.hl-pink { background: var(--pm-cat-pink); }
-.ar-swatch.hl-sky { background: var(--pm-cat-sky); }
-.ar-swatch.hl-yuzu { background: var(--pm-yuzu); }
-.ar-swatch.hl-grape { background: var(--pm-cat-grape); }
 
 /* ---------- locked ---------- */
 .ar-locked { flex: 1; display: grid; place-items: center; padding-bottom: 40px; }

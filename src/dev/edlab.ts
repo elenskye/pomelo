@@ -1,31 +1,37 @@
-// 写字的框的测试台（docs/testing.md「写字的框」）：在真页面里（所有样式都在）用三种写法（见字如面 bear.ts、念念不忘 lite.ts、
-// 写提示词 markdown.ts）把一组样本各画一遍：没在写、光标停在每一行（那一行的记号露出来）、光标走过每一个字，两种宽度。查：
+// 写字的框的测试台（docs/testing.md「写字的框」）：在真页面里（所有样式都在）用两种写法（念念不忘 lite.ts、写提示词 markdown.ts）
+// 把一组样本各画一遍：没在写、光标停在每一行（那一行的记号露出来）、光标走过每一个字，两种宽度；见字如面的画法（bear.ts：
+// 导出、打印和设置里的样张用，写字在原生编辑器里）只画没在写的样子。查：
 //   字没叠在一起（每段字的位置两两不重叠；一个盒子装得下它自己的字）    style   只被它自己的样式表画（别的模块的规则不碰框里的东西）
 //   text    读回来的字和原文一样；光标放到第 i 个字、读回来还是 i     paint   只改变了的行（LiveText）和整个重画一样
-//   hit     能点的（折叠箭头、「…」、待办的框、链接、标签）点得到：它在最上面
-//   list    有序列表的序号（lists.ts）：编的编辑前后各算一遍；再把 LiveText 装上三种写法，真按 ↩ / Tab / ⇧Tab / ⌘Z、
+//   hit     能点的（链接、标签）点得到：它在最上面
+//   list    有序列表的序号（lists.ts）：编的编辑前后各算一遍；再把 LiveText 装上两种写法，真按 ↩ / Tab / ⇧Tab / ⌘Z、
 //           浏览器式的退格并行、右键「编号列表」，看字、光标和撤销是一步
-//   table   见字如面的表格：同一列各行的左右边逐像素对齐、记号和分隔行不露、不伸出正文；在表格里写（table.ts）的每条规则
-//           先当函数算一遍，再装进 LiveText 真按 Tab / ↩ / ⌘Z、真发 beforeinput / 粘贴 / 剪切；右键菜单的每一项；列宽的读写
-//   source  native/editor/corpus 的每一份样本：没在写、光标在每一行，画出来的每一行读回来等于原文；在带标题的链接、转义、没收尾的
-//           代码块那几行里真打一个字，原文只多那个字
+//   table   见字如面画的表格：同一列各行的左右边逐像素对齐、记号和分隔行不露、不伸出正文；格里的换行、列宽；导出的 PDF、Word
+//   source  native/editor/corpus 的每一份样本：bear.ts 画出来的每一行读回来等于原文
+//   live    LiveText 本身：记号随光标露出和收起、拼字中按 ⌘Z、⌘A 全选（框的头尾是画出来的图标时）
+//   edit    ⌘B 这类、⌫、Tab 写什么（edits.ts，只算文字）：选区和光标处、再按一次取消、跨行、空格、记号中间
+//   hand    LiveText 的手感：⌘← ⌘→ 和点行尾越过收起的记号、图标后面的光标、候选只为正在打的字出、占位字在拼字时让开、回车后光标在视野里、
+//           离开再回来停在原处
+//   ask     柚子的输入框（Composer.tsx）：有滚动条时垫在后面的底色和字一样宽、变窄了重新量高、Tab 选模板、点发送后还能接着写、
+//           换了对话才回来的失败不落进别的对话；每种写字的地方光标都是笔的颜色
 //   undo    LiveText 的撤销分段（history.ts）：纯逻辑拨时钟（60 字分段、标点、2 秒停顿、拼字时间不算、19+2、删除互换、移动光标、
 //           满 20 删除、撤销后再写、选区覆写、上限 1000）和真的 LiveText（合成输入 / 拼字 / ⌘Z / ⌘⇧Z / ⌘B / 标点 / 移动光标等）
-//   光标走过每一个字时，不画出来的行（分隔行）跳过：光标本来就进不去
 // `?mock&edlab=1`：无头 Chrome（scripts/editor-lab.mjs 读 window.__edlab）；`&edlab=<端口>`：Safari（WebKit），结果 POST 回来。
 import { createElement, createRef } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
-import { bearFlavor, cellBreaks, cellSpans, drawDoc, tableWidths, withTableWidths, type Look } from "@/modules/articles/bear";
-import { runChange, tableInput, tableKey, tableOps, tableReach, type Change, type Input } from "@/modules/articles/table";
+import { cellBreaks, cellSpans, drawDoc, type Look } from "@/modules/articles/bear";
 import { renderCode, renderMath } from "@/modules/articles/render";
 import { offsetOf, paint, picksAll, pointAt, select, selectionIn, serialize, lineStartsOf } from "@/shared/editor/editable";
 import { History, HISTORY_LIMIT, type Snap } from "@/shared/editor/history";
 import { liteFlavor } from "@/shared/editor/lite";
 import { markdownFlavor } from "@/shared/editor/markdown";
+import { backEdit, indentEdit, markEdit } from "@/shared/editor/edits";
 import { asItems, renumberEdit } from "@/shared/editor/lists";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { Composer } from "@/modules/youzi/Composer";
+import type { Template } from "@/modules/youzi/api";
 import { LiveText, type Flavor, type LiveTextHandle } from "@/shared/editor/LiveText";
-import { showGroups } from "@/shared/editor/editable";
 import { layout, titleIndex, wordBlocks } from "@/print/layout";
 import printCss from "@/print/print.css?inline";
 import "@/shared/editor/MdMenu"; // hands the icon drawings to the editors
@@ -47,7 +53,6 @@ const LOOK: Look = {
   math: renderMath,
   mermaid: () => ({ svg: '<svg xmlns="http://www.w3.org/2000/svg" width="220" height="60"><rect width="220" height="60" fill="#eee"/></svg>' }),
   code: renderCode,
-  folds: new Set(),
 };
 
 // made-up text covering each construct (and the one that broke: inline code before CJK, in a paragraph and a table)
@@ -142,7 +147,8 @@ const MD = [
   "{{名称}} 和 :pm-star: 图标。",
 ].join("\n");
 
-type Case = { name: string; flavor: Flavor; text: string; box: (w: number) => { host: HTMLElement; el: HTMLElement }; css: RegExp; widths: number[] };
+/** `flavor`: how it is written (none: 见字如面, only drawn). */
+type Case = { name: string; flavor?: Flavor; text: string; box: (w: number) => { host: HTMLElement; el: HTMLElement }; css: RegExp; widths: number[] };
 const ALLOWED_COMMON = /\/src\/(index\.css|vendor\/pomelo\/(ds|pomelo)\.css|shared\/links\/links\.css|shared\/editor\/md-menu\.css)$|katex/;
 
 function shell(html: string, w: number) {
@@ -150,13 +156,12 @@ function shell(html: string, w: number) {
   host.style.cssText = `position:fixed;left:0;top:0;width:${w}px;height:100vh;overflow:auto;z-index:99999;background:var(--background)`;
   host.innerHTML = html;
   document.body.appendChild(host);
-  return { host, el: host.querySelector<HTMLElement>("[contenteditable]")! };
+  return { host, el: host.querySelector<HTMLElement>("[contenteditable], .ar-text")! };
 }
 const ROOT = 'role="textbox" aria-multiline="true" contenteditable="plaintext-only" spellcheck="false"';
-// 见字如面's box as Editor.tsx builds it, in the look 设置 gives it (size, line height, space after a paragraph)
+// 见字如面's text as the sample in 设置 has it (size, line height, space after a paragraph)
 const bearBox = (size: number, leading: number, para: number) => (w: number) =>
-  shell(`<div class="ar-editor" style="--ar-size:${size}px;--ar-leading:${leading};--ar-para:${para}em;--ar-width:none"><div class="ar-scroll pm-scroll"><div class="ar-page"><div class="relative"><div ${ROOT} class="block w-full leading-relaxed break-words whitespace-pre-wrap outline-none ar-text"></div></div></div></div></div>`, w);
-const BEAR_FLAVOR: Flavor = { caretAware: true, draw: (t, p, a, s) => drawDoc(t, p, a, LOOK, s), onCaret: showGroups };
+  shell(`<div class="ar-sample" style="--ar-size:${size}px;--ar-leading:${leading};--ar-para:${para}em;padding-left:calc(${size}px * 2.7)"><div class="ar-text"></div></div>`, w);
 const ARTICLES_CSS = /\/src\/modules\/articles\/articles\.css$/;
 // tables: auto and hand-set widths, the three alignments, \| , empty cells, short and long rows, a wide one, a head-only one,
 // tables right by a list / a quote / code, cells with bold, a link, a formula, a picture, one ending the text
@@ -201,19 +206,10 @@ const TABLES = [
   "| 文末 | 的表 |",
 ].join("\n");
 
-/** The body font measured as Editor.tsx does it. */
-const canvas = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
-const LOOK_MEASURED: Look = {
-  ...LOOK,
-  measure: (t, bold) => {
-    canvas!.font = `${bold ? 700 : 400} 100px ${getComputedStyle(document.documentElement).getPropertyValue("--font-reading") || "sans-serif"}`;
-    return (canvas!.measureText(t).width / 100) * 1.04;
-  },
-};
 const CASES: Case[] = [
-  { name: "见字如面", flavor: BEAR_FLAVOR, text: BEAR, box: bearBox(17, 1.75, 0.5), css: ARTICLES_CSS, widths: [360, 720] },
-  { name: "见字如面（表格）", flavor: { caretAware: true, draw: (t, p, a, s) => drawDoc(t, p, a, LOOK_MEASURED, s), onCaret: showGroups }, text: TABLES, box: bearBox(17, 1.75, 0.5), css: ARTICLES_CSS, widths: [360, 720] },
-  { name: "见字如面（大字、宽行距）", flavor: BEAR_FLAVOR, text: BEAR, box: bearBox(21, 2.1, 1), css: ARTICLES_CSS, widths: [560] },
+  { name: "见字如面", text: BEAR, box: bearBox(17, 1.75, 0.5), css: ARTICLES_CSS, widths: [360, 720] },
+  { name: "见字如面（表格）", text: TABLES, box: bearBox(17, 1.75, 0.5), css: ARTICLES_CSS, widths: [360, 720] },
+  { name: "见字如面（大字、宽行距）", text: BEAR, box: bearBox(21, 2.1, 1), css: ARTICLES_CSS, widths: [560] },
   {
     name: "念念不忘",
     flavor: liteFlavor({ tags: true }),
@@ -349,7 +345,7 @@ function strangers(root: HTMLElement, allowed: RegExp): string[] {
 /** What a click lands on: each clickable bit must be the topmost thing at its middle. */
 function unreachable(root: HTMLElement, host: HTMLElement): string[] {
   const bad: string[] = [];
-  for (const e of root.querySelectorAll<HTMLElement>("[data-fold], .folded, [data-task], [data-link], [data-href], [data-file], .pm-hashtag")) {
+  for (const e of root.querySelectorAll<HTMLElement>("[data-link], [data-href], .pm-hashtag")) {
     // a link that wraps: its first piece
     const r0 = e.getClientRects()[0];
     if (!r0 || !r0.width || !r0.height) continue;
@@ -367,19 +363,15 @@ function unreachable(root: HTMLElement, host: HTMLElement): string[] {
  * not showing, no row wider than the text. */
 function tableShape(root: HTMLElement): string[] {
   const bad: string[] = [];
-  const groups = new Map<string, HTMLElement[]>();
-  for (const r of root.querySelectorAll<HTMLElement>(":scope > .ln.tr")) {
-    if (getComputedStyle(r).display === "none") continue;
-    const k = /--tsx-(\d+)/.exec(r.getAttribute("style") ?? "")?.[1] ?? "?";
-    (groups.get(k) ?? groups.set(k, []).get(k)!).push(r);
-  }
+  const groups: HTMLElement[][] = [];
+  for (const r of root.querySelectorAll<HTMLElement>(":scope > .ln.tr")) r.classList.contains("th") ? groups.push([r]) : groups.at(-1)!.push(r);
   const box = root.getBoundingClientRect();
-  for (const [k, rows] of groups) {
+  for (const [k, rows] of groups.entries()) {
     const edges = (r: HTMLElement) => [...r.children].filter((x) => x.classList.contains("td")).map((td) => td.getBoundingClientRect());
     const head = edges(rows[0]);
     rows.forEach((r, i) => {
       const e = edges(r);
-      const at = `第 ${Number(k) + 1} 张表第 ${i + 1} 行`;
+      const at = `第 ${k + 1} 张表第 ${i + 1} 行`;
       if (e.length !== head.length) bad.push(`${at}有 ${e.length} 格，第一行 ${head.length} 格`);
       e.forEach((b, c) => {
         if (head[c] && (Math.abs(b.left - head[c].left) > 0.5 || Math.abs(b.right - head[c].right) > 0.5)) bad.push(`${at}第 ${c + 1} 列没对齐（${b.left.toFixed(1)}–${b.right.toFixed(1)}，第一行 ${head[c].left.toFixed(1)}–${head[c].right.toFixed(1)}）`);
@@ -394,239 +386,42 @@ function tableShape(root: HTMLElement): string[] {
   return bad;
 }
 
-/** A text with the caret as ‸ or the selection as «…»: the text and the selection. */
-function marked(t: string): [string, [number, number]] {
-  const a = t.indexOf("«");
-  if (a >= 0) {
-    const b = t.indexOf("»") - 1;
-    return [t.replace("«", "").replace("»", ""), [a, b]];
-  }
-  const c = t.indexOf("‸");
-  return [t.replace("‸", ""), [c, c]];
-}
-/** A text and selection written back the same way. */
-const marking = (t: string, [a, b]: [number, number]) => (a === b ? t.slice(0, a) + "‸" + t.slice(a) : t.slice(0, a) + "«" + t.slice(a, b) + "»" + t.slice(b));
-const changed = (t: string, c: Change | null) => (c === null ? "（照常）" : c === "skip" ? "（不动）" : marking(c.text ?? t, c.sel));
-
-const T = "前\n| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n后";
-const TE = "| a | b |\n| --- | --- |\n| 1 | 2 |\n|  |  |";
-// [what, the text with the caret / selection, the key or input, what comes out (marked; 照常: the browser's own way, 不动: nothing)]
-const TABLE_EDITS: [string, string, { key: string; shiftKey?: boolean } | Input, string][] = [
-  ["Tab 到下一格，选中它的字", T.replace("a |", "a‸ |"), { key: "Tab" }, T.replace("b", "«b»")],
-  ["⇧Tab 回上一格", T.replace("1 |", "1‸ |"), { key: "Tab", shiftKey: true }, T.replace("b", "«b»")],
-  ["最后一格 Tab 加一行", T.replace("4 |", "4‸ |"), { key: "Tab" }, T.replace("| 3 | 4 |", "| 3 | 4 |\n| ‸ |  |")],
-  ["第一格 ⇧Tab 不动", T.replace("a |", "a‸ |"), { key: "Tab", shiftKey: true }, "（不动）"],
-  ["↩ 到正下方那一格", T.replace("2 |", "2‸ |"), { key: "Enter" }, T.replace("4", "«4»")],
-  ["表头 ↩ 跳过分隔行", T.replace("a |", "a‸ |"), { key: "Enter" }, T.replace("1", "«1»")],
-  ["最后一行 ↩ 加一行", T.replace("3 |", "3‸ |"), { key: "Enter" }, T.replace("| 3 | 4 |", "| 3 | 4 |\n| ‸ |  |")],
-  ["空的最后一行 ↩ 出表格", TE.replace(/\|  \|  \|$/, "| ‸ |  |"), { key: "Enter" }, "| a | b |\n| --- | --- |\n| 1 | 2 |\n‸"],
-  ["只有表头的表 ↩ 加一行", "| a | b |\n| --- | --- |".replace("a |", "a‸ |"), { key: "Enter" }, "| a | b |\n| --- | --- |\n| ‸ |  |"],
-  ["⇧↩ 不动", T.replace("1 |", "1‸ |"), { key: "Enter", shiftKey: true }, "（不动）"],
-  ["格子开头退格不动", T.replace("| 1", "| ‸1"), { kind: "delete", range: [T.indexOf("| 1") + 1, T.indexOf("| 1") + 2] }, "（不动）"],
-  ["格子结尾 Delete 不动", T.replace("2 |", "2‸ |"), { kind: "delete", range: [T.indexOf("2 |") + 1, T.indexOf("2 |") + 2] }, "（不动）"],
-  ["格子里退格删掉最后的字：留两个空格", T.replace("2 |", "2‸ |"), { kind: "delete", range: [T.indexOf("2 |"), T.indexOf("2 |") + 1] }, T.replace("| 1 | 2 |", "| 1 | ‸ |")],
-  ["一个字删到格子外：只删格子里的", "| ab | c |\n| --- | --- |".replace("ab", "‸ab"), { kind: "delete", range: [0, 3] }, "| ‸b | c |\n| --- | --- |"],
-  ["空格子里退格不动", TE.replace(/\|  \|  \|$/, "| ‸ |  |"), { kind: "delete", range: [TE.length - 6, TE.length - 5] }, "（不动）"],
-  ["打 | 写成 \\|", T.replace("a |", "a‸ |"), { kind: "insert", data: "|" }, T.replace("a |", "a\\|‸ |")],
-  ["格子里打字照常", T.replace("a |", "a‸ |"), { kind: "insert", data: "x" }, "（照常）"],
-  ["行首打字进第一格", T.replace("| 1", "‸| 1"), { kind: "insert", data: "x" }, T.replace("| 1", "| x‸1")],
-  ["空格子边上打字进中间", TE.replace(/\|  \|  \|$/, "|‸  |  |"), { kind: "insert", data: "x" }, TE.replace(/\|  \|  \|$/, "| x‸ |  |")],
-  ["粘贴：换行变空格、| 转义", T.replace("b |", "b‸ |"), { kind: "insert", data: "x\ny|z" }, T.replace("b |", "bx y\\|z‸ |")],
-  ["粘贴已转义的不再转", T.replace("b |", "b‸ |"), { kind: "insert", data: "y\\|z" }, "（照常）"],
-  ["退格删掉格子里最后的字：留两个空格", T.replace("b |", "b‸ |"), { kind: "delete", range: [T.indexOf("b"), T.indexOf("b") + 1] }, T.replace("| a | b |", "| a | ‸ |")],
-  ["Delete 删掉格子里最后的字：留两个空格", T.replace("| a", "| ‸a"), { kind: "delete", range: [T.indexOf("a"), T.indexOf("a") + 1] }, T.replace("| a | b |", "| ‸ | b |")],
-  ["整个词删光（⌥⌫）也留空格", "| ab | cd |\n| --- | --- |".replace("cd |", "cd‸ |"), { kind: "delete", range: [7, 9] }, "| ab | ‸ |\n| --- | --- |"],
-  ["两边没空格的格子删空：补两个空格", "|a|b|\n| --- | --- |".replace("b|", "b‸|"), { kind: "delete", range: [3, 4] }, "|a| ‸ |\n| --- | --- |"],
-  ["格子里还剩字的删除照常", "| ab | cd |\n| --- | --- |".replace("cd |", "cd‸ |"), { kind: "delete", range: [8, 9] }, "（照常）"],
-  ["跨格删除只清字", T.replace("a | b", "«a | b»"), { kind: "delete" }, T.replace("| a | b |", "| ‸ |  |")],
-  ["跨行跨格删除", T.replace("2 |\n| 3", "«2 |\n| 3»"), { kind: "delete" }, T.replace("| 1 | 2 |\n| 3 | 4 |", "| 1 | ‸ |\n|  | 4 |")],
-  ["跨格打字进第一格", T.replace("1 | 2", "«1 | 2»"), { kind: "insert", data: "x" }, T.replace("| 1 | 2 |", "| x‸ |  |")],
-  ["跨格粘贴进第一格", T.replace("1 | 2", "«1 | 2»"), { kind: "insert", data: "p|q\nr" }, T.replace("| 1 | 2 |", "| p\\|q r‸ |  |")],
-  ["半个格子跨到下一格", "| abc | def |\n| --- | --- |".replace("bc | de", "«bc | de»"), { kind: "delete" }, "| a‸ | f |\n| --- | --- |"],
-  ["表外选到表里：连表头就删整张表", T.replace("前\n| a | b |\n| --- | --- |\n| 1", "«前\n| a | b |\n| --- | --- |\n| 1»"), { kind: "delete" }, "‸\n后"],
-  ["表里选到表外：从那一行起整行", T.replace("3 | 4 |\n后", "«3 | 4 |\n后»"), { kind: "delete" }, "前\n| a | b |\n| --- | --- |\n| 1 | 2 |\n‸"],
-  ["表头选到表外：整张表", T.replace("b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n后", "«b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |\n后»"), { kind: "delete" }, "前\n‸"],
-  ["表里选到表外打字：那几行换成字", T.replace("3 | 4 |\n后", "«3 | 4 |\n后»"), { kind: "insert", data: "x" }, "前\n| a | b |\n| --- | --- |\n| 1 | 2 |\nx‸"],
-  ["全选删除照常", "«" + T + "»", { kind: "delete" }, "（照常）"],
-  ["整张表选中照常", T.replace("| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |", "«| a | b |\n| --- | --- |\n| 1 | 2 |\n| 3 | 4 |»"), { kind: "delete" }, "（照常）"],
-  ["表下一行开头退格：光标回到表里", T.replace("\n后", "\n‸后"), { kind: "delete", range: [T.length - 2, T.length - 1] }, T.replace("4 |", "4‸ |")],
-  ["表下的空行退格照常", T.replace("\n后", "\n‸"), { kind: "delete", range: [T.length - 2, T.length - 1] }, "（照常）"],
-  ["表上一行末尾 Delete 不动", T.replace("前", "前‸"), { kind: "delete", range: [1, 2] }, "（不动）"],
-  ["格内换行整段退格", "| a<br>‸b |\n| --- |", { kind: "delete", range: [6, 7] }, "| a‸b |\n| --- |"],
-  ["格内换行整段 Delete", "| a‸<BR />b |\n| --- |", { kind: "delete", range: [3, 4] }, "| a‸b |\n| --- |"],
-  ["几个换行一次只删一个", "| a<br><Br/>‸b |\n| --- |", { kind: "delete", range: [11, 12] }, "| a<br>‸b |\n| --- |"],
-  ["行内代码的标签按字删除", "| `a<br>‸b` |\n| --- |", { kind: "delete", range: [7, 8] }, "（照常）"],
-  ["成组反引号里的标签按字删除", "|``a<br>‸b``|\n|---|", { kind: "delete", range: [7, 8] }, "（照常）"],
-  ["脚注里的标签按字删除", "|[^a<br>‸b]|\n|---|", { kind: "delete", range: [7, 8] }, "（照常）"],
-  ["带空格的标签让它不成脚注，算换行", "|[^a<BR />‸b]|\n|---|", { kind: "delete", range: [9, 10] }, "|[^a‸b]|\n|---|"],
-  ["格内脚注的 ⇧↩ 照旧不动", "|[^a<br>‸b]|\n|---|", { key: "Enter", shiftKey: true }, "（不动）"],
-  ["换行退格后保留奇数反斜杠后的分隔线", "|a\\<br>‸|B|\n|---|---|", { kind: "delete", range: [6, 7] }, "|a\\‸ |B|\n|---|---|"],
-  ["换行退格后偶数反斜杠不用补空格", "|a\\\\<br>‸|B|\n|---|---|", { kind: "delete", range: [7, 8] }, "|a\\\\‸|B|\n|---|---|"],
-  ["选中换行删除也保留分隔线", "|a\\«<br>»|B|\n|---|---|", { kind: "delete" }, "|a\\‸ |B|\n|---|---|"],
-  ["换行之前打字", "| a‸<br>b |\n| --- |", { kind: "insert", data: "x" }, "| ax‸<br>b |\n| --- |"],
-  ["换行之后打字", "| <br>‸ |\n| --- |", { kind: "insert", data: "x" }, "| <br>x‸ |\n| --- |"],
-  ["仅换行的格子不算空", "| a |\n| --- |\n| <br>‸ |", { key: "Enter" }, "| a |\n| --- |\n| <br> |\n| ‸ |"],
-  ["格外的标签按字删除", "a<br>‸b", { kind: "delete", range: [4, 5] }, "（照常）"],
-  ["表外照常", "一段字‸", { kind: "insert", data: "|" }, "（照常）"],
-];
-// the right-click list at the caret: [what, row ‸ is in, the row's label, the text after]
-const TABLE_OPS: [string, string, string, string][] = [
-  ["上面加一行", T.replace("1 |", "1‸ |"), "上面加一行", T.replace("| 1 | 2 |", "| ‸ |  |\n| 1 | 2 |")],
-  ["表头上面加一行：新的表头", T.replace("a |", "a‸ |"), "上面加一行", T.replace("| a | b |\n| --- | --- |", "| ‸ |  |\n| --- | --- |\n| a | b |")],
-  ["下面加一行", T.replace("1 |", "1‸ |"), "下面加一行", T.replace("| 1 | 2 |", "| 1 | 2 |\n| ‸ |  |")],
-  ["表头下面加一行", T.replace("a |", "a‸ |"), "下面加一行", T.replace("| --- | --- |", "| --- | --- |\n| ‸ |  |")],
-  ["左边加一列", T.replace("2 |", "2‸ |"), "左边加一列", "前\n| a |  | b |\n| --- | --- | --- |\n| 1 | ‸ | 2 |\n| 3 |  | 4 |\n后"],
-  ["右边加一列", T.replace("1 |", "1‸ |"), "右边加一列", "前\n| a |  | b |\n| --- | --- | --- |\n| 1 | ‸ | 2 |\n| 3 |  | 4 |\n后"],
-  ["居中", T.replace("2 |", "2‸ |"), "居中", T.replace("| --- | --- |", "| --- | :---: |").replace("2 |", "2‸ |")],
-  ["右对齐", T.replace("1 |", "1‸ |"), "右对齐", T.replace("| --- | --- |", "| ---: | --- |").replace("1 |", "1‸ |")],
-  ["左对齐", T.replace("1 |", "1‸ |"), "左对齐", T.replace("| --- | --- |", "| :--- | --- |").replace("1 |", "1‸ |")],
-  ["删掉这一行", T.replace("1 |", "1‸ |"), "删掉这一行", T.replace("| 1 | 2 |\n| 3", "| «3»")],
-  ["删掉这一列", T.replace("1 |", "1‸ |"), "删掉这一列", "前\n| b |\n| --- |\n| «2» |\n| 4 |\n后"],
-  ["删掉表格", T.replace("1 |", "1‸ |"), "删掉表格", "前\n‸后"],
-  ["自动列宽", T.replace("| --- | --- |", "| :--------: | ------ |").replace("1 |", "1‸ |"), "自动列宽", T.replace("| --- | --- |", "| :---: | --- |").replace("1 |", "1‸ |")],
-];
-
+/** A cell's breaks and the columns' widths, as drawn. */
 function tableUnits(check: Check) {
-  for (const [what, start, act, want] of TABLE_EDITS) {
-    const [t, sel] = marked(start);
-    const c = "key" in act ? tableKey(t, sel, act) : tableInput(t, sel, act);
-    check(`表格 · ${what}`, changed(t, c), want);
-  }
-  for (const [what, start, label, want] of TABLE_OPS) {
-    const [t, sel] = marked(start);
-    const op = tableOps(t, sel[0])?.find((o) => o !== "-" && o.label === label);
-    check(`表格右键 · ${what}`, op && op !== "-" ? changed(t, op.run()) : "（没有这一项）", want);
-  }
-  const menu = (t: string) => (tableOps(...(([x, s]) => [x, s[0]] as const)(marked(t))) ?? []).map((o) => (o === "-" ? "-" : o.label)).join(" ");
-  check("表格右键 · 表头那一行", menu(T.replace("a |", "a‸ |")), "上面加一行 下面加一行 左边加一列 右边加一列 - 左对齐 居中 右对齐 - 删掉这一列 删掉表格");
-  check("表格右键 · 只有一列、有手动宽度", menu("| a |\n| ------ |\n| ‸1 |"), "上面加一行 下面加一行 左边加一列 右边加一列 - 左对齐 居中 右对齐 - 自动列宽 - 删掉这一行 删掉表格");
-  check("表格右键 · 表外没有", tableOps("一段‸字", 2), null);
-  // a selection's ends at a row's first / last place take its unseen pipes in
-  const reach = (t: string) => marking(marked(t)[0], tableReach(...marked(t)));
-  const ONLY = "| a | b |\n| --- | --- |\n| 1 | 2 |";
-  check("选区 · 一张表里的不变（整篇全选由 LiveText 认）", reach(ONLY.replace("a", "«a").replace("2", "2»")), ONLY.replace("a", "«a").replace("2", "2»"));
-  check("选区 · 只有表头的表：连分隔行", reach("«前\n| a | b» |\n| --- | --- |"), "«前\n| a | b |\n| --- | --- |»");
-  check("选区 · 表里选到表外：收进最后的竖线", reach(T.replace("前", "«前").replace("4 |", "4» |")), T.replace("前", "«前").replace("4 |", "4 |»"));
-  check("选区 · 表开头选到表外：收进开头的竖线", reach(T.replace("| a", "| «a").replace("后", "后»")), T.replace("| a", "«| a").replace("后", "后»"));
-  check("选区 · 表里的几格不变", reach(T.replace("| a", "| «a").replace("4 |", "4» |")), T.replace("| a", "| «a").replace("4 |", "4» |"));
-  check("选区 · 一行里的不变", reach(T.replace("| a", "| «a").replace("b |", "b» |")), T.replace("| a", "| «a").replace("b |", "b» |"));
-  check("选区 · 从格子中间开始的不变", reach(T.replace("前", "«前").replace("3 |", "3» |")), T.replace("前", "«前").replace("3 |", "3» |"));
-  const widths = (t: string) => /--w0:([\d.]+)em/.exec(drawDoc(t, null, null, LOOK)[0])?.[1];
+  const draw = (t: string) => drawDoc(t, LOOK)[0];
+  const widths = (t: string) => /--w0:([\d.]+)em/.exec(draw(t))?.[1];
+  const breaks = (t: string) => cellBreaks(t).map(([a, b]) => t.slice(a, b));
   check("格内换行 · 自动列宽按最长一行", widths("| abcdef<br>abcdef |\n| --- |"), widths("| abcdef |\n| --- |"));
   check("格内换行 · 手动列宽照旧", widths("| abcdef<br>abcdef |\n| -------- |"), "4");
   check("格内换行 · 代码照字面量宽", Number(widths("| `abcdef<br>abcdef` |\n| --- |")) > Number(widths("| abcdef |\n| --- |")), true);
-  check("选区 · 不切破换行", reach("| a<«br»>b |\n| --- |"), "| a«<br>»b |\n| --- |");
-  check("选区 · 脚注里的标签按字复制", reach("| [^a<«br»>b] |\n| --- |"), "| [^a<«br»>b] |\n| --- |");
-  check("选区 · 成组反引号里的标签按字复制", reach("| ``a<«br»>b`` |\n| --- |"), "| ``a<«br»>b`` |\n| --- |");
   const mixed = "``a`<br>b``<BR/>[^x<BR/>y]<br >";
-  check("换行 · 成组反引号和脚注之外才算", cellBreaks(mixed).map(([a, b]) => mixed.slice(a, b)), ["<BR/>", "<br >"]);
-  const escaped = "\\`a<br>b`";
-  check("换行 · 转义的反引号不开代码", cellBreaks(escaped).map(([a, b]) => escaped.slice(a, b)), ["<br>"]);
+  check("换行 · 成组反引号和脚注之外才算", breaks(mixed), ["<BR/>", "<br >"]);
+  check("换行 · 转义的反引号不开代码", breaks("\\`a<br>b`"), ["<br>"]);
   check("格 · 转义的反引号不收代码", cellSpans("|`a\\`|b`|c|").map((c) => [c.s, c.e]), [[1, 8], [9, 10]]);
-  const mixedRow = drawDoc(`|${mixed}|B|\n|---|---|`, null, null, LOOK)[0];
-  check("换行 · 画出来的数量与编辑一致", (mixedRow.match(/class="tbr"/g) ?? []).length, 2);
+  const mixedRow = draw(`|${mixed}|B|\n|---|---|`);
+  check("换行 · 画出来的数量与读到的一致", (mixedRow.match(/class="tbr"/g) ?? []).length, 2);
   check("换行 · 成组反引号不影响相邻的格", (mixedRow.match(/class="td"/g) ?? []).length, 2);
   const unmatched = "``a<br>b`";
-  check("换行 · 不成组的反引号不藏换行", cellBreaks(unmatched).map(([a, b]) => unmatched.slice(a, b)), ["<br>"]);
-  check("换行 · 不成组的反引号照常画换行", (drawDoc(`|${unmatched}|\n|---|`, null, null, LOOK)[0].match(/class="tbr"/g) ?? []).length, 1);
+  check("换行 · 不成组的反引号不藏换行", breaks(unmatched), ["<br>"]);
+  check("换行 · 不成组的反引号照常画换行", (draw(`|${unmatched}|\n|---|`).match(/class="tbr"/g) ?? []).length, 1);
   const nested = "**粗<br>体 ``a<br>b``**[^x<br>y]<BR/>";
-  check("换行 · 套着的记号内外", cellBreaks(nested).map(([a, b]) => nested.slice(a, b)), ["<br>", "<BR/>"]);
-  check("换行 · 套着的记号内外画法一致", (drawDoc(`|${nested}|\n|---|`, null, null, LOOK)[0].match(/class="tbr"/g) ?? []).length, 2);
-  check("列宽 · 读", tableWidths("| :------: | --- | ----------: | -- |"), [3, null, 5, null]);
-  check("列宽 · 写（半个 em 一个 -，至少 5 个，冒号留着）", withTableWidths("  | :------: | --- | ----------: |", [null, 4.2, 5, 1]), "  | :---: | -------- | ----------: | ----- |");
-  check("列宽 · 没有开头竖线的读", tableWidths(":-----|---:"), [2.5, null]);
-  check("列宽 · 没有开头竖线的写", withTableWidths(":-----|---:", [5, null]), ":----------|---:");
-  check("列宽 · 改一列保留其他列原文", withTableWidths("  :----- | -- | ----: ", [5, null, 2]), "  :---------- | -- | ----: ");
-  check("列宽 · 单列分隔行没有竖线", tableWidths("  :------: "), [3]);
-  check("列宽 · 单列分隔行没有竖线的写", withTableWidths("  :------: ", [5]), "  :----------: ");
+  check("换行 · 套着的记号内外", breaks(nested), ["<br>", "<BR/>"]);
+  check("换行 · 套着的记号内外画法一致", (draw(`|${nested}|\n|---|`).match(/class="tbr"/g) ?? []).length, 2);
+  const cols = (sep: string) => /style="(--w[^"]*)"/.exec(draw(`|a|b|c|d|\n${sep}`))?.[1];
+  check("列宽和对齐 · 半个 em 一个 -，三个以内是自动", cols("| :------: | --- | ----------: | -- |"), "--w0:3em;--w1:3em;--w2:5em;--w3:3em;--a0:center;--a2:right");
+  check("列宽和对齐 · 没有开头竖线", cols(":-----|---:"), "--w0:2.5em;--w1:3em;--w2:3em;--w3:3em;--a0:left;--a1:right");
 }
 
-/** LiveText with 见字如面's flavor wired as Editor.tsx wires it: real keys, beforeinput, paste and cut; each one ⌘Z step. */
-async function tableLive(check: Check) {
-  const host = document.createElement("div");
-  host.style.cssText = "position:fixed;left:0;top:0;width:520px;z-index:99999;background:var(--background)";
-  document.body.appendChild(host);
-  const root = createRoot(host);
-  const ref = createRef<LiveTextHandle>();
-  const frame = () => new Promise((r) => setTimeout(r, 10));
-  const flavor = bearFlavor(() => LOOK, () => []);
-  const onKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
-    const c = tableKey(ref.current!.text(), ref.current!.selection(), e);
-    if (!c) return false;
-    e.preventDefault();
-    runChange(ref.current, c);
-    return true;
-  };
-  let n = 0;
+/** An export's pages and Word blocks draw the same cells, Word with actual newlines; and which line is an article's title. */
+async function printed(check: Check) {
+  const preview = document.createElement("div");
+  const printStyle = document.createElement("style");
+  printStyle.textContent = printCss;
+  document.body.append(printStyle, preview);
   try {
-    const mount = async (t: string) => {
-      const [text, sel] = marked(t);
-      flushSync(() => root.render(createElement("div", { className: "ar-text" }, createElement(LiveText, { key: n++, ref, value: text, onChange: () => {}, flavor, label: "edlab", onKey, intercept: tableInput, reach: tableReach }))));
-      ref.current!.select(sel[0], sel[1]);
-      await frame();
-    };
-    const box = () => host.querySelector<HTMLElement>("[contenteditable]")!;
-    const key = (k: string, mods: { shiftKey?: boolean; metaKey?: boolean } = {}) => box().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...mods }));
-    const input = (inputType: string, data: string | null = null, dt?: DataTransfer) => box().dispatchEvent(new InputEvent("beforeinput", { inputType, data, dataTransfer: dt ?? null, bubbles: true, cancelable: true }));
-    const state = () => marking(ref.current!.text(), ref.current!.selection());
-    const run = async (what: string, start: string, act: () => void, want: string) => {
-      await mount(start);
-      act();
-      await frame();
-      check(`表格（LiveText）· ${what}`, state(), want);
-      key("z", { metaKey: true });
-      await frame();
-      check(`表格（LiveText）· ${what} · ⌘Z 一步`, ref.current!.text(), marked(start)[0]);
-    };
-    // ← → step over the pipes and the rule line (Selection.modify moves as the arrow keys do)
-    await mount(T.replace("前", "前‸"));
-    const t = ref.current!.text();
-    const steps: [string, string, number][] = [["a", "b", 0], ["b", "1", 0], ["1", "2", 0], ["2", "3", 0], ["4", "后", -1]];
-    for (const [x, y, back] of steps) {
-      const from = t.indexOf(x, 1) + 1;
-      const to = t.indexOf(y, 1) + back;
-      select(box(), from, from);
-      window.getSelection()!.modify("move", "forward", "character");
-      check(`表格（LiveText）· → 从「${x}」的末尾到「${y}」前面`, selectionIn(box())?.[0], back ? to + 1 : to);
-      select(box(), back ? to + 1 : to, back ? to + 1 : to);
-      window.getSelection()!.modify("move", "backward", "character");
-      check(`表格（LiveText）· ← 从「${y}」前面回到「${x}」的末尾`, selectionIn(box())?.[0], from);
-    }
-    // A break is one caret stop and one deletion, with its source restored by undo.
-    const br = "| a<br>‸b |\n| --- |";
-    await run("格内换行退格", br, () => input("deleteContentBackward"), "| a‸b |\n| --- |");
-    await run("格内换行退格保留竖线", "|a\\<br>‸|B|\n|---|---|", () => input("deleteContentBackward"), "|a\\‸ |B|\n|---|---|");
-    await run("格内换行 Delete", "| a‸<BR />b |\n| --- |", () => input("deleteContentForward"), "| a‸b |\n| --- |");
-    await run("只有换行的格子删空", "| <br>‸ |\n| --- |", () => input("deleteContentBackward"), "| ‸ |\n| --- |");
-    await run("换行后写字", "| <br>‸ |\n| --- |", () => input("insertText", "字"), "| <br>字‸ |\n| --- |");
-    await mount(br);
-    input("deleteContentBackward");
-    await frame();
-    key("z", { metaKey: true });
-    await frame();
-    key("z", { metaKey: true, shiftKey: true });
-    await frame();
-    check("格内换行 · 重做", state(), "| a‸b |\n| --- |");
-    await mount(br);
-    for (const [from, direction, to] of [[3, "forward", 7], [7, "backward", 3]] as const) {
-      select(box(), from);
-      window.getSelection()!.modify("move", direction, "character");
-      check("格内换行 · " + direction, selectionIn(box()), [to, to]);
-    }
-    for (const [from, direction] of [[3, "forward"], [7, "backward"]] as const) {
-      select(box(), from);
-      window.getSelection()!.modify("move", direction, "line");
-      const pos = selectionIn(box())?.[0];
-      check("格内换行 · 上下移动不切破记号 " + direction, pos !== undefined && (pos <= 3 || pos >= 7), true);
-    }
-    // The print renderer uses the same cell drawing, and Word receives actual newlines.
     const item = { id: 1, title: "标题", createdAt: "", updatedAt: "", tags: [], files: [], content:
       "# 标题\n| <br>甲<BR/><br />乙<br> | **粗<br>体** [链<BR />接](https://example.com) `<br>` <i>字</i> |\n| --- | -------- |\n| <br> | <br><br> |\n\n外面 <br>" };
     const opts = { format: "pdf", style: "print" as const, toc: false, header: false, meta: false };
-    const preview = document.createElement("div");
-    const printStyle = document.createElement("style");
-    printStyle.textContent = printCss;
-    host.append(printStyle, preview);
     await layout(item, opts, preview);
     const tds = [...preview.querySelectorAll<HTMLElement>(".td")];
     check("PDF · 格内换行显示", tds.map((td) => td.querySelectorAll("br").length), [4, 2, 1, 2]);
@@ -642,187 +437,20 @@ async function tableLive(check: Check) {
     check("Word · 换行保留链接", table?.rows[0][1].find((r) => r.href)?.t, "链\n接");
     check("Word · 代码样式", table?.rows[0][1].find((r) => r.code)?.t, "<br>");
     check("Word · 格外保持字面", word.find((b) => b.k === "p"), { k: "p", runs: [{ t: "外面 <br>" }] });
+  } finally {
     preview.remove();
     printStyle.remove();
-    // a group the caret walked into within its line (classes only) shuts when the caret leaves for another line
-    {
-      await mount("甲‸ **乙丙** 丁\n\n下一行");
-      const walk = async (at: number) => {
-        select(box(), at, at);
-        await frame(); // the browser's own selectionchange, once: a second one would tidy up by itself
-        return box().querySelectorAll(".fx.on").length;
-      };
-      check("记号 · 左右键走进去露出、直接到别的行收起", [await walk(1), await walk(5), await walk(13)], [0, 1, 0]);
-    }
-    // ⌘Z while an IME composes: only what is being composed goes, and it is no step of its own
-    {
-      await mount("甲乙‸");
-      ref.current!.insertLines(["丙"]);
-      await frame();
-      const before = ref.current!.text();
-      const at = before.indexOf("丙") + 1;
-      select(box(), at, at);
-      const node = window.getSelection()!.anchorNode as Text;
-      box().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
-      node.insertData(window.getSelection()!.anchorOffset, "wo");
-      box().dispatchEvent(new InputEvent("input", { inputType: "insertCompositionText", data: "wo", bubbles: true }));
-      box().dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", metaKey: true, isComposing: true, bubbles: true, cancelable: true }));
-      await frame();
-      check("拼字中 ⌘Z · 光标拿走，让输入法收尾", window.getSelection()!.rangeCount, 0);
-      box().dispatchEvent(new CompositionEvent("compositionend", { data: "wo", bubbles: true }));
-      await new Promise((r) => setTimeout(r, 160));
-      check("拼字中 ⌘Z · 只去掉拼着的字", [ref.current!.text(), serialize(box()), selectionIn(box())?.[0]], [before, before, at]);
-      key("z", { metaKey: true });
-      await frame();
-      check("拼字中 ⌘Z · 再按才撤正文", ref.current!.text(), "甲乙");
-      // over a selection: the selected words come back, selected
-      await mount("‸甲乙丙丁");
-      select(box(), 1, 3);
-      box().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
-      const over = window.getSelection()!.getRangeAt(0);
-      over.deleteContents();
-      over.insertNode(document.createTextNode("wo"));
-      box().dispatchEvent(new InputEvent("input", { inputType: "insertCompositionText", data: "wo", bubbles: true }));
-      box().dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", metaKey: true, isComposing: true, bubbles: true, cancelable: true }));
-      await frame();
-      box().dispatchEvent(new CompositionEvent("compositionend", { data: "wo", bubbles: true }));
-      await new Promise((r) => setTimeout(r, 160));
-      check("拼字中 ⌘Z · 选中的字还回来、还选着", [ref.current!.text(), serialize(box()), ...(selectionIn(box()) ?? [])], ["甲乙丙丁", "甲乙丙丁", 1, 3]);
-    }
-    for (const [what, text, want] of [
-      ["标题行", "#标签\n# 标题\n字", 1],
-      ["第一行是表格：留着", "| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n\n# 标题", -1],
-      ["分隔行只有一根横线的表格：留着", "| 甲 | 乙 |\n| :-: | - |\n| 1 | 2 |\n\n# 标题", -1],
-      ["竖线开头、下一行只有一根横线：不是表格", "| 甲\n-\n字", 0],
-      ["第一行是图片：跳过", "![](pic.png)\n\n# 标题", 2],
-      ["图片旁边有字：留着", "看 ![](pic.png)\n\n# 标题", -1],
-      ["代码跳过", "```\n甲\n```\n字", 3],
-    ] as const)
-      check(`导出的标题 · ${what}`, titleIndex(text.split("\n")), want);
-    // the browser types into a cell and the column gets wider: every row only takes its new style, its nodes (the caret, an
-    // input method's marked words) stay
-    {
-      const look = { ...LOOK, measure: (w: string) => w.length };
-      const before = T.split("\n");
-      const after = T.replace("| 1 |", "| 1xxxxxxx |").split("\n");
-      const el = document.createElement("div");
-      el.innerHTML = drawDoc(T, null, null, look).join("");
-      const rows = [...el.children];
-      const style0 = rows[1].getAttribute("style");
-      const typed = rows[3].querySelector(".td span:not(.tp)")!.firstChild as Text;
-      typed.appendData("xxxxxxx");
-      paint(el, drawDoc(before.join("\n"), null, null, look), drawDoc(after.join("\n"), null, null, look));
-      check("表格 · 格子里打字变宽：各行只换样式、节点不换", [...el.children].map((r, i) => r === rows[i]), after.map(() => true));
-      check("表格 · 格子里打字变宽：打字的那个字还在", el.children[3].contains(typed), true);
-      check("表格 · 格子里打字变宽：表头那一行的宽度也跟着变", el.children[1].getAttribute("style") !== style0, true);
-    }
-    await run("Tab", T.replace("a |", "a‸ |"), () => key("Tab"), T.replace("b", "«b»"));
-    await run("最后一格 Tab 加一行", T.replace("4 |", "4‸ |"), () => key("Tab"), T.replace("| 3 | 4 |", "| 3 | 4 |\n| ‸ |  |"));
-    await run("↩ 到下一行", T.replace("1 |", "1‸ |"), () => key("Enter"), T.replace("3", "«3»"));
-    await run("空的最后一行 ↩ 出表格", TE.replace(/\|  \|  \|$/, "| ‸ |  |"), () => key("Enter"), "| a | b |\n| --- | --- |\n| 1 | 2 |\n‸");
-    await run("打 |", T.replace("a |", "a‸ |"), () => input("insertText", "|"), T.replace("a |", "a\\|‸ |"));
-    await run("格子开头退格", T.replace("| 1", "| ‸1"), () => input("deleteContentBackward"), T.replace("| 1", "| ‸1"));
-    await run("格子结尾 Delete", T.replace("2 |", "2‸ |"), () => input("deleteContentForward"), T.replace("2 |", "2‸ |"));
-    await run("跨格删除", T.replace("a | b", "«a | b»"), () => input("deleteContentBackward"), T.replace("| a | b |", "| ‸ |  |"));
-    await run("退格删掉表头最后一格的字", T.replace("b |", "b‸ |"), () => input("deleteContentBackward"), T.replace("| a | b |", "| a | ‸ |"));
-    await run("退格删掉最后一行最后一格的字", T.replace("4 |", "4‸ |"), () => input("deleteContentBackward"), T.replace("| 3 | 4 |", "| 3 | ‸ |"));
-    // the browser's own delete (an input method's words not read back yet, so not offered to the table's rules): as WebKit
-    // leaves it, a <br> where the cell's words were, before the row's closing pipe; the row stays one line
-    for (const [what, word] of [["表头", "b"], ["中间一行", "2"], ["最后一行", "4"]]) {
-      await run(
-        `浏览器自己删空${what}的最后一格：还是一行`,
-        T.replace(`${word} |`, `${word}‸ |`),
-        () => {
-          const words = [...box().querySelectorAll<HTMLElement>(".td > span:not(.tp)")].find((x) => x.textContent === word)!;
-          const td = words.parentElement!;
-          words.replaceWith(document.createElement("br"));
-          const at = [...td.childNodes].findIndex((x) => x.nodeName === "BR");
-          window.getSelection()!.collapse(td, at);
-          box().dispatchEvent(new InputEvent("input", { bubbles: true, inputType: "deleteContentBackward" }));
-        },
-        T.replace(` ${word} |`, " ‸ |"),
-      );
-    }
-    // ⌘A as the system's menu does it (WebKit gave up, a caret at the end, with a drawn bit at the box's very start or end:
-    // a heading's fold arrow, a folded line's 「…」)
-    for (const [what, text, folds, ours] of [
-      ["标题开头、表格结尾", "# 标题\n正文\n\n| a | b |\n| --- | --- |\n| 1 | 2 |", [], true],
-      ["折着的标题结尾", "正文\n\n## 折着的\n里面", ["0:## 折着的"], true],
-      ["表格开头和结尾", "| a | b |\n| --- | --- |\n| 1 | 2 |", [], true],
-      ["任务开头、图片结尾", "- [ ] 一件事\n\n![](pic.png)", [], true],
-      ["图片开头、公式结尾", "![](pic.png)\n\n正文\n\n$$\nx^2\n$$", [], true],
-      ["只有字", "第一行\n第二行", [], false],
-    ] as [string, string, string[], boolean][]) {
-      LOOK.folds = new Set(folds);
-      await mount(`‸${text}`);
-      box().focus();
-      select(box(), 1, 1);
-      document.execCommand("selectAll");
-      await frame();
-      const got = selectionIn(box());
-      check(`全选（⌘A）· ${what} · 选上了`, !!got && got[0] < got[1] && picksAll(box()), true);
-      const dt = new DataTransfer();
-      box().dispatchEvent(new ClipboardEvent("copy", { clipboardData: dt, bubbles: true, cancelable: true }));
-      // (Safari's made-up clipboard events carry no clipboardData of ours: only checked where they do)
-      if (dt.getData("text/plain")) check(`全选（⌘A）· ${what} · 复制的是全文`, dt.getData("text/plain"), text);
-      const taken = !input("deleteContentBackward");
-      await frame();
-      check(`全选（⌘A）· ${what} · 删除由这边做`, taken, ours);
-      if (taken) {
-        check(`全选（⌘A）· ${what} · 删除后是空的`, ref.current!.text(), "");
-        key("z", { metaKey: true });
-        await frame();
-        check(`全选（⌘A）· ${what} · ⌘Z 回来`, ref.current!.text(), text);
-      }
-      LOOK.folds = new Set();
-    }
-    await run("表外选到表里删除", T.replace("前\n| a | b |\n| --- | --- |\n| 1", "«前\n| a | b |\n| --- | --- |\n| 1»"), () => input("deleteContentBackward"), "‸\n后");
-    await run(
-      "粘贴进格子",
-      T.replace("b |", "b‸ |"),
-      () => {
-        const dt = new DataTransfer();
-        dt.setData("text/plain", "x\ny|z");
-        // (Safari's made-up events drop dataTransfer: the words also as data, as LiveText reads either)
-        input("insertFromPaste", "x\ny|z", dt);
-      },
-      T.replace("b |", "bx y\\|z‸ |"),
-    );
-    await run(
-      "剪切跨格",
-      T.replace("1 | 2", "«1 | 2»"),
-      () => {
-        const dt = new DataTransfer();
-        box().dispatchEvent(new ClipboardEvent("cut", { clipboardData: dt, bubbles: true, cancelable: true }));
-      },
-      T.replace("| 1 | 2 |", "| ‸ |  |"),
-    );
-    await run(
-      "右键删掉这一列",
-      T.replace("1 |", "1‸ |"),
-      () => {
-        const op = tableOps(ref.current!.text(), ref.current!.selection()[0])!.find((o) => o !== "-" && o.label === "删掉这一列");
-        if (op && op !== "-") runChange(ref.current, op.run());
-      },
-      "前\n| b |\n| --- |\n| «2» |\n| 4 |\n后",
-    );
-    await run(
-      "拖动列宽写进分隔行",
-      T.replace("1 |", "1‸ |"),
-      () => {
-        const t = ref.current!.text();
-        const sep = "| --- | --- |";
-        const at = t.indexOf(sep);
-        const [s] = ref.current!.selection();
-        const next = withTableWidths(sep, [6, null]);
-        ref.current!.edit(at, at + sep.length, next, [s + next.length - sep.length, s + next.length - sep.length]);
-      },
-      T.replace("| --- | --- |", "| ------------ | --- |").replace("1 |", "1‸ |"),
-    );
-  } finally {
-    root.unmount();
-    host.remove();
   }
+  for (const [what, text, want] of [
+    ["标题行", "#标签\n# 标题\n字", 1],
+    ["第一行是表格：留着", "| 甲 | 乙 |\n| --- | --- |\n| 1 | 2 |\n\n# 标题", -1],
+    ["分隔行只有一根横线的表格：留着", "| 甲 | 乙 |\n| :-: | - |\n| 1 | 2 |\n\n# 标题", -1],
+    ["竖线开头、下一行只有一根横线：不是表格", "| 甲\n-\n字", 0],
+    ["第一行是图片：跳过", "![](pic.png)\n\n# 标题", 2],
+    ["图片旁边有字：留着", "看 ![](pic.png)\n\n# 标题", -1],
+    ["代码跳过", "```\n甲\n```\n字", 3],
+  ] as const)
+    check(`导出的标题 · ${what}`, titleIndex(text.split("\n")), want);
 }
 
 // ---------- ordered lists (lists.ts, LiveText) ----------
@@ -831,7 +459,6 @@ type Check = (what: string, got: unknown, want: unknown) => void;
 const LIST_FLAVORS: [string, Flavor][] = [
   ["念念不忘", liteFlavor({ tags: true })],
   ["写提示词", markdownFlavor()],
-  ["见字如面", bearFlavor(() => LOOK, () => [])],
 ];
 /** A text with `|` where the caret is: the text and the offset. */
 const caretIn = (t: string): [string, number] => [t.replace("|", ""), t.indexOf("|")];
@@ -855,7 +482,7 @@ const RENUMBER: [string, string, string, string | null, number?, number?][] = [
   ["右括号照旧", "1) a\n2) b", "1) a\n2) n\n2) b", "1) a\n2) n\n3) b"],
   ["多一位数，光标跟着挪", "8. a\n9. b\n10. c", "8. a\n9. n\n9. b\n10. c", "8. a\n9. n\n10. b\n11. c", 20, 21],
 ];
-// code fences only where the flavor has them (Markdown, 见字如面)
+// code fences only where the flavor has them (Markdown)
 const FENCED: [string, string, string, string | null][] = [
   ["代码块里的不算", "```\n1. a\n1. b\n```", "```\n1. a\n1. bc\n```", null],
   ["代码块隔开两段", "1. a\n```\nx\n```\n1. b", "1. a\n2. n\n```\nx\n```\n1. b", null],
@@ -868,8 +495,6 @@ function listUnits(check: Check) {
       check(`${name} · ${what}`, r?.text ?? null, want);
       if (caret !== undefined) check(`${name} · ${what}（光标）`, r?.map(caret), caretWant);
     }
-    // a task's box stays (见字如面)
-    if (name === "见字如面") check(`${name} · 待办的框照旧`, renumberEdit("1. [ ] a\n2. [x] b", "1. [ ] a\n2. [ ] n\n2. [x] b", flavor.line!)?.text, "1. [ ] a\n2. [ ] n\n3. [x] b");
   }
   const strip = (l: string) => l.replace(/^ *(?:[-*+] +|\d+[.)] +)/, "");
   check("编号列表 · 按层从 1 数、留着缩进", asItems(["a", "  b", "  c", "d", "    e"], "1. ", strip), ["1. a", "  1. b", "  2. c", "2. d", "    1. e"]);
@@ -957,64 +582,355 @@ function sourceUnits(check: Check) {
   const box = document.createElement("div");
   for (const [name, text] of CORPUS) {
     const lines = text.split("\n");
-    const starts = lineStartsOf(text);
     for (const look of [LOOK, LOOK_CORPUS]) {
-      for (let l = -1; l < lines.length; l++) {
-        const end = l < 0 ? 0 : starts[l] + lines[l].length;
-        box.innerHTML = (l < 0 ? drawDoc(text, null, null, look) : drawDoc(text, null, l, look, [starts[l], end])).join("");
-        const back = [...box.children].map((c) => {
-          const one = document.createElement("div");
-          one.append(c.cloneNode(true));
-          return serialize(one);
-        });
-        const i = lines.findIndex((x, k) => x !== back[k]);
-        check(`${name} · ${l < 0 ? "没在写" : `光标在第 ${l + 1} 行`} · 第 ${i + 1} 行读回来`, [back.length, back[i]], [lines.length, lines[i]]);
-      }
+      box.innerHTML = drawDoc(text, look).join("");
+      const back = [...box.children].map((c) => {
+        const one = document.createElement("div");
+        one.append(c.cloneNode(true));
+        return serialize(one);
+      });
+      const i = lines.findIndex((x, k) => x !== back[k]);
+      check(`${name} · 第 ${i + 1} 行读回来`, [back.length, back[i]], [lines.length, lines[i]]);
     }
   }
 }
 
-/** One letter typed at `‸` in LiveText: the text is what it was with that letter in it. */
-const TYPED = [
-  '看 [字](https://a.com/x "标题")‸ 后面',
-  '看 [字‸](https://a.com/x "标题")',
-  '‸看 [附件](notes.pdf "标题")',
-  '看‸ ![图](pic.png "标题") 后面',
-  "看 \\*星号\\*‸ 和 \\#号",
-  "\\# 不是标题‸",
-  "[甲](https://a.com/x_(y))‸",
-  "```js\nconst a = 1;\nb‸",
-  "[[a\\\\*b]]‸",
-  "| a\\*b‸ | \\`c |\n| --- | --- |",
-];
-async function sourceLive(check: Check) {
+// ---------- LiveText itself: the marks around the caret, an input method and ⌘Z, ⌘A ----------
+
+async function boxLive(check: Check) {
   const host = document.createElement("div");
   host.style.cssText = "position:fixed;left:0;top:0;width:520px;z-index:99999;background:var(--background)";
   document.body.appendChild(host);
   const root = createRoot(host);
   const ref = createRef<LiveTextHandle>();
-  const flavor = bearFlavor(() => LOOK, () => []);
+  const frame = () => new Promise((r) => setTimeout(r, 10));
+  const box = () => host.querySelector<HTMLElement>("[contenteditable]")!;
+  const undo = () => box().dispatchEvent(new KeyboardEvent("keydown", { key: "z", metaKey: true, bubbles: true, cancelable: true }));
+  let n = 0;
   try {
-    for (const [k, t] of TYPED.entries()) {
-      const [text, at] = marked(t);
-      flushSync(() => root.render(createElement("div", { className: "ar-text" }, createElement(LiveText, { key: k, ref, value: text, onChange: () => {}, flavor, label: "edlab-source", intercept: tableInput, reach: tableReach }))));
-      ref.current!.select(at[0], at[1]);
-      await new Promise((r) => setTimeout(r, 10));
-      const box = host.querySelector<HTMLElement>("[contenteditable]")!;
-      if (box.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "x", bubbles: true, cancelable: true }))) {
-        const sel = window.getSelection()!;
-        const node = document.createTextNode("x");
-        sel.getRangeAt(0).insertNode(node);
-        sel.collapse(node, 1);
-        box.dispatchEvent(new InputEvent("input", { inputType: "insertText", data: "x", bubbles: true }));
+    for (const [name, flavor] of LIST_FLAVORS) {
+      const mount = async (text: string, at: number) => {
+        flushSync(() => root.render(createElement(LiveText, { key: n++, ref, value: text, onChange: () => {}, flavor, label: "edlab" })));
+        ref.current!.select(at);
+        await frame();
+      };
+      // a group the caret walked into within its line (classes only) shuts when the caret leaves for another line
+      await mount("甲 **乙丙** 丁\n\n下一行", 1);
+      const walk = async (at: number) => {
+        select(box(), at, at);
+        await frame(); // the browser's own selectionchange, once: a second one would tidy up by itself
+        return box().querySelectorAll(".fx.on").length;
+      };
+      check(`${name} · 记号：左右键走进去露出、直接到别的行收起`, [await walk(1), await walk(5), await walk(13)], [0, 1, 0]);
+      // ⌘Z while an IME composes: only what is being composed goes, and it is no step of its own
+      const compose = async (put: () => void) => {
+        box().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+        put();
+        box().dispatchEvent(new InputEvent("input", { inputType: "insertCompositionText", data: "wo", bubbles: true }));
+        box().dispatchEvent(new KeyboardEvent("keydown", { key: "z", code: "KeyZ", metaKey: true, isComposing: true, bubbles: true, cancelable: true }));
+        await frame();
+        const left = window.getSelection()!.rangeCount;
+        box().dispatchEvent(new CompositionEvent("compositionend", { data: "wo", bubbles: true }));
+        await new Promise((r) => setTimeout(r, 160));
+        return left;
+      };
+      await mount("甲乙", 2);
+      ref.current!.insertLines(["丙"]);
+      await frame();
+      const before = ref.current!.text();
+      const at = before.indexOf("丙") + 1;
+      select(box(), at, at);
+      const node = window.getSelection()!.anchorNode as Text;
+      check(`${name} · 拼字中 ⌘Z：光标拿走，让输入法收尾`, await compose(() => node.insertData(window.getSelection()!.anchorOffset, "wo")), 0);
+      check(`${name} · 拼字中 ⌘Z：只去掉拼着的字`, [ref.current!.text(), serialize(box()), selectionIn(box())?.[0]], [before, before, at]);
+      undo();
+      await frame();
+      check(`${name} · 拼字中 ⌘Z：再按才撤正文`, ref.current!.text(), "甲乙");
+      // over a selection: the selected words come back, selected
+      await mount("甲乙丙丁", 0);
+      select(box(), 1, 3);
+      await compose(() => {
+        const over = window.getSelection()!.getRangeAt(0);
+        over.deleteContents();
+        over.insertNode(document.createTextNode("wo"));
+      });
+      check(`${name} · 拼字中 ⌘Z：选中的字还回来、还选着`, [ref.current!.text(), serialize(box()), ...(selectionIn(box()) ?? [])], ["甲乙丙丁", "甲乙丙丁", 1, 3]);
+      // ⌘A as the system's menu does it (WebKit gives up, a caret at the end, with a drawn bit at the box's very start or end)
+      for (const [what, text] of [["图标开头", ":pm-star: 字\n第二行"], ["图标结尾", "字\n字 :pm-star:"], ["只有图标", ":pm-star:"], ["只有字", "第一行\n第二行"]]) {
+        await mount(text, 0);
+        box().focus();
+        document.execCommand("selectAll");
+        await frame();
+        const got = selectionIn(box());
+        check(`${name} · 全选（⌘A）· ${what} · 选上了`, !!got && got[0] < got[1] && picksAll(box()), true);
+        const dt = new DataTransfer();
+        box().dispatchEvent(new ClipboardEvent("copy", { clipboardData: dt, bubbles: true, cancelable: true }));
+        // (Safari's made-up clipboard events carry no clipboardData of ours: only checked where they do)
+        if (dt.getData("text/plain")) check(`${name} · 全选（⌘A）· ${what} · 复制的是全文`, dt.getData("text/plain"), text);
+        document.execCommand("delete");
+        await frame();
+        check(`${name} · 全选（⌘A）· ${what} · 删除后是空的`, ref.current!.text(), "");
+        undo();
+        await frame();
+        check(`${name} · 全选（⌘A）· ${what} · ⌘Z 回来`, ref.current!.text(), text);
       }
-      await new Promise((r) => setTimeout(r, 10));
-      check(`打一个字 · ${t}`, ref.current!.text(), t.replace("‸", "x"));
     }
   } finally {
     root.unmount();
     host.remove();
   }
+}
+
+// ---------- what a key writes (edits.ts) ----------
+
+/** `«…»` the selection, `|` the caret. */
+function selIn(t: string): [string, [number, number]] {
+  const at = t.indexOf("|");
+  if (at >= 0) return [t.replace("|", ""), [at, at]];
+  const a = t.indexOf("«");
+  return [t.replace(/[«»]/g, ""), [a, t.indexOf("»") - 1]];
+}
+const selOut = (t: string, [a, b]: [number, number]) => (a === b ? `${t.slice(0, a)}|${t.slice(a)}` : `${t.slice(0, a)}«${t.slice(a, b)}»${t.slice(b)}`);
+
+/** [what, mark, from, to]; run with both flavors. */
+const MARKING: [string, string, string, string][] = [
+  ["选中加上", "**", "写«粗体»字", "写**«粗体»**字"],
+  ["再按取消", "**", "写**«粗体»**字", "写«粗体»字"],
+  ["连记号一起选也取消", "**", "写«**粗体**»字", "写«粗体»字"],
+  ["两头的空格不算", "**", "写« 粗 »字", "写 **«粗»** 字"],
+  ["跨行：每行各一对，不碰列表记号", "**", "«- 一\n- 二\n\n三»", "- **«一**\n- **二**\n\n**三»**"],
+  ["跨行取消", "**", "«- **一**\n- **二**»", "- «一\n- 二»"],
+  ["只取消中间几个字", "**", "**甲«乙»丙**", "**甲**«乙»**丙**"],
+  ["挨着的并成一对", "**", "**甲**«乙»", "**甲«乙»**"],
+  ["里面有一截已经是", "**", "«甲**乙**丙»", "**«甲乙丙»**"],
+  ["光标处开一对", "**", "字 |", "字 **|**"],
+  ["空的一对再按去掉", "**", "字 **|**", "字 |"],
+  ["在末尾：走出去", "**", "**粗|**", "**粗**|"],
+  ["在开头：走出去", "**", "**|粗**", "|**粗**"],
+  ["在中间：分成两段", "**", "**粗|体**", "**粗**|**体**"],
+  ["只选了空格不动", "**", "甲« »乙", "甲« »乙"],
+];
+const MARKING_OF: Record<string, [string, string, string, string][]> = {
+  念念不忘: [["套在别的里面", "==", "**«甲»**", "**==«甲»==**"], ["取消外面那层", "**", "**==«甲»==**", "==«甲»=="]],
+  写提示词: [["粗体里加斜体", "*", "**«粗»**", "**_«粗»_**"], ["标题记号不进去", "**", "«## 题目»", "## **«题目»**"], ["行内代码里不动", "**", "a `«co» de` b", "a `«co» de` b"]],
+};
+const BACK: [string, string, string | null][] = [
+  ["列表项开头：去掉记号、留着缩进", "- 甲\n  - |乙", "- 甲\n  |乙"],
+  ["空的一项：整行清空", "- 甲\n  - |", "- 甲\n|"],
+  ["空的一对记号", "字**|**", "字|"],
+  ["字里：删一个字", "甲乙|", null],
+  ["一对记号后面：删一个字", "**甲**|", null],
+];
+const INDENT: [string, boolean, string, string | null][] = [
+  ["选中的几项一起进", false, "- 甲\n- «乙\n- 丙»", "- 甲\n  - «乙\n  - 丙»"],
+  ["一起退", true, "- 甲\n  - «乙\n    - 丙»", "- 甲\n- «乙\n  - 丙»"],
+  ["缩进一格也退得掉", true, " - 甲|", "- 甲|"],
+  ["选到下一行开头，下一行不动", false, "«- 甲\n»- 乙", "  «- 甲\n»- 乙"],
+  ["没有列表项", false, "甲|", null],
+];
+
+function editUnits(check: Check) {
+  for (const [name, flavor] of LIST_FLAVORS) {
+    const head = (l: string) => flavor.linePrefix!.exec(l)?.[0].length ?? 0;
+    const marks = (flavor.formats ?? []).flatMap((x) => (x !== "-" && "wrap" in x ? [x.wrap] : []));
+    const put = (t: string, act: (text: string, sel: [number, number]) => ReturnType<typeof markEdit>) => {
+      const [text, sel] = selIn(t);
+      const e = act(text, sel);
+      return e ? selOut(text.slice(0, e.from) + e.text + text.slice(e.to), e.sel) : null;
+    };
+    for (const [what, mark, from, to] of [...MARKING, ...(MARKING_OF[name] ?? [])]) check(`${name} · ${mark} ${what}`, put(from, (t, sel) => markEdit(t, sel, mark, flavor.pairs, marks, head)) ?? from, to);
+    for (const [what, from, to] of BACK) check(`${name} · ⌫ ${what}`, put(from, (t, [at]) => backEdit(t, at, flavor.line!, head, flavor.pairs, marks)), to);
+    for (const [what, out, from, to] of INDENT) check(`${name} · Tab ${what}`, put(from, (t, sel) => indentEdit(t, sel, out, (l) => { const x = flavor.line!(l); return x?.kind === "list" ? x.indent : null; })), to);
+  }
+}
+
+// ---------- how the box feels (LiveText) ----------
+
+async function handLive(check: Check) {
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:0;top:0;width:480px;z-index:99999;background:var(--background)";
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const ref = createRef<LiveTextHandle>();
+  const frame = () => new Promise((r) => setTimeout(r, 40)); // (WebKit tells of a moved selection a little later)
+  const box = () => host.querySelector<HTMLElement>("[contenteditable]")!;
+  const key = (k: string, mods: { shiftKey?: boolean; metaKey?: boolean } = {}) => box().dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true, ...mods }));
+  const listed = () => !!document.querySelector("[role=listbox]");
+  const suggest = {
+    label: "tags",
+    at: (text: string, caret: number) => {
+      const m = /#([^\s#]*)$/.exec(text.slice(0, caret));
+      return m ? { start: caret - m[0].length, query: m[1] } : null;
+    },
+    items: (q: string) => ["旅行", "旅馆"].filter((x) => x.includes(q)),
+    insert: (item: string) => `#${item} `,
+  };
+  let n = 0;
+  try {
+    for (const [name, flavor] of LIST_FLAVORS) {
+      const mount = async (text: string, at: number, more: object = {}) => {
+        flushSync(() => root.render(createElement("div", { key: n++, style: { maxHeight: 200, overflowY: "auto" } }, createElement(LiveText, { ref, value: text, onChange: () => {}, flavor, suggest, label: "edlab-hand", ...more }))));
+        ref.current!.select(at);
+        await frame();
+      };
+      const state = () => selOut(ref.current!.text(), selectionIn(box()) ?? [-1, -1]);
+      // the browser's own ⌘→ / ⌘← stops inside marks that don't show
+      const walk = async (k: string, to: number) => {
+        key(k, { metaKey: true });
+        select(box(), to, to);
+        await frame();
+        return state();
+      };
+      await mount("**头** 中 **尾**\n下", 6);
+      check(`${name} · ⌘→ 到行尾：在记号外面`, await walk("ArrowRight", 11), "**头** 中 **尾**|\n下");
+      check(`${name} · ⌘← 到行首：在记号外面`, await walk("ArrowLeft", 2), "|**头** 中 **尾**\n下");
+      select(box(), 6, 6);
+      await frame();
+      select(box(), 2, 11);
+      await frame();
+      check(`${name} · 选到收起的记号跟前：一起选上`, state(), "«**头** 中 **尾**»\n下");
+      // behind an icon with no words after it: something of no width there, and one place only
+      await mount("甲:pm-star::pm-star:\n乙", 10);
+      check(`${name} · 图标后面有放光标的地方`, box().querySelectorAll(".md-ico + [data-pv]").length, 2);
+      const line = box().firstElementChild!;
+      const icon = [...line.childNodes].findIndex((c) => (c as Element).classList?.contains("md-ico"));
+      window.getSelection()!.collapse(line, icon + 2);
+      await frame();
+      check(`${name} · 图标后面只停一处`, [state(), window.getSelection()!.anchorOffset], ["甲:pm-star:|:pm-star:\n乙", icon + 1]);
+      // the list is for what is typed
+      await mount("看 #旅 字", 3);
+      ref.current!.select(4);
+      await frame();
+      check(`${name} · 光标走过标签不出候选`, listed(), false);
+      ref.current!.edit(4, 4, "馆", [5, 5]);
+      await frame();
+      check(`${name} · 在标签里写就出`, listed(), true);
+      key("Escape");
+      await frame();
+      ref.current!.edit(4, 5, "", [4, 4]);
+      await frame();
+      check(`${name} · Esc 后这个词不再出`, listed(), false);
+      ref.current!.edit(4, 4, " #", [6, 6]);
+      await frame();
+      check(`${name} · Esc 后另一个词照样出`, listed(), true);
+      // the placeholder makes way for what is being composed
+      await mount("", 0, { placeholder: "占位" });
+      const hint = () => [...host.querySelectorAll<HTMLElement>("div")].find((d) => d.textContent === "占位" && !d.children.length)?.style.visibility;
+      box().dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true }));
+      check(`${name} · 拼字时占位字让开`, hint(), "hidden");
+      box().dispatchEvent(new CompositionEvent("compositionend", { data: "", bubbles: true }));
+      await new Promise((r) => setTimeout(r, 160));
+      check(`${name} · 没拼成占位字回来`, hint(), "");
+      // ↩ at the bottom, ⌘Z far away: the caret in view
+      const long = Array.from({ length: 40 }, (_, i) => `第 ${i} 行`).join("\n");
+      const seen = () => {
+        const [node, o] = pointAt(box(), selectionIn(box())![0]);
+        const l = (node.nodeType === Node.TEXT_NODE ? node.parentElement! : (node.childNodes[o] as Element) ?? node) as HTMLElement;
+        const own = (l.closest("[contenteditable] > div") ?? l).getBoundingClientRect();
+        const b = box().parentElement!.closest<HTMLElement>("[style*='max-height']")!.getBoundingClientRect();
+        return own.top >= b.top - 1 && own.bottom <= b.bottom + 8;
+      };
+      await mount(long, long.length);
+      check(`${name} · 放到末尾看得见`, seen(), true);
+      for (let i = 0; i < 3; i++) key("Enter");
+      await frame();
+      check(`${name} · 末尾连着回车看得见`, seen(), true);
+      ref.current!.select(0);
+      await frame();
+      key("z", { metaKey: true });
+      await frame();
+      check(`${name} · 撤销后看得见`, seen(), true);
+      // the first line blank: a heading goes in it, nothing doubled
+      await mount("\n字", 0);
+      ref.current!.applyFormat({ label: "", line: "- " });
+      await frame();
+      check(`${name} · 开头的空行变成列表项`, state(), "- |\n字");
+      // back where it was left
+      await mount("第一行\n第二行", 5);
+      box().blur();
+      window.getSelection()!.removeAllRanges();
+      ref.current!.focus();
+      await frame();
+      check(`${name} · 离开再回来停在原处`, state(), "第一行\n第|二行");
+    }
+  } finally {
+    root.unmount();
+    host.remove();
+  }
+}
+
+// ---------- 柚子's question box (Composer.tsx), the caret's color ----------
+
+async function askLive(check: Check) {
+  const host = document.createElement("div");
+  host.style.cssText = "position:fixed;left:0;top:0;width:480px;z-index:99999;background:var(--background)";
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const qc = new QueryClient();
+  const frame = () => new Promise((r) => setTimeout(r, 30));
+  const area = () => host.querySelector("textarea")!;
+  const mirror = () => host.querySelector<HTMLElement>(".pm-composer [aria-hidden].absolute");
+  const type = (v: string) => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(area(), v);
+    area().setSelectionRange(v.length, v.length);
+    area().dispatchEvent(new Event("input", { bubbles: true }));
+  };
+  const templates = [{ id: 1, title: "润色", body: "润色：{{内容}}", category: "", pinned: true, lastUsedAt: null }] as unknown as Template[];
+  let answer: (ok: boolean) => void = () => {};
+  const show = async (key: string) => {
+    flushSync(() => root.render(createElement(QueryClientProvider, { client: qc }, createElement(Composer, { draftKey: `edlab:${key}`, busy: false, templates, onManageTemplates: () => {}, onSend: () => new Promise<boolean>((r) => (answer = r)), onStop: () => {} }))));
+    await frame();
+  };
+  try {
+    await show("a");
+    area().focus();
+    type(`{{甲}} ${"很长的一段话".repeat(80)}`);
+    await frame();
+    const words = () => mirror()!.clientWidth - parseFloat(getComputedStyle(mirror()!).paddingRight);
+    check("有滚动条：底色和字一样宽", [words(), mirror()!.scrollHeight], [area().clientWidth, area().scrollHeight]);
+    type(`{{甲}} ${"一段话".repeat(12)}`);
+    const wide = area().offsetHeight;
+    host.style.width = "240px";
+    await frame();
+    await frame();
+    check("变窄了：高度跟着变、不出滚动条", [area().offsetHeight > wide, area().scrollHeight <= area().offsetHeight], [true, true]);
+    host.style.width = "480px";
+    await frame();
+    type("/");
+    await frame();
+    const tab = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
+    area().dispatchEvent(tab);
+    await frame();
+    check("「/」菜单开着：Tab 选模板、不离开", [area().value, tab.defaultPrevented], ["润色：{{内容}}", true]);
+    const down = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    host.querySelector<HTMLElement>('button[aria-label="发送"]')!.dispatchEvent(down);
+    check("点发送：光标留在框里", down.defaultPrevented, true);
+    type("问甲");
+    await frame();
+    host.querySelector<HTMLElement>('button[aria-label="发送"]')!.click();
+    await frame();
+    await show("b");
+    answer(false);
+    await frame();
+    const there = area().value;
+    await show("a");
+    check("没发出去：文字回到它的对话，不进别的", [there, area().value], ["", "问甲"]);
+    type("");
+    await frame();
+  } finally {
+    root.unmount();
+    host.remove();
+  }
+  // the caret: the pen's color wherever one writes, a note's own ink on its paper
+  const box = document.createElement("div");
+  box.innerHTML = '<input><textarea></textarea><div contenteditable></div><span class="pm-field"><input></span><i></i><div class="pm-note"><input><span class="pm-field"><input></span><div contenteditable></div><b></b></div>';
+  box.querySelector("i")!.style.color = "var(--color-pen)";
+  box.querySelector("b")!.style.color = "var(--color-on-sticky)";
+  document.body.appendChild(box);
+  const hues = (sel: string) => [...new Set([...box.querySelectorAll(sel)].map((e) => getComputedStyle(e).caretColor))];
+  check("光标是笔的颜色", hues(":scope > input, :scope > textarea, :scope > [contenteditable], :scope > .pm-field input"), [getComputedStyle(box.querySelector("i")!).color]);
+  check("便签上是便签的墨色", hues(".pm-note input, .pm-note [contenteditable]"), [getComputedStyle(box.querySelector("b")!).color]);
+  box.remove();
 }
 
 // ---------- undo segmentation (history.ts, LiveText) ----------
@@ -1430,7 +1346,7 @@ async function undoLive(check: Check) {
       check("LiveText · 调 select 切开", ref.current!.text(), "ab");
     }
 
-    // 7. Paste, edit, replaceRange, insertLines, suggest pick break before and after
+    // 7. Paste, edit, insertLines, suggest pick break before and after
     {
       await mount("");
       typeChar("a");
@@ -1458,7 +1374,7 @@ async function undoLive(check: Check) {
 
       await mount("");
       typeChar("a");
-      ref.current!.replaceRange(1, 1, "R");
+      ref.current!.edit(1, 1, "R", [1, 2]);
       ref.current!.select(2);
       typeChar("b");
       const seqR: string[] = [];
@@ -1466,7 +1382,7 @@ async function undoLive(check: Check) {
         undo();
         seqR.push(ref.current!.text());
       }
-      check("LiveText · replaceRange 前后切", seqR, ["aR", "a", ""]);
+      check("LiveText · 只插一段的 edit 前后切", seqR, ["aR", "a", ""]);
 
       await mount("");
       typeChar("a");
@@ -1519,37 +1435,8 @@ async function undoLive(check: Check) {
       }
       check("LiveText · 续列表换行前后切", seqL, ["1. ab\n2. ", "1. ab", "1. "]);
 
-      // one character typed through intercept (a table's cell) stays in the run
-      flushSync(() =>
-        root.render(
-          createElement(LiveText, {
-            key: n++,
-            ref,
-            value: "",
-            onChange: () => {},
-            flavor,
-            label: "edlab-undo-intercept",
-            intercept: (text, sel, input) => (input.kind === "insert" && input.data === "|" ? { text: text.slice(0, sel[0]) + "\\|" + text.slice(sel[1]), sel: [sel[0] + 2, sel[0] + 2] } : null),
-          }),
-        ),
-      );
-      ref.current!.select(0, 0);
-      await frame();
-      typeChar("a");
-      box().dispatchEvent(new InputEvent("beforeinput", { inputType: "insertText", data: "|", bubbles: true, cancelable: true }));
-      typeChar("b");
-      const seqInt: string[] = [];
-      for (let i = 0; i < 3; i++) {
-        undo();
-        seqInt.push(ref.current!.text());
-      }
-      check("LiveText · intercept 打的字并进这一段", seqInt, ["", "", ""]);
-
       // caretAware redraw + programmatic select restoration during typing does not falsely split
-      const bear = bearFlavor(() => LOOK, () => []);
-      flushSync(() => root.render(createElement("div", { className: "ar-text" }, createElement(LiveText, { key: n++, ref, value: "", onChange: () => {}, flavor: bear, label: "edlab-undo-bear" }))));
-      ref.current!.select(0, 0);
-      await frame();
+      await mount("");
       for (const ch of "**ab**c") {
         typeChar(ch);
         await frame(); // let selectionchange from draw() settle between keystrokes
@@ -1611,7 +1498,7 @@ export async function runEdLab(port: string): Promise<LabResult> {
       const starts = lineStartsOf(text);
       let drawn: string[] = [];
       const show = (active: number | null, sel: [number, number] | null, label: string, pending: number | null = null) => {
-        const next = c.flavor.draw(text, pending, active, sel);
+        const next = c.flavor ? c.flavor.draw(text, pending, active, sel) : drawDoc(text, LOOK);
         // drawing from what was there (only the changed lines) comes out as drawing it whole
         if (drawn.length) {
           paint(el, drawn, next);
@@ -1636,7 +1523,7 @@ export async function runEdLab(port: string): Promise<LabResult> {
         }
         count("layout");
         for (const d of [...overlaps(el), ...outOfBox(el)]) fail("layout", label, d);
-        if (c.name.startsWith("见字如面")) {
+        if (!c.flavor) {
           count("table");
           for (const d of tableShape(el)) fail("table", label, d);
         }
@@ -1645,6 +1532,10 @@ export async function runEdLab(port: string): Promise<LabResult> {
       show(null, null, where(null));
       count("style");
       for (const d of strangers(el, c.css)) fail("style", where(null), d);
+      if (!c.flavor) {
+        host.remove();
+        continue;
+      }
       count("hit");
       for (const d of unreachable(el, host)) fail("hit", where(null), d);
       for (let l = 0; l < lines.length; l++) {
@@ -1686,13 +1577,32 @@ export async function runEdLab(port: string): Promise<LabResult> {
     if (JSON.stringify(got) !== JSON.stringify(want)) fail("table", what, `得到 ${JSON.stringify(got)}，应该是 ${JSON.stringify(want)}`);
   };
   tableUnits(tcheck);
-  await tableLive(tcheck);
+  await printed(tcheck);
   const scheck: Check = (what, got, want) => {
     count("source");
     if (JSON.stringify(got) !== JSON.stringify(want)) fail("source", what, `得到 ${JSON.stringify(got)}，应该是 ${JSON.stringify(want)}`);
   };
   sourceUnits(scheck);
-  await sourceLive(scheck);
+  const bcheck: Check = (what, got, want) => {
+    count("live");
+    if (JSON.stringify(got) !== JSON.stringify(want)) fail("live", what, `得到 ${JSON.stringify(got)}，应该是 ${JSON.stringify(want)}`);
+  };
+  await boxLive(bcheck);
+  const echeck: Check = (what, got, want) => {
+    count("edit");
+    if (JSON.stringify(got) !== JSON.stringify(want)) fail("edit", what, `得到 ${JSON.stringify(got)}，应该是 ${JSON.stringify(want)}`);
+  };
+  editUnits(echeck);
+  const hcheck: Check = (what, got, want) => {
+    count("hand");
+    if (JSON.stringify(got) !== JSON.stringify(want)) fail("hand", what, `得到 ${JSON.stringify(got)}，应该是 ${JSON.stringify(want)}`);
+  };
+  await handLive(hcheck);
+  const acheck: Check = (what, got, want) => {
+    count("ask");
+    if (JSON.stringify(got) !== JSON.stringify(want)) fail("ask", what, `得到 ${JSON.stringify(got)}，应该是 ${JSON.stringify(want)}`);
+  };
+  await askLive(acheck);
   const ucheck: Check = (what, got, want) => {
     count("undo");
     if (JSON.stringify(got) !== JSON.stringify(want)) fail("undo", what, `得到 ${JSON.stringify(got)}，应该是 ${JSON.stringify(want)}`);

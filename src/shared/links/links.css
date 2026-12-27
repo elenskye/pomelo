@@ -20,9 +20,6 @@
 .pm-lk .pm-lk-mk { display: inline-block; vertical-align: -0.22em; margin-right: 0.22em; }
 .pm-lk.dead { color: var(--muted-foreground); background: color-mix(in srgb, var(--muted-foreground) 8%, transparent); cursor: default; }
 .pm-lk-gone { margin-left: 0.4em; font-size: 0.8em; }
-.pm-lk-lg { display: inline-flex; align-items: center; gap: 0.3em; padding: 1px 9px 1px 5px; border-radius: 8px; font-size: 14px; line-height: 1.8; }
-.pm-lk-lg .pm-lk-mk { margin: 0; vertical-align: 0; }
-.pm-lk-d { margin-left: 0.35em; color: var(--muted-foreground); font-size: 0.85em; }
 
 .pm-lkw {
   display: inline;
@@ -36,10 +33,6 @@
   text-align: left;
 }
 .pm-lkw.dead { color: var(--muted-foreground); cursor: default; }
-
-/* 文章最后 */
-.pm-bkx { margin-top: 2.2em; padding-top: 0.8em; border-top: 1.5px dashed var(--border); font-family: var(--font-sans); }
-.pm-bkh { font-size: 13px; line-height: 18px; color: var(--muted-foreground); margin-bottom: 8px; }
 
 /* 面板里 */
 .pm-bkl { display: flex; flex-direction: column; }
