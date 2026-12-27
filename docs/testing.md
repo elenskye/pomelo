@@ -7,7 +7,7 @@
 | 什么时候 | 做什么 |
 |---|---|
 | 改完任何代码 | `pnpm check` |
-| 改了写字的框（`shared/editor/`、`bear.ts`、`table.ts`）或它们的样式 | `node scripts/editor-lab.mjs --safari` |
+| 改了写字的框（`shared/editor/`）、`bear.ts` 或它们的样式 | `node scripts/editor-lab.mjs --safari` |
 | 改了原生编辑器（`native/`） | `bash scripts/native.sh test`（在 `pnpm check` 里）；动了打字、光标、撤销、表格再跑真键盘的（「原生编辑器」） |
 | 改了见字如面的双指滑动（`swipe.ts`） | `node scripts/swipe-sim.mjs` 要 0 种不对（参数见脚本开头） |
 | 改了组件 | `node scripts/hooks-lint.mjs`，要 0 处 |
@@ -48,7 +48,7 @@
 - **脚本切输入法，系统偶尔没生效**：上屏的是整串字母（系统的「文本编辑」里更常见）。碰到先单独重跑那一项，别当成写字框的毛病。
 - **输入法的 Esc 不能往全系统发**：电脑操作开着时，Claude 桌面版把 Esc 当「停止」，会打断整轮、连后台命令一起停。Pomelo Keys 的 Esc 只发给要测的那个 App。
 - **按键到上屏多久**：`bash scripts/native.sh latency` 编出尺子，`native/build/latency <bundle id> <次数> <键码,…> [结果.json]` 量前台那个 App（Bear 也能量）。机器忙的时候量的不算。6 万字是日常的门槛（p95 约 20–30 毫秒）；20 万字、2 万字不换段、600 行的表只看坏没坏，不要求快。
-- **原生正文**：打包版里默认就是它（「见字如面 · 设置」的「写字框」能切回旧的）；`?mock` 里照旧是旧的。
+- **原生正文**只在打包版和开发版的真窗口里有；`?mock` 里是一个普通的文字框。
 
 ## 真实窗口
 
