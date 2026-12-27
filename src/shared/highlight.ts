@@ -8,7 +8,7 @@ import hljs from "highlight.js/lib/common";
 import bash from "highlight.js/lib/languages/bash";
 
 /** Where a command can stand: at a line's start (not of one that goes on with `\`), after | & ; ( ` and the words that take one. */
-const COMMAND = String.raw`(?<=(?:(?<!\\\n[ \t]{0,40})^|[|;&(\x60]|\{(?=[ \t])|(?<![\w.-])(?:then|do|else|if|elif|while|until|time|sudo|exec|env|xargs|nohup|command)(?=[ \t]))[ \t]{0,40}(?:\w+=\S*[ \t]{1,40})*)`;
+const COMMAND = String.raw`(?=[A-Za-z_~./])(?<=(?:(?<!\\\n[ \t]{0,40})^|[|;&(\x60]|\{(?=[ \t])|(?<![\w.-])(?:then|do|else|if|elif|while|until|time|sudo|exec|env|xargs|nohup|command)(?=[ \t]))[ \t]{0,40}(?:\w{1,60}=\S{0,200}[ \t]{1,40}){0,8})`;
 const shell: LanguageFn = (h) => {
   const g = bash(h) as Language & { contains: Mode[] };
   const words = g.keywords as Record<"keyword" | "literal", string[]>;
@@ -54,7 +54,7 @@ const hcl = like(
   "HCL",
   ["terraform", "tf"],
   { keyword: "resource data variable output locals module provider terraform moved import check removed for in if else endif endfor dynamic", type: "string number bool list map set object tuple any" },
-  (h) => [h.HASH_COMMENT_MODE, { scope: "attr", match: /(?<![\w-])[A-Za-z_][\w-]*(?=\s*=(?!=))/ }, { scope: "string", begin: /<<-?(\w+)$/, end: /^\s*\w+$/ }],
+  (h) => [h.HASH_COMMENT_MODE, { scope: "attr", match: /(?<![\w-])[A-Za-z_][\w-]*(?=\s*=(?!=))/ }, h.END_SAME_AS_BEGIN({ scope: "string", begin: /<<-?(\w+)$/, end: /^[ \t]*(\w+)$/ })],
 );
 
 const MORE: Record<string, string[]> = { xml: ["vue", "svelte", "astro"], x86asm: ["asm", "assembly", "nasm"], ini: ["dotenv", "env", "conf"], bash: ["fish", "ksh"] };
@@ -66,8 +66,16 @@ ours();
 
 let all: Promise<void> | null = null;
 let whole = false;
+const waiting = new Set<() => void>();
+/** Told once, when every language is there: what was drawn without colours can have them now. (`hasAll` and this fit `useSyncExternalStore`.) */
+export const onAll = (told: () => void) => (waiting.add(told), () => void waiting.delete(told));
+export const hasAll = () => whole;
 /** Every language there is. (They are registered on the one highlight.js there is, ours over its own.) */
-export const allLanguages = () => (all ??= import("highlight.js").then(() => (ours(), void (whole = true)), (e) => ((all = null), Promise.reject(e))));
+export const allLanguages = () => (all ??= import("highlight.js").then(() => {
+  ours();
+  whole = true;
+  for (const told of [...waiting]) told();
+}, (e) => ((all = null), Promise.reject(e))));
 
 /** Coloured HTML; null: nobody knows that language, or not yet (`allLanguages`). */
 export function colour(code: string, lang: string): string | null {

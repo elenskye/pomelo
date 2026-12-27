@@ -489,6 +489,8 @@ async fn worker<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Re
 }
 #[tauri::command]
 pub async fn native_open(app: AppHandle, open: u64, id: Option<i64>, seed: Option<String>, adopt: Option<u64>, caret: Option<usize>) -> Result<Opened, String> {
+    // (`Gone` would have the page choose again, for ever)
+    if !enabled() { return Err("写字框没打开".into()); }
     SESSION.asked.fetch_max(open, Ordering::AcqRel);
     worker(move || {
         let out = SESSION.open(&app.state(), &Native, &app, open, id, seed, adopt, caret);

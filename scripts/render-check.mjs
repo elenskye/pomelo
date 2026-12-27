@@ -32,6 +32,7 @@ assert.deepEqual(words("git push origin main", "bash"), ["title:git"]);
 assert.deepEqual(words("A=1 pnpm test --port 3 | sh # x", "sh"), ["number:A", "title:pnpm", "meta:--port", "title:sh", "comment:# x"]);
 assert.deepEqual(words("for f in *; do rm $f; done", "zsh"), ["keyword:for", "keyword:in", "keyword:do", "title:rm", "number:$f", "keyword:done"]);
 assert.deepEqual(words("docker run \\\n  image", "bash"), ["title:docker"]);
+assert.deepEqual(words("x = <<EOT\n  one\n  EOT\ny = 1", "tf"), ["meta:x", "string:<<EOT\n  one\n  EOT", "meta:y", "number:1"]);
 for (const l of ["zig", "sol", "tf", "vue", "svelte", "astro", "asm", "fish", "env"]) assert.notEqual(colour("a = 1", l), null, l);
 assert.equal(colour("a", "没有这种"), null);
 for (const [q, first] of [["py", "python"], ["js", "javascript"], ["c", "c"], ["c++", "cpp"], ["sh", "bash"], ["ht", "html"], ["mer", "mermaid"], ["tf", "hcl"]]) assert.equal((await languages(q))[0].name, first, q);

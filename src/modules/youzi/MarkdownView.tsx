@@ -4,8 +4,9 @@
 // A finished reply links the names of records its lookups returned (`links`): the first mention of
 // each becomes a .record-link (Transcript opens it like 全局搜索). Its [n] citations of numbered sources
 // (`cites`) become .cite-link chips (copied back as "[n]").
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import type { QueryRecord, Source } from "./api";
+import { hasAll, onAll } from "@/shared/highlight";
 import { renderMarkdown } from "./markdown";
 import "katex/dist/katex.min.css";
 import "./messages.css";
@@ -153,6 +154,7 @@ function linkCites(box: HTMLElement, sources: Source[]) {
 export function MarkdownView(props: { source: string; streaming?: boolean; className?: string; body?: boolean; links?: QueryRecord[]; cites?: Source[] }) {
   const ref = useRef<HTMLDivElement>(null);
   const blocks = useRef<Blocks>({ nodes: [], keys: [] });
+  const languages = useSyncExternalStore(onAll, hasAll);
   useLayoutEffect(() => {
     const box = ref.current;
     if (!box) return;
@@ -168,6 +170,6 @@ export function MarkdownView(props: { source: string; streaming?: boolean; class
       if (props.cites?.length) linkCites(box, props.cites);
       if (props.links?.length) linkRecords(box, props.links);
     }
-  }, [props.source, props.streaming, props.links, props.cites]);
+  }, [props.source, props.streaming, props.links, props.cites, languages]);
   return <div ref={ref} data-body={props.body ? "" : undefined} className={`md ${props.className ?? ""}`} />;
 }

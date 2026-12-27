@@ -44,7 +44,7 @@ function highlight(code: string, lang: string) {
   const key = `${lang}\u0000${code}`, had = highlightCache.get(key);
   if (had !== undefined) return had;
   const html = colour(code, lang);
-  // (a language that is only being loaded has its colours the next time)
+  // (a language that is only being loaded has its colours once it is there: MarkdownView)
   return html === null ? escapeHtml(code) : cached(highlightCache, key, () => html);
 }
 
