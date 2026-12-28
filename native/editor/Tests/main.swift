@@ -25,6 +25,9 @@ struct Seeded: RandomNumberGenerator {
 }
 
 // (`-parity [texts.json]`: no checks, Manifest.swift's lists)
+// The bars lie over the words: the system's own way takes 17 pt off them while a mouse is plugged in.
+UserDefaults.standard.removeVolatileDomain(forName: UserDefaults.argumentDomain)
+UserDefaults.standard.setVolatileDomain(["AppleShowScrollBars": "WhenScrolling"], forName: UserDefaults.argumentDomain)
 if let i = CommandLine.arguments.firstIndex(of: "-parity") {
   try printManifests(CommandLine.arguments.dropFirst(i + 1).first)
   exit(0)
