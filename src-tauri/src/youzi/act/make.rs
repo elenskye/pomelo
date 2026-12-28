@@ -39,7 +39,7 @@ fn kind_names(c: &Connection, module: &str) -> Result<Vec<(i64, String)>, String
 }
 
 /// Yuan (a number or 「¥35」) → cents.
-fn cents(a: &Value, k: &str) -> Option<i64> {
+pub(super) fn cents(a: &Value, k: &str) -> Option<i64> {
     let v = a.get(k)?;
     let y = v.as_f64().or_else(|| v.as_str().and_then(|s| s.trim().trim_start_matches(['¥', '$']).replace(',', "").parse().ok()))?;
     (y.is_finite() && y.abs() < 1e10).then(|| (y * 100.0).round() as i64)

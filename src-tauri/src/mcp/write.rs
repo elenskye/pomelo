@@ -255,16 +255,9 @@ pub fn tools(access: &Access) -> Vec<Value> {
         add(
             DELETE,
             "删除",
-            "删除待办、书、影视、游戏，要先得到用户同意，分两次调用。第一次不写 confirm：什么都不删，列出会删掉什么（连带的一起列），给一个确认码。把清单告诉用户、问要不要删；用户在这次对话里明确说要删，才用同样的 items 加上 confirm 再调用一次。用户没说、说不，就不要再调用。能一次删几条。",
-            json!({
-                "items": {
-                    "type": "array",
-                    "description": "要删的，编号从查到的〔task 12〕里来。group 连里面的目标和任务，goal 连任务，task 连子任务和记录；log 是任务的一条打卡、完成或进度记录",
-                    "items": { "type": "object", "properties": { "kind": { "type": "string", "enum": keys(&all) }, "id": { "type": "integer" } }, "required": ["kind", "id"], "additionalProperties": false },
-                },
-                "confirm": s("第一次调用给的确认码，用户同意之后才写"),
-            }),
-            &["items"],
+            "分两次删除\n- 先用 where 给条件，或用 items 逐条写编号和判断理由，返回清单和确认码\n- 给用户看清单，在这次对话里明确同意后，原参数加 confirm 再调用",
+            crate::youzi::act::delete::properties(&keys(&all), true),
+            &["kind"],
             true,
         );
     }
@@ -875,8 +868,30 @@ fn not_deleted(module: Option<&str>, e: &str) -> Answer {
 }
 
 fn delete(call: &Call, a: &Args) -> Answer {
-    let (items, confirm) = match items_of(a).and_then(|i| Ok((i, a.text("confirm")?))) {
-        Ok(x) => x,
+    let confirm = match a.text("confirm") {
+        Ok(v) => v,
+        Err(e) => return not_deleted(None, &e),
+    };
+    let mut args = a.given.clone();
+    args.remove("confirm");
+    let args = Value::Object(args);
+    let kind = if a.has("kind") {
+        let Some(k) = args["kind"].as_str().and_then(Kind::parse).filter(|k| Kind::MCP.contains(k)) else {
+            return not_deleted(None, "kind 要选 MCP 列出的种类");
+        };
+        if let Err(no) = gate(call, call.pomelo, &[k.module()]) { return no; }
+        if !a.clear.is_empty() { return not_deleted(None, "删除不能用 clear"); }
+        Some(k)
+    } else { None };
+    let find = |c: &Connection| -> Result<Vec<(Kind, i64)>, String> {
+        match kind {
+            Some(k) => Ok(crate::youzi::act::delete::find(c, k, &args)?.into_iter().map(|x| (k, x.id)).collect()),
+            None => items_of(a),
+        }
+    };
+    let items = match find(call.pomelo) {
+        Ok(v) if v.iter().all(|(k, _)| Kind::MCP.contains(k)) => v,
+        Ok(_) => return not_deleted(None, "只能删除 MCP 列出的种类"),
         Err(e) => return not_deleted(None, &e),
     };
     let module = one_module(&items);
@@ -897,6 +912,7 @@ fn delete(call: &Call, a: &Args) -> Answer {
     let mut moved = false;
     let done = write(call, module, &modules, "deleted", |c| {
         // gone or changed since the user was asked: it isn't what they said yes to
+        if kind.is_some() && find(c)? != items { return Err("匹配的记录变了，请重新查询并确认".into()); }
         let Some(d) = records::doomed(c, &items).ok().filter(|d| d.print == code.print) else {
             moved = true;
             return Err("变了".into());
@@ -923,7 +939,7 @@ fn ask(call: &Call, module: Option<&'static str>, items: Vec<(Kind, i64)>, head:
     let now = (call.desk.clock)();
     let code = super::http::lock(&call.desk.codes).give(call.grant, items, d.print, now);
     let text = format!(
-        "{head}会删掉：\n{}\n把上面的清单告诉用户，问要不要删。用户在这次对话里明确说要删之后，才用同样的 items 加 confirm \"{code}\" 再调用一次（{} 分钟内有效，只能用一次）；没说要删就不要调用。",
+        "{head}会删掉：\n{}\n把上面的清单告诉用户，问要不要删。用户在这次对话里明确说要删之后，才用原参数加 confirm \"{code}\" 再调用一次（{} 分钟内有效，只能用一次）；没说要删就不要调用。",
         d.text,
         CODE_LIFE / 60
     );
