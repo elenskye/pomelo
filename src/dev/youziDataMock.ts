@@ -1100,7 +1100,7 @@ export const pCardOut = (c: PCard | undefined) =>
       if (op.op === "delete") {
         const items = op.items as PDoom[];
         // back again = taken back
-        return { ...i, options: null, doomed: { judged: !!op.judged, notes: op.notes as string[], items }, written: written && { ...written, gone: items.some((x) => pPrint(x.kind, x.id)) } };
+        return { ...i, title: items.length > 1 ? i.title.replace(/^\d+/, String(items.length)) : items[0].title, options: null, doomed: { judged: !!op.judged, notes: op.notes as string[], items }, written: written && { ...written, gone: items.some((x) => pPrint(x.kind, x.id)) } };
       }
       const now = written && pPrint(written.kind, written.id);
       return {
