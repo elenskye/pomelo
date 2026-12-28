@@ -106,7 +106,7 @@ pub struct FileEdit {
     pub run_id: i64,
     pub path: String,
     pub name: String,
-    /// word | excel | pdf | text | new-word | new-excel | new-pdf | new-image | new-audio (markdown, and text / word /
+    /// word | ppt | excel | pdf | text | new-ppt | new-word | new-excel | new-pdf | new-image | new-audio (markdown, and text / word /
     /// new-word without steps: Pomelo's own toolboxes from before)
     pub kind: String,
     pub total: i64,
@@ -123,6 +123,8 @@ pub struct FileEdit {
 }
 
 /// A card's kind: changes to a document, a workbook, a PDF, a text file (a new one: `new-` and the kind).
+pub const PPT: &str = "ppt";
+pub const NEW_PPT: &str = "new-ppt";
 pub const WORD: &str = "word";
 pub const NEW_WORD: &str = "new-word";
 pub const EXCEL: &str = "excel";

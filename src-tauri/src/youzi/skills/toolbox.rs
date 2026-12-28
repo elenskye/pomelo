@@ -8,7 +8,7 @@
 //! - Nothing here writes a file (drafts.rs `land` does, at the reply's end). 定时任务 get the toolboxes too:
 //!   their changes land the same way, a held card waits in the conversation they wrote (chat.rs).
 
-use crate::youzi::drafts::{fits_engine, fits_excel, fits_pdf, fits_text, fits_word};
+use crate::youzi::drafts::{fits_engine, fits_excel, fits_pdf, fits_ppt, fits_text, fits_word};
 use crate::youzi::knowledge::{self, Scope};
 use crate::youzi::reading::{Kind, Source};
 use crate::youzi::skills::enginekit;
@@ -34,7 +34,7 @@ pub const FROM_KB: &str = "知识库 · ";
 
 /// The files the question may change with the toolboxes: every kind an engine's write tools change.
 pub fn editable(youzi: &Connection, search: Option<&Connection>, sources: &[Source], legacy: Option<&work::Target>, kb: Option<&Scope>) -> Vec<Editable> {
-    files_that(youzi, search, sources, legacy, kb, &|p| fits_excel(p) || fits_word(p) || fits_pdf(p) || fits_text(p))
+    files_that(youzi, search, sources, legacy, kb, &|p| fits_excel(p) || fits_word(p) || fits_ppt(p) || fits_pdf(p) || fits_text(p))
 }
 
 /// The ones of an engine's kinds (excel, word, pdf, txt).
@@ -49,6 +49,8 @@ pub const EXCEL_NOTE: &str = "- 能改的 Excel（file 写这里的名字）：�
 pub const EXCEL_NONE: &str = "- 这个问题没有能改的 Excel 文件（只能用 〔新建〕 新建：存到桌面，用户在对话里明确说了存到哪个文件夹才填 folder）。";
 pub const WORD_NOTE: &str = "- 能改的 Word（file 写这里的名字）：〔文件〕。〔工具〕这些改文件的工具直接改，这条回答结束时写进文件，用户能一键撤销；文件正在 Word 里开着或在受保护的地方时，改动放进确认卡片等用户确认（工具结果会说）。";
 pub const WORD_NONE: &str = "- 这个问题没有能改的 Word 文件（只能用 〔新建〕 新建：存到桌面，用户在对话里明确说了存到哪个文件夹才填 folder）。";
+pub const PPT_NOTE: &str = "- 可改的 PPT，file 填这里的名字\n  - 〔文件〕\n- 〔工具〕在回答结束时写入，Elen 能一键撤销\n  - 文件开着或受保护时等 Elen 确认";
+pub const PPT_NONE: &str = "- 用 〔新建〕 新建的 PPT 默认存桌面\n  - 只有 Elen 明确指定文件夹才填 folder";
 pub const PDF_NOTE: &str = "- 能改的 PDF（file 写这里的名字）：〔文件〕。〔工具〕直接改，这条回答结束时写进文件，用户能一键撤销；文件在受保护的地方时，改动放进确认卡片等用户确认（工具结果会说）。";
 pub const PDF_NONE: &str = "- 这个问题没有能改的 PDF（〔新建〕 做出的新文件存到桌面，用户在对话里明确说了存到哪个文件夹才填 folder）。";
 pub const TEXT_NOTE: &str = "- 能改的文字文件（file 写这里的名字）：〔文件〕。〔工具〕直接改，这条回答结束时写进文件，用户能一键撤销；文件在受保护的地方时，改动放进确认卡片等用户确认（工具结果会说）。";
@@ -66,6 +68,7 @@ pub fn engine_note(tools: &[Value], engine: &str, files: &[Editable]) -> String 
     let changes: Vec<&str> = offered.iter().copied().filter(|n| !cat.makes_new(n)).collect();
     let makes: Vec<&str> = offered.iter().copied().filter(|n| cat.makes_new(n)).collect();
     let (some, none) = match engine {
+        "ppt" => (PPT_NOTE, Some(PPT_NONE)),
         "word" => (WORD_NOTE, Some(WORD_NONE)),
         "excel" => (EXCEL_NOTE, Some(EXCEL_NONE)),
         "pdf" => (PDF_NOTE, Some(PDF_NONE)),
@@ -151,11 +154,12 @@ mod tests {
         let c = memory_db();
         let dir = crate::db::tests::temp_dir("toolbox");
         let mut sources = vec![];
-        for name in ["求职信.docx", "周报.md", "合同.pdf", "预算.xlsx", "照片.png"] {
+        for name in ["求职信.docx", "周报.md", "合同.pdf", "预算.xlsx", "汇报.pptx", "照片.png"] {
             let path = dir.join(name);
             let bytes = match drafts_ext(name) {
                 "pdf" => crate::youzi::pdf::tests::sample_pdf(&["x"]),
                 "xlsx" => crate::youzi::drafts::tests::sample_xlsx(),
+                "pptx" => engine_ppt::samples::all().into_iter().find(|(n, _)| *n == "report.pptx").unwrap().1,
                 "docx" => crate::youzi::word::markdown_to_docx("# x", &[]).unwrap(),
                 e => format!("# {e}").into_bytes(),
             };
@@ -167,7 +171,8 @@ mod tests {
         // a pasted one: no original
         sources.push(att(add(&c, &dir, "截图.md", b"# x"), "截图.md"));
         let all = editable(&c, None, &sources, None, None);
-        assert_eq!(all.iter().map(|e| (e.name.as_str(), e.from.as_str())).collect::<Vec<_>>(), [("求职信.docx", "附件"), ("周报.md", "附件"), ("合同.pdf", "附件"), ("预算.xlsx", "附件")]);
+        assert_eq!(all.iter().map(|e| (e.name.as_str(), e.from.as_str())).collect::<Vec<_>>(), [("求职信.docx", "附件"), ("周报.md", "附件"), ("合同.pdf", "附件"), ("预算.xlsx", "附件"), ("汇报.pptx", "附件")]);
+        assert!(fits_ppt("汇报.PPTM") && !fits_ppt("汇报.ppt") && !fits_ppt("汇报.key") && !fits_ppt("汇报.potx"));
         assert_eq!(of_engine(&all, "txt").map(|e| e.name.as_str()).collect::<Vec<_>>(), ["周报.md"]);
         let tools: Vec<Value> = ["pdf_read", "pdf_edit", "pdf_redact", "pdf_split", "txt_edit", "word_create"].iter().map(|n| serde_json::json!({ "function": { "name": n } })).collect();
         let pdf = engine_note(&tools, "pdf", &all);

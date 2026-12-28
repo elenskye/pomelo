@@ -2,7 +2,7 @@
 //! list's facts, not the tools' names (the few names that matter are in enginekit.rs):
 //! - `revises` (the parameter naming the file it changes, `file`): it changes that file — one the question may change
 //!   (skills/toolbox.rs `editable`: an attachment's original, a 知识库 file, of the kinds its engine changes: Excel
-//!   .xlsx/.xlsm/.csv/.tsv, Word .docx/.docm, PDF, Markdown / plain text), named as there; or the new file this reply
+//!   .xlsx/.xlsm/.csv/.tsv, Word .docx/.docm, PPT .pptx/.pptm, PDF, Markdown / plain text), named as there; or the new file this reply
 //!   made. No `revises`: it makes a new file (excel_create, word_create, word_compare, word_fill, pdf_split,
 //!   pdf_assemble, pdf_compose_images, image_prep, image_render_svg, audio_prep), saved onto the Desktop or a folder
 //!   allowed (`folder`, chat.rs), never over a file; the files it reads (the list's `files`) are the question's. Such a
@@ -25,7 +25,7 @@
 //!   that isn't open, protected, too big or (mock mode) outside its folders is `direct`, and at the reply's end — done,
 //!   failed or 停止 — `land` writes the draft's last version over it (one write a reply; the file copied first for
 //!   撤销); a new file is saved into its folder. Changed since step 1, or open by then: not written, the card waits
-//!   (`direct` off, why on it). Only Word and Excel files have a lock file to say they're open (PDF, text: never).
+//!   (`direct` off, why on it). Only Word, PowerPoint and Excel files have a lock file to say they're open (PDF, text: never).
 //! - A held card (`held`) is written on 写入文件 (`job`, `replay`, `finish`): refused when the original changed since step
 //!   1 or is still open. Only the last step's items can be unticked, and only where the request has the entry to take
 //!   out (`removable`; a unit: `op` + `index`, its `follow` items go with it; entries Word says share an item,
@@ -85,7 +85,7 @@ pub const NOT_CARDED: &str = "有没做成的，这一批整批没做（文件�
 /// Why a card is held, for the model (〔为什么〕).
 pub fn held_why(held: &str) -> &'static str {
     match held {
-        fileundo::OPEN => "正在 Word 或 Excel 里开着",
+        fileundo::OPEN => "正在 Word、Excel 或 PowerPoint 里开着",
         fileundo::PROTECTED => "在受保护的地方",
         fileundo::BIG => "太大了",
         fileundo::CONFIRM => "是每次都要用户先确认的改动",
@@ -113,6 +113,10 @@ pub fn fits_word(p: &str) -> bool {
     WORD_KINDS.contains(&ext(p).as_str())
 }
 
+pub fn fits_ppt(p: &str) -> bool {
+    matches!(ext(p).as_str(), "pptx" | "pptm")
+}
+
 /// A file 文本工具箱 may change: Markdown, plain text.
 pub fn fits_text(p: &str) -> bool {
     TEXT_KINDS.contains(&ext(p).as_str())
@@ -128,6 +132,7 @@ pub fn fits_engine(engine: &str, p: &str) -> bool {
     match engine {
         "excel" => fits_excel(p),
         "word" => fits_word(p),
+        "ppt" => fits_ppt(p),
         "txt" => fits_text(p),
         "pdf" => fits_pdf(p),
         _ => false,
@@ -142,6 +147,7 @@ fn fits(p: &str) -> bool {
 fn kind(p: &str) -> Option<&'static str> {
     let e = ext(p);
     match e.as_str() {
+        _ if fits_ppt(p) => Some(work::PPT),
         _ if fits_word(p) => Some(work::WORD),
         _ if fits_excel(p) => Some(work::EXCEL),
         _ if fits_pdf(p) => Some(work::PDF),
@@ -152,7 +158,7 @@ fn kind(p: &str) -> Option<&'static str> {
     }
 }
 
-/// The card's kind for a file: word | excel | pdf | text | image | audio (a new one: new-…).
+/// The card's kind for a file: word | ppt | excel | pdf | text | image | audio (a new one: new-…).
 pub fn kind_of(p: &str, new: bool) -> String {
     let k = kind(p).unwrap_or(work::TEXT);
     if new { format!("new-{k}") } else { k.to_string() }
@@ -371,7 +377,7 @@ fn as_named(file: &str, list: &[Allowed]) -> String {
 }
 
 fn rejected(out: &Done) -> bool {
-    out.data["rejected"].as_array().is_some_and(|r| !r.is_empty()) || out.data["items"].as_array().is_some_and(|i| i.iter().any(|x| x["status"] == "rejected"))
+    out.data["rejected"].as_array().is_some_and(|r| !r.is_empty()) || out.data["items"].as_array().is_some_and(|i| i.iter().any(|x| matches!(x["status"].as_str(), Some("rejected" | "refused" | "batch_not_applied"))))
 }
 
 /// Why the first thing wasn't done (a replay's step that failed).
@@ -409,7 +415,7 @@ fn items_of(plan: &Plan, out: &Done) -> Vec<Value> {
             .map(|c| json!({ "op": "edits", "index": c["edit"].as_u64().unwrap_or(1).saturating_sub(1), "kind": "text", "label": c["label"], "before": c["old"], "after": c["new"], "notes": data["warnings"] }))
             .collect();
     }
-    let what = match (data["page_count"].as_u64(), data["width"].as_u64().zip(data["height"].as_u64()), data["duration_ms"].as_u64()) {
+    let what = match (data["page_count"].as_u64().or_else(|| data["pages_total"].as_u64()), data["width"].as_u64().zip(data["height"].as_u64()), data["duration_ms"].as_u64()) {
         (Some(n), ..) => format!(" · {n} 页"),
         (_, Some((w, h)), _) => format!(" · {w} × {h}"),
         (.., Some(ms)) => format!(" · {}", enginekit::clock(ms)),
@@ -475,6 +481,15 @@ pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allo
     for item in items_of(plan, out) {
         // a new workbook's sheet: its first rows too, for the card
         let mut item = item;
+        if plan.engine == "ppt" {
+            // PPT items index pages or edits directly and have no op or label.
+            item["op"] = json!(if plan.tool == "ppt_create" { "pages" } else { "edits" });
+            let mut label = format!("第 {} 页", item["page"]);
+            if let Some(cell) = item["cell"].as_str() {
+                label.push_str(&format!(" · {cell}"));
+            }
+            item["label"] = json!(label);
+        }
         if plan.tool == CREATE && item["op"] == "sheets" {
             let rows = &plan.args["sheets"][item["index"].as_u64().unwrap_or(0) as usize]["rows"];
             if let Some(md) = sheet_preview(rows) {

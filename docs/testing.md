@@ -107,7 +107,7 @@
 - **问我（ASK）**：`?mock` 里问「问我测试」出卡片。真模型（先问我）：`real_ask`（开关见它开头），报告放 `~/Downloads/ASK 测试/`。
 - **在真实窗口里点柚子**：`?mock` 里柚子做的不进 ⌘Z，要看这个用打包版（临时数据目录时模拟的云端模型也放得下整套工具）。
 - **模拟模型认提示词里的字**：有几处按提示词原文认请求（分段阅读、整理的合成）：手册里把它们改得面目全非，模拟版就回得不对（真模型不受影响）。
-- **改文件的工具箱（Excel、Word、PDF、文本、图片、录音）和直接改**：Rust 跑 `drafts`、`fileundo` 和 `a_scheduled_task_changes_a_file_itself`。要经引擎的测试真调装好的 `engine`，没装或比编进来的旧就不过，`POMELO_SKIP_ENGINE_TESTS=1` 才跳过；`ENGINE_BIN=<agent-engine>/target/release/engine` 指定构建。引擎默认关着的写工具由测试自己的开关文件打开（`enginekit::test_ledger`）；开发版和临时数据目录的打包版用自己数据文件夹里的账本、不读引擎开关，这些写工具在那里出不来，要看卡片用 `?mock`。旧卡片的每种旧写法都在 `drafts/old/tests.rs` 里真调引擎跑一遍；本机转写的测试要 `ENGINE_AUDIO_DIR=<agent-engine>/local/audio/engine`。写卡片测试用 `Place::test`（假桌面、假废纸篓、假的在跑的 App）。
+- **改文件的工具箱（Excel、Word、PPT、PDF、文本、图片、录音）和直接改**：`cargo test --offline ppt_` 测新建后加图表和元素、改原件、撤销、开着时等确认，以及图片和字幕的工具范围。Rust 跑 `drafts`、`fileundo` 和 `a_scheduled_task_changes_a_file_itself`。要经引擎的测试真调装好的 `engine`，没装或比编进来的旧就不过，`POMELO_SKIP_ENGINE_TESTS=1` 才跳过；`ENGINE_BIN=<agent-engine>/target/release/engine` 指定构建。引擎默认关着的写工具由测试自己的开关文件打开（`enginekit::test_ledger`）；开发版和临时数据目录的打包版用自己数据文件夹里的账本、不读引擎开关，这些写工具在那里出不来，要看卡片用 `?mock`。旧卡片的每种旧写法都在 `drafts/old/tests.rs` 里真调引擎跑一遍；本机转写的测试要 `ENGINE_AUDIO_DIR=<agent-engine>/local/audio/engine`。写卡片测试用 `Place::test`（假桌面、假废纸篓、假的在跑的 App）。
 - **云端转写**：Rust 跑 `transcribe`（引擎的报价和结果是编的，不联网、不花钱）；开发版没有它，真的只在正式版里由我试。
 - **定时任务**：`#/youzi/schedules`，建一个「联网查最新的新闻，存成 Excel」的任务立即运行，看它写的对话里的卡片；年度总结的「留对话」开着、关着各立即运行一次。
 - **流程图**：`every_flow_joins_its_own_steps`；改了 Rust 里的流程，跑 `skill_flows_json -- --ignored --nocapture` 拿 JSON，替换 `src/dev/youziBookMock.ts` 里 `P_SKILLS` 的 `flow`（年度总结换 `youziScheduleMock.ts` 的 `pYearlyFlow`）。

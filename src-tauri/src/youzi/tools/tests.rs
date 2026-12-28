@@ -39,7 +39,7 @@ struct Case {
 }
 
 fn ctx(files: bool, kb: bool, text: bool, pdf: bool) -> skills::Ctx {
-    skills::Ctx { files, kb, text, pdf, tables: false, docs: false }
+    skills::Ctx { files, kb, text, pdf, tables: false, docs: false, slides: kb }
 }
 
 fn cases() -> Vec<Case> {
@@ -196,7 +196,7 @@ fn main_tool_budget() {
     // 2. Main conversation + all 4 attachment kinds (3 reads preloaded each + pomelo_file = base + 13)
     let att_sit = Situation {
         memo_groups: memo.clone(),
-        ctx: skills::Ctx { files: true, kb: false, text: true, pdf: true, tables: true, docs: true },
+        ctx: skills::Ctx { files: true, kb: false, text: true, pdf: true, tables: true, docs: true, slides: false },
         attachment_engines: vec!["pdf".into(), "word".into(), "excel".into(), "txt".into()],
         ..Default::default()
     };
@@ -244,7 +244,7 @@ fn main_tool_budget() {
     for k in [skills::web::ACCOUNT, skills::enginekit::ID_ACCOUNT, skills::enginekit::KEY_ACCOUNT] {
         real_keys.save(k, "test").unwrap();
     }
-    let full_ctx = skills::Ctx { files: true, kb: true, text: true, pdf: true, tables: true, docs: true };
+    let full_ctx = skills::Ctx { files: true, kb: true, text: true, pdf: true, tables: true, docs: true, slides: true };
     let full_sit = Situation {
         memo_groups: memo.clone(),
         ctx: full_ctx,
@@ -479,7 +479,7 @@ fn a_switch_takes_its_tools_away() {
     };
     let group_of = |n: &str| spec_of(n).map(|s| s.group).unwrap_or_else(|| skill_group(enginekit::skill_of(n)));
     let full = Situation {
-        ctx: skills::Ctx { files: true, kb: true, text: true, pdf: true, tables: true, docs: true },
+        ctx: skills::Ctx { files: true, kb: true, text: true, pdf: true, tables: true, docs: true, slides: true },
         memo_groups: Some(crate::youzi::memory::START_GROUPS.map(String::from).to_vec()),
         attachment_engines: ["pdf", "word", "excel", "txt", "ppt", "image", "audio"].map(String::from).to_vec(),
         ..Default::default()
@@ -618,4 +618,28 @@ fn read_only_places_get_no_writing_action() {
     let main = offer(&youzi, env, &access, Scene::Chat, &Situation { memo_groups: groups, ..Default::default() }).unwrap();
     let main_all: Vec<&str> = main.tools.iter().chain(&main.deferred).map(load::name).collect();
     assert!(writing.iter().all(|w| main_all.contains(&w)), "{main_all:?}");
+}
+
+#[test]
+fn ppt_and_media_follow_the_available_files() {
+    let c = crate::youzi::store::tests::memory_db();
+    let keys = KeyStore::memory();
+    let env = Env { mode: Mode::Mock, keys: &keys };
+    let acc = access(&pomelo(), true, &[]);
+    let mut s = Situation::default();
+    let plain = offer(&c, env, &acc, Scene::Chat, &s).unwrap();
+    assert_eq!(plain.deferred.iter().map(load::name).filter(|n| n.starts_with("ppt_")).collect::<Vec<_>>(), ["ppt_template_info", "ppt_create"]);
+    s.ctx.slides = true;
+    let deck = offer(&c, env, &acc, Scene::Chat, &s).unwrap();
+    assert!(["ppt_chart", "ppt_object", "ppt_edit"].iter().all(|n| deck.deferred.iter().any(|t| load::name(t) == *n)));
+    s.ctx = ctx(false, true, false, true);
+    let kb = offer(&c, env, &acc, Scene::Chat, &s).unwrap();
+    let names: Vec<_> = kb.deferred.iter().map(load::name).collect();
+    assert!(["image_info", "image_ocr", "image_crop", "image_find", "image_prep", "image_render_svg", "audio_read", "audio_find", "audio_info", "ppt_edit"].iter().all(|n| names.contains(n)));
+    assert!(!names.contains(&"audio_transcribe") && !names.contains(&"audio_prep"));
+    s.ctx = ctx(true, false, false, false);
+    s.attachment_engines = vec!["image".into()];
+    let picture = offer(&c, env, &acc, Scene::Chat, &s).unwrap();
+    assert!(!picture.skilled.contains("pdf_read"));
+    assert_eq!(picture.deferred.iter().map(load::name).filter(|n| n.starts_with("pdf_")).collect::<Vec<_>>(), ["pdf_compose_images"]);
 }

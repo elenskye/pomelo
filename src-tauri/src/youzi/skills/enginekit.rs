@@ -13,8 +13,8 @@
 //!   (Mathpix, Tavily, 云端转写) only in the real app (mock mode has no simulated service here; web_tavily it makes up:
 //!   web.rs), Mathpix only with its keys (Pub2MD's), Tavily's with 联网搜索's key, 云端转写 with 设置's Aliyun or OpenAI
 //!   key (transcribe.rs), and only while the month's bill allows.
-//! - Borrowing this Mac's Excel or Word (`BORROWS`, and `recalc` on any tool) only in the real app: mock mode (the dev
-//!   app, tests, a `POMELO_DATA_DIR` build) never opens them. excel_pages', word_pages' and image_crop's images are like
+//! - Borrowing this Mac's Office or Keynote (`BORROWS`, and `recalc` on any tool) only in the real app: mock mode (the dev
+//!   app, tests, a `POMELO_DATA_DIR` build) never opens them. excel_pages', word_pages', ppt_pages' and image_crop's images are like
 //!   pdf_render's: a cloud model's only, counted with the reply's others.
 //! - Files (`Allowed`): only the question's attachments (their stored copies; a table Excel 工具箱 may change: the
 //!   original, as it is now) and the 知识库's files (read in place); the model names one by its file name or the path
@@ -40,7 +40,7 @@
 
 use crate::youzi::cite::Sources;
 use crate::youzi::data::{clip, Answer};
-use crate::youzi::knowledge::KbRef;
+use crate::youzi::knowledge::{self, KbRef};
 use crate::youzi::provider::Image;
 use crate::youzi::Mode;
 use engine_core::call::{Quote, ToolError, Zeroizing};
@@ -54,8 +54,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 pub const MATHPIX: [&str; 2] = ["pdf_mathpix_quote", "pdf_mathpix"];
-/// The tools that borrow this Mac's Excel or Word (only in the real app).
-pub const BORROWS: [&str; 4] = ["excel_calc", "excel_pages", "word_pages", "word_update"];
+/// The tools that borrow this Mac's Office or Keynote (only in the real app).
+pub const BORROWS: [&str; 5] = ["excel_calc", "excel_pages", "word_pages", "word_update", "ppt_pages"];
 /// 云端转写: by the second, at one of two services; asked about each time it costs anything (transcribe.rs).
 pub const CLOUD_TRANSCRIPTION: &str = "audio_transcribe_cloud";
 /// The paid services Pomelo has keys, a bill and a label for (`Cost::Metered`'s `service`).
@@ -68,9 +68,9 @@ pub const OPENAI: &str = "openai";
 /// What a transcription hands back besides its text (`answer` leaves it out).
 const SUBTITLES: &str = "text/vtt";
 /// The tools that hand back images to look at (a cloud model's only).
-const PAGES: [&str; 3] = ["excel_pages", "word_pages", "image_crop"];
-/// The write tools that read no file (they make one from the request alone): offered without a table / document.
-const FROM_NOTHING: [&str; 2] = ["excel_create", "word_create"];
+const PAGES: [&str; 4] = ["excel_pages", "word_pages", "ppt_pages", "image_crop"];
+/// Tools that work without an input file.
+const FROM_NOTHING: [&str; 4] = ["excel_create", "word_create", "ppt_create", "ppt_template_info"];
 /// Who Word's revisions and comments are by.
 pub const AUTHOR: &str = "柚子";
 /// The account names of the Mathpix keys in the keychain (filled in on Pub2MD's page, used by both).
@@ -177,7 +177,8 @@ impl Catalog {
 
 /// What Pomelo takes from the list: nothing paid whose service it doesn't know (no key for it, nothing to bill it as).
 fn taken(spec: &ToolSpec) -> bool {
-    match &spec.cost {
+    // Report comparisons belong to another app.
+    !matches!(spec.name.as_str(), "ppt_readback" | "word_readback") && match &spec.cost {
         Cost::Metered { service, .. } if spec.name == CLOUD_TRANSCRIPTION => [BAILIAN, OPENAI].contains(&service.as_str()),
         Cost::Metered { service, .. } => [MATHPIX_SERVICE, TAVILY_SERVICE].contains(&service.as_str()),
         // (云端转写 without a price: nothing to ask with)
@@ -277,15 +278,14 @@ pub fn built_in_manifest() -> Manifest {
 #[cfg(test)]
 pub fn carding_for_tests() -> Option<Catalog> {
     let c = installed_for_tests()?;
-    let missing: Vec<&str> = TEST_ON.iter().chain(&["excel_edit", "word_edit"]).copied().filter(|name| !c.lands(name)).collect();
-    assert!(missing.is_empty(), "装着的 engine 清单里没有这些写工具（开关文件没生效？）：{missing:?}");
+    let missing: Vec<&str> = TEST_ON.iter().chain(&["excel_edit", "word_edit"]).copied().filter(|name| if matches!(*name, "ppt_template_info" | "ppt_pages") { !c.has(name) } else { !c.lands(name) }).collect();
+    assert!(missing.is_empty(), "装着的 engine 清单里没有这些工具（开关文件没生效？）：{missing:?}");
     Some(c)
 }
 
-/// The write tools the engine turns off for Pomelo by default (core design §14.2) that the tests turn on: in the
-/// tests' own ledger folder (`test_ledger`), never the user's.
+/// Tools enabled in the tests' own ledger folder (`test_ledger`), never the user's.
 #[cfg(test)]
-const TEST_ON: [&str; 16] = ["pdf_edit", "pdf_redact", "pdf_searchable", "pdf_compose_images", "pdf_assemble", "pdf_split", "txt_edit", "word_format", "word_style", "word_math_edit", "word_clean", "word_compare", "word_note", "image_prep", "image_render_svg", "audio_prep"];
+const TEST_ON: [&str; 22] = ["ppt_template_info", "ppt_create", "ppt_edit", "ppt_object", "ppt_chart", "ppt_pages", "pdf_edit", "pdf_redact", "pdf_searchable", "pdf_compose_images", "pdf_assemble", "pdf_split", "txt_edit", "word_format", "word_style", "word_math_edit", "word_clean", "word_compare", "word_note", "image_prep", "image_render_svg", "audio_prep"];
 
 /// The tests' ledger folder (the engine's switches, ledger and call log under it, §14.5): `TEST_ON` switched on for
 /// Pomelo, as `engine callers set` would write it.
@@ -379,7 +379,6 @@ pub fn skill_of(name: &str) -> &'static str {
         Some("txt") => TEXT,
         Some("excel") => EXCEL,
         Some("web") => WEB,
-        // (given only with a deck, a picture or a recording attached: `Offer::slides`, `images`, `audio`)
         Some("ppt") => SLIDES,
         Some("image" | "audio") => MEDIA,
         _ => FILES,
@@ -434,23 +433,31 @@ pub struct Offer {
     pub tables: bool,
     /// Has a Word document to read or change (`skills::Ctx::docs`): else Word 工具箱 only makes a new one (word_create).
     pub docs: bool,
-    /// Has a deck among this question's files: else none of the engine's ppt_* tools.
+    /// A deck is available for reading or editing.
     pub slides: bool,
     /// Has a picture among them: else none of its image_* tools.
     pub images: bool,
-    /// Has a recording, a video or its subtitles among them: else none of its audio_* tools.
+    /// Recordings and videos allow transcription and clipping.
     pub audio: bool,
+    pub subtitles: bool,
 }
 
-/// `definitions` for this reply: mock mode without what borrows Excel or Word (`BORROWS`, `recalc`), a model that can't
+/// `definitions` for this reply: mock mode without what borrows Office or Keynote (`BORROWS`, `recalc`), a model that can't
 /// see images without page images, a scene that may not propose without the write tools, no table without Excel's but
-/// excel_create, no document without Word's but word_create, no deck, picture or recording without its own.
+/// excel_create, no document without Word's but word_create, and media tools according to the available inputs.
 pub fn offered(skill_keys: &[&str], o: Offer) -> Vec<Value> {
     let mut defs = definitions(skill_keys);
     defs.retain(|d| {
         let n = d["function"]["name"].as_str().unwrap_or("");
         let engine = known().get(n).map(|(e, _)| e.clone()).unwrap_or_default();
-        (o.real || !BORROWS.contains(&n)) && (o.cloud || !PAGES.contains(&n)) && (o.writes || !writes(n)) && (o.tables || engine != "excel" || FROM_NOTHING.contains(&n)) && (o.docs || engine != "word" || FROM_NOTHING.contains(&n)) && (o.slides || engine != "ppt") && (o.images || engine != "image") && (o.audio || engine != "audio")
+        (o.real || !BORROWS.contains(&n)) && (o.cloud || !PAGES.contains(&n)) && (o.writes || !writes(n)) && match engine.as_str() {
+            "excel" => o.tables || FROM_NOTHING.contains(&n),
+            "word" => o.docs || FROM_NOTHING.contains(&n),
+            "ppt" => o.slides || FROM_NOTHING.contains(&n),
+            "image" => o.images,
+            "audio" => o.audio || (o.subtitles && matches!(n, "audio_info" | "audio_read" | "audio_find")),
+            _ => true,
+        }
     });
     if !o.real {
         for d in &mut defs {
@@ -464,6 +471,14 @@ pub fn offered(skill_keys: &[&str], o: Offer) -> Vec<Value> {
     for d in defs.iter_mut().filter(|d| cat.makes_new(d["function"]["name"].as_str().unwrap_or(""))) {
         if let Some(p) = d["function"]["parameters"]["properties"].as_object_mut() {
             p.insert("folder".into(), serde_json::json!({ "type": "string", "description": FOLDER }));
+        }
+    }
+    // Keep the two large schemas within the deferred budget, including folder.
+    for d in &mut defs {
+        match d["function"]["name"].as_str() {
+            Some("ppt_create") => d["function"]["description"] = json!("按版式逐页生成 .pptx，返回文件和体检结果"),
+            Some("ppt_chart") => d["function"]["description"] = json!("增改原生图表，移动和删除用 ppt_object"),
+            _ => {}
         }
     }
     defs
@@ -534,6 +549,15 @@ pub struct Allowed {
 }
 
 impl Allowed {
+    pub fn from_kb(l: knowledge::Listed, dir: &Path) -> Option<Self> {
+        let file = l.source.file(&l.path);
+        if l.source.kind != "folder" && !(l.source.kind == "file" && (knowledge::is_image(file) || crate::youzi::files::is_subtitles(&super::files::ext_of(file)))) {
+            return None;
+        }
+        let path = l.source.on_disk(dir, &l.path).ok()?;
+        Some(Self { id: l.shown, path, artifact: None, kb: Some(KbRef { source: l.source.id, path: l.path, library: l.library }) })
+    }
+
     fn name(&self) -> &str {
         self.id.rsplit('/').next().unwrap_or(&self.id)
     }
@@ -573,6 +597,9 @@ pub fn adjust(name: &str, mut args: Value, cloud: bool, room: usize, real: bool)
     // (pdf_read named only when the list has it)
     let read = if known().has("pdf_read") { "用 pdf_read 读" } else { "读" };
     if !real {
+        if name == "ppt_pages" {
+            return Err("开发版借不了 PowerPoint 或 Keynote".into());
+        }
         if BORROWS.contains(&name) && name.starts_with("word_") {
             return Err("开发版借不了这台 Mac 的 Word：用 word_read 读（页数、目录页码请用户在 Word 里看）。".into());
         }
@@ -591,6 +618,8 @@ pub fn adjust(name: &str, mut args: Value, cloud: bool, room: usize, real: bool)
         }
     }
     match name {
+        "ppt_pages" if !cloud => Err("现在的模型看不了页图".into()),
+        "ppt_pages" if room == 0 => Err("这条回答已用完图片额度".into()),
         "excel_pages" if !cloud => Err("现在的模型看不了页图：用 excel_read 读格子。".into()),
         "excel_pages" if room == 0 => Err("这条回答已经看了够多的图片，不能再看了：用 excel_read 读格子。".into()),
         "excel_pages" => {
@@ -670,6 +699,9 @@ fn ready<'a>(cat: &'a Catalog, name: &str, args: &Value, allowed: &[Allowed], ke
     let mut read: Vec<PathBuf> = vec![];
     for (_, at) in spec.file_args(&mut args) {
         let a = resolve(allowed, at.as_str().unwrap_or_default())?;
+        if who.1.is_some() && name.starts_with("ppt_") && matches!(super::super::drafts::ext(&a.id).as_str(), "ppt" | "key") {
+            return Err("读取 .ppt 和 .key 需要正式版借用 PowerPoint 或 Keynote".into());
+        }
         *at = json!(a.path.to_string_lossy());
         read.push(a.path.clone());
     }
@@ -977,15 +1009,19 @@ pub mod tests {
         assert!(names.contains(&"pdf_read") && names.contains(&"pdf_find") && names.contains(&"pdf_mathpix"), "{names:?}");
         assert!(names.contains(&"pdf_edit") && names.contains(&"pdf_split"), "{names:?}");
         // the deck's, pictures' and recordings' tools: given only with one (`Offer`)
-        let offer = Offer { real: false, cloud: true, writes: true, tables: false, docs: false, slides: false, images: false, audio: false };
+        let offer = Offer { real: false, cloud: true, writes: true, tables: false, docs: false, slides: false, images: false, audio: false, subtitles: false };
         let with = |o: Offer| -> Vec<String> { offered(&[SLIDES, MEDIA], o).iter().filter_map(|d| d["function"]["name"].as_str().map(String::from)).collect() };
-        assert!(with(offer).is_empty(), "{:?}", with(offer));
+        assert_eq!(with(offer), ["ppt_template_info", "ppt_create"]);
+        assert!(!known().has("word_readback") && !known().has("ppt_readback"));
+        assert!(with(Offer { slides: true, real: true, ..offer }).contains(&"ppt_pages".into()));
+        assert!(!with(Offer { slides: true, ..offer }).contains(&"ppt_pages".into()));
+        assert!(!with(Offer { slides: true, real: true, cloud: false, ..offer }).contains(&"ppt_pages".into()));
         for (o, prefix, has) in [
-            (Offer { slides: true, ..offer }, "ppt_", ["ppt_read", "ppt_find"].as_slice()),
+            (Offer { slides: true, ..offer }, "ppt_", ["ppt_read", "ppt_find", "ppt_edit", "ppt_chart", "ppt_object"].as_slice()),
             (Offer { images: true, ..offer }, "image_", &["image_info", "image_ocr", "image_crop", "image_prep"]),
             (Offer { audio: true, ..offer }, "audio_", &["audio_info", "audio_read", "audio_transcribe", "audio_prep"]),
         ] {
-            let names = with(o);
+            let names: Vec<_> = with(o).into_iter().filter(|n| !FROM_NOTHING.contains(&n.as_str())).collect();
             assert!(names.iter().all(|n| n.starts_with(prefix)) && has.iter().all(|n| names.iter().any(|w| w == n)), "{names:?}");
         }
         // a model that can't see: no image_crop; a Worker makes no file

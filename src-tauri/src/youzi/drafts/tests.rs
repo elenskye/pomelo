@@ -365,7 +365,7 @@ fn a_card_from_before_says_it_cant_be_written() {
 
 #[test]
 fn mock_mode_never_borrows_excel() {
-    let o = enginekit::Offer { real: false, cloud: true, writes: true, tables: true, docs: true, slides: false, images: false, audio: false };
+    let o = enginekit::Offer { real: false, cloud: true, writes: true, tables: true, docs: true, slides: false, images: false, audio: false, subtitles: false };
     for d in enginekit::offered(&[crate::youzi::skills::EXCEL, crate::youzi::skills::WORD], o) {
         let n = d["function"]["name"].as_str().unwrap();
         assert!(!enginekit::BORROWS.contains(&n), "{n}");
@@ -1242,4 +1242,43 @@ fn a_new_file_takes_the_attachments_name() {
     assert_eq!(as_named("edc9aa0bcf974565c3ab5d3b-0-2000.wav", &list), "口述-0-2000.wav");
     assert_eq!(as_named("图.png", &list), "图.png");
     assert_eq!(as_named("新合同-对比.docx", &list), "新合同-对比.docx");
+}
+
+#[test]
+fn ppt_create_then_chart_and_object_land_together() {
+    let Some(mut b) = direct("ppt-new", "空.txt", b"x") else { return };
+    b.files.clear();
+    assert!(b.propose("ppt_create", json!({ "name": "趋势", "pages": [{ "layout": "仅标题", "fill": [{ "slot": "标题", "text": "月度变化" }] }] })).unwrap().1);
+    assert!(b.propose("ppt_chart", json!({ "file": "趋势", "edits": [{ "action": "add", "page": 1, "box": [5, 25, 50, 65], "chart": { "type": "column", "data": [["", "销量"], ["三月", "12"], ["四月", "18"]] } }] })).unwrap().1);
+    assert!(b.propose("ppt_object", json!({ "file": "趋势.pptx", "edits": [{ "action": "add", "page": 1, "object": { "box": [60, 25, 35, 30], "shape": "rect", "text": "销量上升" } }] })).unwrap().1);
+    let card = b.land().unwrap();
+    assert_eq!((card.kind.as_str(), card.state.as_str()), ("new-ppt", "written"));
+    assert_eq!(Path::new(&card.path), b.place.desktop.join("趋势.pptx"));
+    let saved = std::fs::read(&card.path).unwrap();
+    let slide = String::from_utf8(unzip(&saved, "ppt/slides/slide1.xml")).unwrap();
+    assert!(slide.contains("月度变化") && slide.contains("销量上升") && slide.contains("c:chart"), "{slide}");
+    assert_eq!(b.undo(false).unwrap(), fileundo::Undone::Done);
+}
+
+#[test]
+fn ppt_attachment_writes_and_undoes_but_open_waits() {
+    let (_, deck) = engine_ppt::samples::all().into_iter().find(|(n, _)| *n == "report.pptx").unwrap();
+    let args = json!({ "file": "年度报告.pptx", "edits": [{ "action": "set_text", "page": 4, "id": "2", "expect": "潮滩过程", "text": "潮滩过程与沉积" }] });
+    let Some(mut b) = direct("ppt-change", "年度报告.pptx", &deck) else { return };
+    assert!(b.propose("ppt_edit", args.clone()).unwrap().1);
+    assert_eq!(b.original(), deck);
+    let card = b.land().unwrap();
+    assert_eq!((card.kind.as_str(), card.state.as_str()), ("ppt", "written"));
+    assert!(crate::youzi::office::pptx_slides(&b.original()).unwrap()[3].contains("潮滩过程与沉积"));
+    assert_eq!(b.undo(false).unwrap(), fileundo::Undone::Done);
+    assert_eq!(b.original(), deck);
+
+    let mut b = direct("ppt-open", "年度报告.pptx", &deck).unwrap();
+    std::fs::write(b.dir.join("~$年度报告.pptx"), b"lock").unwrap();
+    b.place = b.place.clone().running(&["com.microsoft.Powerpoint"]);
+    assert!(b.propose("ppt_edit", args).unwrap().1);
+    assert_eq!(b.card().held.as_deref(), Some(fileundo::OPEN));
+    assert!(b.land().is_none());
+    assert_eq!(b.write(&b.all()).unwrap_err(), "先关 PowerPoint");
+    assert_eq!(b.original(), deck);
 }

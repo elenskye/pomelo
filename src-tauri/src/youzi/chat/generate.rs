@@ -8,6 +8,7 @@ use super::*;
 pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_json::Value], deferred: &[serde_json::Value], preloaded: &tools::load::Loaded, counter: &Counter, request: &Request, mut messages: Vec<Msg>, window: i64, mut used: i64) -> Result<(), String> {
     use tools::load;
     let mut active = tools.to_vec();
+    let mut deferred = std::borrow::Cow::Borrowed(deferred);
     let (mut round, mut position, mut loading_rounds) = (0usize, 0usize, 0usize);
     if preloaded != &load::Loaded::default() {
         let call = ToolCall { id: load::PRELOAD_CALL.into(), name: load::TOOL.into(), arguments: serde_json::to_string(preloaded).unwrap() };
@@ -81,7 +82,7 @@ pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_jso
                 match asked {
                     Ok(req_names) => for n in req_names {
                         if !deferred.iter().any(|d| load::name(d) == n) && !active.iter().any(|d| load::name(d) == n) {
-                            errors.push(format!("没有 {n}，相近：{}", load::near(&n, deferred)));
+                            errors.push(format!("没有 {n}，相近：{}", load::near(&n, &deferred)));
                             continue;
                         }
                         if let Some(d) = deferred.iter().find(|d| load::name(d) == n).filter(|_| !active.iter().any(|d| load::name(d) == n) && !pending_add.iter().any(|d| load::name(d) == n)) {
@@ -119,7 +120,7 @@ pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_jso
                 continue;
             }
             only_loading = false;
-            let answer = if budget < 64 {
+            let mut answer = if budget < 64 {
                 data::Answer::failed("放不下更多查到的内容了", "上下文放不下更多查到的内容了，请根据已经查到的回答。")
             } else if !names.contains(&call.name.as_str()) {
                 data::Answer::failed("不能再查了", "已经查了好几轮，不能再查了，请根据已经查到的回答。")
@@ -133,6 +134,13 @@ pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_jso
             } else {
                 host.lookup(call, budget).await
             };
+            if call.name == "ppt_create" && answer.state == "ok" && !deferred.iter().any(|d| load::name(d) == "ppt_read") {
+                let extra = host.deck_tools();
+                if !extra.is_empty() {
+                    answer.text.push_str(&format!("\n这份草稿还能用以下工具，按名加载\n{}", load::directory(&extra)));
+                    deferred.to_mut().extend(extra);
+                }
+            }
             // saved before anything else awaits: a reply stopped by 插话 right after a call
             // (a memo written) still shows what it did
             host.record(position, round, call, Query::of(&answer));
@@ -289,7 +297,7 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
         st.youzi.with_db(|c| Ok(st.search.with_db(|s| Ok(skills::toolbox::editable(c, Some(s), &request.sources, request.edit.as_ref(), kb.as_ref()))).unwrap_or_else(|_| skills::toolbox::editable(c, None, &request.sources, request.edit.as_ref(), None)))).unwrap_or_default()
     };
     let has = |engine: &str| skills::toolbox::of_engine(&editable, engine).next().is_some();
-    let ctx = skills::Ctx { files: !materials.is_empty(), kb: kb.is_some(), text: has("txt"), pdf: offers_pdf(request.read_only, worker, kb.is_some(), &materials), tables: kb.is_some() || materials.iter().any(|m| super::super::office::is_table(&skills::files::ext_of(&m.name))), docs: kb.is_some() || has("word") || materials.iter().any(|m| super::super::office::is_doc(&skills::files::ext_of(&m.name))) };
+    let ctx = skills::Ctx { files: !materials.is_empty(), kb: kb.is_some(), text: has("txt"), pdf: offers_pdf(request.read_only, worker, kb.is_some(), &materials), tables: kb.is_some() || materials.iter().any(|m| super::super::office::is_table(&skills::files::ext_of(&m.name))), docs: kb.is_some() || has("word") || materials.iter().any(|m| super::super::office::is_doc(&skills::files::ext_of(&m.name))), slides: kb.is_some() || has("ppt") };
     // earlier lookups go with their questions only where this model may still see them
     let scene = if jan { tools::Scene::Janitor } else if worker { tools::Scene::Worker } else if rec.is_some() { tools::Scene::Record } else if request.read_only { tools::Scene::Scheduled } else { tools::Scene::Chat };
     // 问我 not in 备份's automatic look (nobody may be there to answer)
@@ -297,7 +305,7 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
     // a 委派's own conversation has nobody to answer 问我 either; a 临时会话 doesn't delegate
     let ((ticked, memo_groups), temp) = app.state::<AppState>().youzi.with_db(|c| Ok((session_tools(c, shared.session_id)?, is_temp(c, shared.session_id)))).unwrap_or(((None, None), false));
     let recording = |m: &skills::files::Material| files::is_recording(&skills::files::ext_of(&m.name));
-    let attachment_engines: Vec<String> = ["pdf", "word", "excel", "ppt", "txt", "image", "audio"]
+    let attachment_engines: Vec<String> = ["pdf", "word", "excel", "ppt", "txt", "image", "audio", "subtitles"]
         .into_iter()
         .filter(|e| match *e {
             "pdf" => materials.iter().any(|m| skills::files::ext_of(&m.name) == "pdf"),
@@ -307,7 +315,8 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
             "txt" => has("txt") && materials.iter().any(|m| super::super::drafts::fits_text(&m.name)),
             "image" => media.iter().any(|m| !recording(m)),
             // (its subtitles too: audio_read and audio_find read a .vtt or .srt)
-            "audio" => media.iter().any(recording) || materials.iter().any(|m| files::is_subtitles(&skills::files::ext_of(&m.name))),
+            "audio" => media.iter().any(recording),
+            "subtitles" => materials.iter().any(|m| files::is_subtitles(&skills::files::ext_of(&m.name))),
             _ => false,
         })
         .map(String::from)
@@ -358,7 +367,7 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
         let images = if route.model.starts_with("cloud:") && l.reads_files { st.youzi.with_db(|c| Ok(skills::files::images_note(c, &dir, &materials))).unwrap_or_default() } else { String::new() };
         let attach_notes = |l: &mut Lookup, images: &str| {
             let all = [l.tools.clone(), l.deferred.clone()].concat();
-            let notes = ["txt", "word", "excel", "pdf"].map(|e| skills::toolbox::engine_note(&all, e, &editable));
+            let notes = ["txt", "word", "ppt", "excel", "pdf"].map(|e| skills::toolbox::engine_note(&all, e, &editable));
             for files in notes.into_iter().chain([images.to_string()]) {
                 if !files.is_empty() {
                     l.skilled = format!("{}\n{files}", l.skilled);
@@ -405,7 +414,7 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
             let attended = !situation.unattended && scene != tools::Scene::Scheduled;
             let given = l.tools.iter().chain(&l.deferred).map(|d| tools::load::name(d).to_string()).collect();
             let mine = app.state::<AppState>().youzi.with_db(|c| Ok(tools::mine_in_use(c, scene, &situation))).unwrap_or_default();
-            let mut host = AppHost { app: &app, shared: &shared, target: route.target.clone(), last: Instant::now(), access: l.access, today: l.today, sources, question: question.clone(), materials, media, kb: Kb::new(kb, shared.session_id, cloud), editable, place, can_ask, attended, given, mine, images: vec![], looked: 0, cards, record: rec.map(|(s, _)| s), reads_only: worker };
+            let mut host = AppHost { scene, situation: &situation, app: &app, shared: &shared, target: route.target.clone(), last: Instant::now(), access: l.access, today: l.today, sources, question: question.clone(), materials, media, kb: Kb::new(kb, shared.session_id, cloud), editable, place, can_ask, attended, given, mine, images: vec![], looked: 0, cards, record: rec.map(|(s, _)| s), reads_only: worker };
             answer_with_lookups(&mut host, &l.tools, &l.deferred, &l.preloaded, &counter, &request, messages, window, window - kept - max_tokens).await
         }
         _ => {

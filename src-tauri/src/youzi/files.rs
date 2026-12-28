@@ -206,7 +206,7 @@ fn pictures_only(path: &Path) -> Option<Prepared> {
             let n = super::pdf::page_count(&data).ok()? as i64;
             ("application/pdf", Some(n), format!("（这份 PDF 没有文字，可能是扫描件，共 {n} 页：只有云端模型能按页看它的样子。）"))
         }
-        "docx" | "pptx" => {
+        "docx" | "pptx" | "pptm" | "potx" => {
             let n = super::office::embedded_images(&data, &ext).ok()?.len();
             if n == 0 {
                 return None;
@@ -259,7 +259,7 @@ pub fn read(path: &Path, whole_tables: bool) -> Result<Prepared, String> {
         "pdf" => "application/pdf",
         "docx" => DOCX,
         "doc" => "application/msword",
-        "pptx" => PPTX,
+        e if super::office::is_slides(e) => PPTX,
         "xlsx" | "xlsm" => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         "xls" => "application/vnd.ms-excel",
         "ods" => "application/vnd.oasis.opendocument.spreadsheet",
@@ -276,6 +276,9 @@ pub fn read(path: &Path, whole_tables: bool) -> Result<Prepared, String> {
             return Err(NO_WORD_TEXT.into());
         }
         (None, split_text(text.trim(), marked))
+    } else if matches!(ext.as_str(), "ppt" | "key") {
+        // Conversion requires the real app and the installed engine.
+        (None, split_text("演示文稿，仅供 ppt_read、ppt_find 读取", false))
     } else if media_type == PPTX {
         let slides = super::office::pptx_slides(&data)?;
         let segments: Vec<Segment> = slides

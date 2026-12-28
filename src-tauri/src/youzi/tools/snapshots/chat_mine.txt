@@ -2,12 +2,12 @@
 [
   {
     "function": {
-      "description": "查「一步一步」的待办，层级是分组 → 目标 → 任务\n- today：今天要做的和今天做完的，含已过期\n- done：一段时间里做完的，默认最近 7 天\n  - 每次重复、打卡、进度记录都算\n- stuck：过期或加了很久还没做的任务，最近没动的目标\n- open：全部没完成的任务\n  - 截止日期、过期天数、加入日期、分组和目标\n- goals：目标的状态、时间段、进度、最近一次有完成的日子",
+      "description": "一步一步（待办）：分组 → 目标 → 任务。view：today 今天要做的（含已过期）和今天做完的；done 一段时间里做完的（含每次重复、打卡、进度记录，默认最近 7 天）；stuck 拖着的任务（过期的、加了很久还没做的）和最近没动的目标；open 所有没完成的任务（截止日期、过期天数、加入日期、所在分组和目标）；goals 目标（状态、时间段、进度、最近一次有完成的日子）。",
       "name": "pomelo_todo",
       "parameters": {
         "properties": {
           "from": {
-            "description": "done：开始日期，YYYY-MM-DD / YYYY-MM / YYYY",
+            "description": "开始日期（done 用），YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "keyword": {
@@ -15,7 +15,7 @@
             "type": "string"
           },
           "to": {
-            "description": "done：结束日期，YYYY-MM-DD / YYYY-MM / YYYY",
+            "description": "结束日期（done 用），YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "view": {
@@ -39,12 +39,12 @@
   },
   {
     "function": {
-      "description": "查书、影视、游戏的记录和口味\n- taste：4 星以上的、偏好的类型和国家、单中全部名称\n- list：列出作品\n  - 作者、导演或平台，国家、类型、状态、星级\n  - 完成年份、重读、重看、周目、备注\n- stats：按状态、年份、星级统计",
+      "description": "书影游。view：taste 高分（4 星以上）、偏好类型和国家、单中全部名称；list 列出作品（作者 / 导演 / 平台、国家、类型、状态、星级、完成年份、重读 / 重看 / 周目、备注）；stats 按状态、年份、星级统计。",
       "name": "pomelo_media",
       "parameters": {
         "properties": {
           "keyword": {
-            "description": "名称、作者、导演、平台、国家、类型或备注里的字",
+            "description": "名称、作者 / 导演 / 平台、国家、类型或备注里的字",
             "type": "string"
           },
           "kind": {
@@ -60,7 +60,7 @@
             "type": "integer"
           },
           "status": {
-            "description": "todo 想，doing 在，done 完，unmarked 待标记，只有书影有",
+            "description": "todo 想，doing 在，done 完，unmarked 待标记（书影）",
             "enum": [
               "todo",
               "doing",
@@ -78,7 +78,7 @@
             "type": "string"
           },
           "year": {
-            "description": "完成年份 YYYY，重读、重看、周目也算",
+            "description": "完成年份（含重读、重看、周目），YYYY",
             "type": "string"
           }
         },
@@ -93,7 +93,7 @@
   },
   {
     "function": {
-      "description": "查「随意画画」的绘画课，课程下面是课节\n- courses：各门课和全部的进度、下一节\n  - 完成几节、剩几节、最近 6 个月的速度、预计哪个月画完\n- lessons：某门课的课节，可按状态筛",
+      "description": "随意画画（绘画课）：课程 → 课节。view：courses 各门课和全部的进度（完成几节、还剩几节、下一节、最近 6 个月的速度、照这个速度预计哪个月画完）；lessons 某门课的课节（course 填课程名里的字；可按状态筛选）。",
       "name": "pomelo_drawing",
       "parameters": {
         "properties": {
@@ -128,7 +128,7 @@
   },
   {
     "function": {
-      "description": "查「出门走走」的出行清单\n- trips：每次出行的出发日期、装好几件\n- trip：某次出行的清单，不填 name 就是最近要出发的\n  - 带上模板和以前出行常带、这次没有的\n- templates：场景模板和里面的物品",
+      "description": "出门走走（出行清单）。view：trips 每次出行（出发日期、装好几件）；trip 某次出行的清单，和模板、以前的出行里常带但这次没有的（name 填出行名里的字，不填就是最近要出发的那次）；templates 场景模板和里面的物品。",
       "name": "pomelo_packing",
       "parameters": {
         "properties": {
@@ -155,12 +155,12 @@
   },
   {
     "function": {
-      "description": "查「钱来钱往」的账\n金额按币种分开：人民币、新加坡元、港币、美元、日元\n只有总资产折成人民币\n- assets：总资产的变化，默认最近半年\n  - 每次更新余额那天的总数、各账户余额、持仓市值\n- entries：收支明细和分类合计，默认本月\n- months：每月按币种、分类的收支合计，默认最近 6 个月\n- budgets：某月的预算和已用，默认本月\n- fixed：固定支出和订阅",
+      "description": "钱来钱往（记账）。金额按币种分开（人民币、新加坡元、港币、美元、日元），只有总资产折成人民币。view：assets 总资产在一段时间里的变化（每次更新余额那天的总数、各账户余额、持仓市值，默认最近半年）；entries 收支明细和按分类的合计（默认本月）；months 每月按币种、分类的收支合计（默认最近 6 个月）；budgets 某月的预算和已用（默认本月）；fixed 固定支出和订阅。",
       "name": "pomelo_finance",
       "parameters": {
         "properties": {
           "flow": {
-            "description": "entries：out 支出，in 收入，不填两种都要",
+            "description": "entries：out 支出，in 收入，不填是两种都要",
             "enum": [
               "out",
               "in"
@@ -200,12 +200,12 @@
   },
   {
     "function": {
-      "description": "查「投石问路」的求职投递，等回音满 14 天就该跟进\n- follow_up：现在该跟进的和本周内到期的\n- moves：哪天哪份投递走到哪一步，默认最近 14 天\n- list：投递的现在状态、时间线、渠道、备注\n  - 可按状态、关键词、投递日期筛\n- stats：投出、本周投了、进行中、拿到、漏斗\n  - 最近 12 周每周投了几份、现在的状态分布",
+      "description": "投石问路（求职投递）。等回音满 14 天就该跟进。view：follow_up 现在该跟进的和本周内会到期的；moves 一段时间里的进展（哪天哪份投递走到了哪一步，默认最近 14 天）；list 投递列表（现在的状态、时间线、渠道、备注；可按状态、关键词、投递日期筛选）；stats 统计（投出、本周投了、进行中、拿到、漏斗、最近 12 周每周投了几份、现在的状态分布）。",
       "name": "pomelo_jobs",
       "parameters": {
         "properties": {
           "from": {
-            "description": "moves / list：开始日期，list 按投递日期，YYYY-MM-DD / YYYY-MM / YYYY",
+            "description": "moves / list：从（list 按投递日期），YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "keyword": {
@@ -213,11 +213,11 @@
             "type": "string"
           },
           "status": {
-            "description": "list：状态名称，如 面试",
+            "description": "list：状态名称，比如 面试",
             "type": "string"
           },
           "to": {
-            "description": "moves / list：结束日期，YYYY-MM-DD / YYYY-MM / YYYY",
+            "description": "moves / list：到，YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "view": {
@@ -240,7 +240,7 @@
   },
   {
     "function": {
-      "description": "查「念念不忘」的随手笔记，正文里写 #标签\n- search：找和某件事有关的笔记，keyword 必填\n  - 含任意一个词就算，命中多的在前\n- recent：一段时间里的笔记全文和常用标签，默认最近 30 天\n- tags：全部标签和各有几条笔记",
+      "description": "念念不忘（随手记的笔记，正文里写 #标签）。view：search 找和某件事有关的笔记（keyword 必填，可以写几个相关的词、用空格隔开，含任意一个就算，命中多的排前面）；recent 一段时间里的笔记全文和常用的标签（默认最近 30 天）；tags 全部标签和各有几条笔记。",
       "name": "pomelo_notes",
       "parameters": {
         "properties": {
@@ -249,11 +249,11 @@
             "type": "string"
           },
           "keyword": {
-            "description": "search：几个相关的词，空格隔开，如找读书的写「读书 书 阅读 摘抄」",
+            "description": "search：几个相关的词，空格隔开（比如找读书相关的写「读书 书 阅读 摘抄」）",
             "type": "string"
           },
           "tag": {
-            "description": "只看这个标签，含下一级",
+            "description": "只看这个标签（含下一级）",
             "type": "string"
           },
           "to": {
@@ -279,12 +279,12 @@
   },
   {
     "function": {
-      "description": "查「见字如面」的 Markdown 文章和长笔记\n- search：按词找标题或正文，命中多的在前\n- recent：最近改过的，默认 30 天\n- list：按 list、tag 筛，置顶在前\n- tags：标签和各有几篇\n- read：按 id 读全文，长文用 start 接着读\nread 以外只给标题、标签、日期、开头",
+      "description": "见字如面（Markdown 文章和长笔记，#标签）。view：search 按词找标题或正文，命中多的在前；recent 最近改过的（默认 30 天）；list 按 list、tag 筛选，置顶在前；tags 标签及篇数；read 按 id 读全文，长文用 start 接读。其余只给标题、标签、日期、开头。",
       "name": "pomelo_articles",
       "parameters": {
         "properties": {
           "from": {
-            "description": "最后修改日期的起点，YYYY-MM-DD / YYYY-MM / YYYY",
+            "description": "最后修改的日期从，YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "id": {
@@ -296,7 +296,7 @@
             "type": "string"
           },
           "list": {
-            "description": "all 不含归档的全部，pinned 置顶，untagged 没标签，archived 归档，不填是全部加归档",
+            "description": "all 全部（不含归档），pinned 置顶，untagged 没标签的，archived 归档；不填是全部加归档的",
             "enum": [
               "all",
               "pinned",
@@ -306,15 +306,15 @@
             "type": "string"
           },
           "start": {
-            "description": "read：从第几行读起，默认 1",
+            "description": "read：从第几行读起（默认 1）",
             "type": "integer"
           },
           "tag": {
-            "description": "只看这个标签，含下一级",
+            "description": "只看这个标签（含下一级）",
             "type": "string"
           },
           "to": {
-            "description": "最后修改日期的终点，YYYY-MM-DD / YYYY-MM / YYYY",
+            "description": "最后修改的日期到，YYYY-MM-DD / YYYY-MM / YYYY",
             "type": "string"
           },
           "view": {
@@ -338,7 +338,7 @@
   },
   {
     "function": {
-      "description": "查「来日方长」的日子：纪念日、倒数日、亲友生日、证件到期\n天数、第几周年、几岁都已算好\n- soon：进了提醒期的、过期的证件、接下来 60 天里的\n- list：全部日子，可按类型、关键词筛\n  - 日期、下一次、还有或已经几天、重复、提醒、备注\n  - 生日还有礼物点子和送过的礼物",
+      "description": "来日方长（重要的日子：纪念日和倒数日、亲友的生日、证件到期）。天数、第几周年、几岁都已算好。view：soon 快到的（到了提前提醒的天数的、过期的证件）和接下来 60 天里的；list 全部日子（日期、下一次、还有 / 已经几天、重复、提醒、备注；生日还有礼物点子和送过的礼物；可按类型、关键词筛选）。",
       "name": "pomelo_days",
       "parameters": {
         "properties": {
@@ -373,7 +373,7 @@
   },
   {
     "function": {
-      "description": "查「一网打尽」的网址收藏夹，文件夹可以套文件夹\n- tree：按文件夹分层列出全部\n  - 名称、网址、放没放首页\n- search：按名称、网址或文件夹名找，keyword 必填\n  - 空格隔开的词都要有",
+      "description": "一网打尽（网址收藏夹：文件夹里套文件夹，里面是网址）。view：tree 全部文件夹和网址（按文件夹分层：名称、网址、放没放首页）；search 找网址（keyword 必填：名称、网址或所在文件夹里的字，空格隔开的都要有）。",
       "name": "pomelo_bookmarks",
       "parameters": {
         "properties": {
@@ -399,7 +399,7 @@
   },
   {
     "function": {
-      "description": "查「五花八门」里 Elen 自建的清单，如游戏、想去的地方\n每个清单有自己的字段\n- lists：全部清单的名称、字段和类型、条数\n- items：某个清单的条目和每个字段的值",
+      "description": "五花八门（用户自己建的清单，比如游戏、想去的地方；每个清单有自己的字段）。view：lists 全部清单（名称、字段和类型、条数）；items 某个清单的全部条目和每个字段的值（list 填清单名里的字；keyword 只看名称或文字里含这些字的）。",
       "name": "pomelo_lists",
       "parameters": {
         "properties": {
@@ -429,7 +429,7 @@
   },
   {
     "function": {
-      "description": "查「循序渐进」里 Elen 自建的进度\n分两层，如课程 → 课节、季 → 集，各进度叫法不同\n- overview：每一项完成几节、进行中的、下一节\n  - 最近 6 个月的速度和照此哪个月完成\n- lessons：某一项的每一节，可按状态筛\n  - name 前面可以加进度的名字",
+      "description": "循序渐进（用户自己建的进度，分两层，比如课程 → 课节、季 → 集，每个进度叫法不同）。view：overview 全部进度：每一项完成了几节、进行中的、下一节、最近 6 个月的速度和照这个速度哪个月完成；lessons 某一项里的每一节（name 填那一项的名字里的字，可以在前面加上进度的名字；可按状态筛选）。",
       "name": "pomelo_progress",
       "parameters": {
         "properties": {
@@ -464,12 +464,12 @@
   },
   {
     "function": {
-      "description": "按字和按意思一起，跨模块搜 Elen 在柚儿园里的记录\n内容分散在各处时用，如「有没有提到过某某」\n- 范围：待办、书影、绘画、出行、记账、投递、笔记、文章\n  - 重要的日子、收藏的网址、自建的清单 list 和进度 progress\n- 以前聊过的话用 pomelo_recall\n- 结果带编号 [n]，回答里用到时在那句话后面标出\n- 看某条的全部内容用 pomelo_read",
+      "description": "按字和按意思一起，跨模块搜索用户在柚儿园里的记录（待办、书影、绘画、出行、记账、投递、笔记、文章、重要的日子，自己建的清单 list 和进度 progress）。适合「关于某件事记过什么」「有没有提到过某某」这类内容分散在各处的问题；以前聊过的话用 pomelo_recall。结果带编号 [n]：回答里用到时在那句话后面标出编号；要看某条的全部内容用 pomelo_read。",
       "name": "pomelo_search",
       "parameters": {
         "properties": {
           "modules": {
-            "description": "只在这些模块里找，不填就是全部",
+            "description": "只在这些模块里找；不填就是全部",
             "items": {
               "enum": [
                 "todo",
@@ -492,7 +492,7 @@
             "type": "array"
           },
           "query": {
-            "description": "要找的事，用自然的说法，如「租房」「找工作时的焦虑」",
+            "description": "要找的事，用自然的说法（比如「租房」「找工作时的焦虑」）",
             "type": "string"
           }
         },
@@ -506,20 +506,20 @@
   },
   {
     "function": {
-      "description": "翻以前和 Elen 聊过的话，按字和按意思一起找\n系统消息里的摘要不够细、或要核对当时原话时用\n- 范围是主对话和不私密的子对话\n- 结果带编号 [n]，回答里用到时标出\n- 看某条前后的原话用 pomelo_read",
+      "description": "翻以前和 Elen 聊过的话（主对话和不私密的子对话），按字和按意思一起找。系统消息里的摘要不够细、或想确认当时的原话时用；可以限定日期。结果带编号 [n]：回答里用到时标出编号；要看某条前后的原话用 pomelo_read。",
       "name": "pomelo_recall",
       "parameters": {
         "properties": {
           "query": {
-            "description": "要找的事，用自然的说法，如「雅思目标」「租房预算」",
+            "description": "要找的事，用自然的说法（比如「雅思目标」「租房预算」）",
             "type": "string"
           },
           "since": {
-            "description": "从哪天起，YYYY-MM-DD，不填不限",
+            "description": "从哪天起，YYYY-MM-DD；不填就不限",
             "type": "string"
           },
           "until": {
-            "description": "到哪天为止，YYYY-MM-DD，不填不限",
+            "description": "到哪天为止，YYYY-MM-DD；不填就不限",
             "type": "string"
           }
         },
@@ -533,7 +533,7 @@
   },
   {
     "function": {
-      "description": "读某条搜索结果的全部内容",
+      "description": "读某条搜索结果的全部内容（n 是结果前面的编号）。",
       "name": "pomelo_read",
       "parameters": {
         "properties": {
@@ -552,7 +552,7 @@
   },
   {
     "function": {
-      "description": "提议记一笔或改一笔收支",
+      "description": "记 / 改收支",
       "name": "pomelo_write_entry",
       "parameters": {
         "properties": {
@@ -576,7 +576,7 @@
             "type": "string"
           },
           "find": {
-            "description": "改时用来找的旧备注或分类，都没有就不写",
+            "description": "查找用的旧备注或分类，都没有（未分类）不写",
             "type": "string"
           },
           "flow": {
@@ -588,7 +588,7 @@
             "type": "string"
           },
           "kind": {
-            "description": "分类，编辑时不改就不写",
+            "description": "分类，编辑时不改不写",
             "type": "string"
           },
           "note": {
@@ -618,7 +618,7 @@
   },
   {
     "function": {
-      "description": "提议更新账户余额",
+      "description": "更新账户余额",
       "name": "pomelo_set_balance",
       "parameters": {
         "properties": {
@@ -650,7 +650,7 @@
   },
   {
     "function": {
-      "description": "提议新建任务、子任务\n改任务、完成、打卡、记进度也用它",
+      "description": "新建任务、子任务；改任务、完成、打卡或记进度",
       "name": "pomelo_write_task",
       "parameters": {
         "properties": {
@@ -666,7 +666,7 @@
             "type": "number"
           },
           "done": {
-            "description": "改时完成、今天打卡或进度 +1",
+            "description": "改时完成 / 今天打卡 / 进度 +1",
             "type": "boolean"
           },
           "due_date": {
@@ -702,7 +702,7 @@
             "type": "string"
           },
           "title": {
-            "description": "标题，去掉时间词，编辑时写新标题",
+            "description": "标题，去掉时间词；编辑时新标题",
             "type": "string"
           }
         },
@@ -716,7 +716,7 @@
   },
   {
     "function": {
-      "description": "提议新建或改投递",
+      "description": "新建 / 改投递",
       "name": "pomelo_write_job",
       "parameters": {
         "properties": {
@@ -748,11 +748,11 @@
             "type": "string"
           },
           "new_note": {
-            "description": "编辑时整段替换备注，空串清空",
+            "description": "编辑时整段替换，空串清空",
             "type": "string"
           },
           "note": {
-            "description": "备注，编辑时是追加",
+            "description": "新加时备注，编辑时追加",
             "type": "string"
           },
           "position": {
@@ -764,7 +764,7 @@
             "type": "string"
           },
           "status": {
-            "description": "走到哪一步，投了是第一步，只是想投不写",
+            "description": "走到哪一步：投了是第一步，想投不写",
             "type": "string"
           }
         },
@@ -778,7 +778,7 @@
   },
   {
     "function": {
-      "description": "提议新加或改书影",
+      "description": "新加 / 改书影",
       "name": "pomelo_write_work",
       "parameters": {
         "properties": {
@@ -817,7 +817,7 @@
             "type": "string"
           },
           "status": {
-            "description": "todo 想，doing 在，done 完",
+            "description": "todo / doing / done",
             "type": "string"
           },
           "title": {
@@ -845,7 +845,7 @@
   },
   {
     "function": {
-      "description": "提议新建或改出行\n清单加物品、勾装好也用它",
+      "description": "新 / 改出行；清单加物品或勾装好",
       "name": "pomelo_write_trip",
       "parameters": {
         "properties": {
@@ -868,7 +868,7 @@
             "type": "string"
           },
           "name": {
-            "description": "目的地加天数，编辑时新名称",
+            "description": "目的地加天数；编辑时新名称",
             "type": "string"
           },
           "pack": {
@@ -901,7 +901,7 @@
   },
   {
     "function": {
-      "description": "提议记或改随手笔记",
+      "description": "新记 / 改笔记",
       "name": "pomelo_write_note",
       "parameters": {
         "properties": {
@@ -913,7 +913,7 @@
             "type": "string"
           },
           "content": {
-            "description": "全文，新加时照 Elen 原话",
+            "description": "全文，新加时用户原话",
             "type": "string"
           },
           "find": {
@@ -943,7 +943,7 @@
   },
   {
     "function": {
-      "description": "提议新建、修改、润色或续写「见字如面」的文章\n- 随手记用 pomelo_write_note\n- 改前用 pomelo_articles 的 read 读原文，old、after 照抄",
+      "description": "新建 / 修改 / 润色 / 续写文章（随手记用 pomelo_write_note）。改前用 pomelo_articles 的 read 读原文，old、after 照抄",
       "name": "pomelo_write_article",
       "parameters": {
         "properties": {
@@ -959,11 +959,11 @@
             "type": "string"
           },
           "append": {
-            "description": "改时续写的 Markdown",
+            "description": "改时续写 Markdown",
             "type": "string"
           },
           "content": {
-            "description": "全文 Markdown，新加时首行是标题",
+            "description": "全文 Markdown，新加时首行为标题",
             "type": "string"
           },
           "find": {
@@ -997,7 +997,7 @@
   },
   {
     "function": {
-      "description": "用卡片问选择题、判断题或填空题，等到回答再继续\n只在缺了决定或信息就做不下去、又查不到时用\n  - 几种做法要挑一个，要确认一个判断\n  - 工具缺了没说过的几点、哪个库\n能自己定的、查得到的不问，闲聊时不问\n一次最多 4 题",
+      "description": "把选择题、判断题或填空题发给我，显示成卡片，等我回答后再继续。只在缺了我的决定或信息就做不下去、而且查不到时才用（比如几种做法要我选一个，要我确认一个判断，工具缺了我没说的几点、哪个库）；能自己定的、查得到的不要问，闲聊时也不要问。一次最多 4 题。调用后你就暂停，我回答了你再接着做。",
       "name": "pomelo_ask_user",
       "parameters": {
         "properties": {
@@ -1005,7 +1005,7 @@
             "items": {
               "properties": {
                 "kind": {
-                  "description": "single 单选，multi 多选，judge 是否题，fill 填一行字，后两种不用写 options",
+                  "description": "single 单选，multi 多选，judge 判断题（是 / 否，不用写 options），fill 填空（我写一行字，不用写 options）",
                   "enum": [
                     "single",
                     "multi",
@@ -1015,7 +1015,7 @@
                   "type": "string"
                 },
                 "options": {
-                  "description": "2 到 6 个选项，每个不超过 60 字，「其他」卡片自带不用写",
+                  "description": "选项，2 到 6 个，每个不超过 60 字。不用写「其他」，卡片自带",
                   "items": {
                     "type": "string"
                   },
@@ -1047,16 +1047,16 @@
   },
   {
     "function": {
-      "description": "按名称查书或影视的信息，一次可以查几个\n补信息、核对推荐的书和片子时用\n- book：书的作者、国家、类型、出版年，来自 Wikidata、Open Library\n- film：电影、剧集、动漫的导演、国家、类型、年份，来自 Wikidata、TMDb、Jikan",
+      "description": "按名称查书或影视的信息。补信息、核对推荐的书和片子时用，一次可以查几个。\n- book：书的作者、国家、类型、出版年（Wikidata、Open Library）\n- film：电影、剧集、动漫的导演、国家、类型、年份（Wikidata、TMDb、Jikan）",
       "name": "pomelo_find_work",
       "parameters": {
         "properties": {
           "author": {
-            "description": "book：知道作者就写，帮着分辨同名的",
+            "description": "book：作者（知道的话，帮着分辨同名的）",
             "type": "string"
           },
           "director": {
-            "description": "film：知道导演就写",
+            "description": "film：导演（知道的话）",
             "type": "string"
           },
           "kind": {
@@ -1067,7 +1067,7 @@
             "type": "string"
           },
           "titles": {
-            "description": "中文名或原名，最多 5 个",
+            "description": "名称（中文名或原名），最多 5 个",
             "items": {
               "type": "string"
             },
@@ -1085,7 +1085,7 @@
   },
   {
     "function": {
-      "description": "把活交给后台的子代理\n- translate：翻译\n- pub2md：PDF、Word、图片或 MD / TXT 转 Markdown 并翻译\n- janitor：查磁盘、开发环境、备份\n- worker：只读文件、联网、查柚儿园数据，写出结论",
+      "description": "后台委派：translate 翻译；pub2md 把 PDF、Word、图片或 MD / TXT 转 Markdown 并翻译；janitor 查磁盘、开发环境、备份；worker 只读文件、联网、查柚儿园数据并写结论。",
       "name": "pomelo_delegate",
       "parameters": {
         "properties": {
@@ -1107,15 +1107,15 @@
             "type": "array"
           },
           "task": {
-            "description": "做什么、交什么结果",
+            "description": "任务与交付要求",
             "type": "string"
           },
           "text": {
-            "description": "文字材料，要翻译的原文也放这里",
+            "description": "文字材料（含翻译原文）",
             "type": "string"
           },
           "to": {
-            "description": "Translator 译成什么语言，不写照它自己的设置",
+            "description": "Translator：译成什么语言；不写照它自己的设置",
             "enum": [
               "zh",
               "zh-Hant",
@@ -1144,7 +1144,7 @@
   },
   {
     "function": {
-      "description": "打开柚儿园的页面或记录，find 打开第一条\n芝麻开门打不开",
+      "description": "打开柚儿园页面或记录（find 取首条）；芝麻开门不可打开。",
       "name": "pomelo_open",
       "parameters": {
         "properties": {
@@ -1171,7 +1171,7 @@
   },
   {
     "function": {
-      "description": "读 Elen 的求职资料，只读\n含 Seeker 的简历和 Rater 的面试题库\n- materials：简历素材和基本信息，keyword 按字筛\n- resume：现在的简历草稿\n- exports：导出过的 Word 和用在哪个岗位，正文用 cv 读\n- questions：题库和练习记录，category 选类别，keyword 按字筛\n- practice：最近几轮卡片练习\n- interviews：面试准备和复盘\n- files：cv/ 的简历和 material/ 的文件名\n- cv：读 cv/ 里一份简历",
+      "description": "读用户的求职资料（Seeker 写简历、Rater 面试题库），只读。view=materials：简历素材和基本信息（lang 选中文 cn / 英文 en，不填两种都看；keyword 按字筛）；view=resume：现在的简历草稿；view=exports：导出过的 Word 和它们用在哪个岗位（正文用 view=cv 读）；view=questions：面试题库和练习记录（category 选类别，keyword 按字筛）；view=practice：最近几轮卡片练习；view=interviews：面试准备和复盘；view=files：cv/ 的简历和 material/ 的文件名；view=cv：读 cv/ 一份简历（keyword 写文件名）。",
       "name": "pomelo_seeker",
       "parameters": {
         "properties": {
@@ -1184,11 +1184,11 @@
             "type": "string"
           },
           "keyword": {
-            "description": "materials / questions：要有的字，空格隔开的都要有，cv：文件名",
+            "description": "materials / questions：要有的字（空格隔开的几个都要有）",
             "type": "string"
           },
           "lang": {
-            "description": "materials / resume / exports：cn 中文，en 英文，不填都看",
+            "description": "materials / resume / exports：只看中文或英文",
             "enum": [
               "cn",
               "en"
@@ -1289,7 +1289,7 @@
   },
   {
     "function": {
-      "description": "按名加载下列工具，下次请求起可用\npomelo_finish_lesson：提议把一节画画课标为完成\npomelo_janitor_info：查磁盘扫描结果和开发环境\npomelo_kb_add：提议往知识库添加文件夹或网页\npomelo_side_open：提议新建子对话\npomelo_schedule：新建、修改或管理定时任务\npomelo_qbank：依据资料生成或改写面试题\nweb_extract：从本地保存的网页原件提取正文、标题和日期\nweb_find：在本地或在线网页定位词句及上下文\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\nexcel_create：从表名、行数据和公式新建工作簿\nPPT、图片、录音的工具带上那种文件才给。用户说了文件或路径却没带进来：请他把文件拖进对话，别说没有工具。",
+      "description": "按名加载下列工具，下次请求起可用。\npomelo_finish_lesson：提议把一节画画课标为完成\npomelo_janitor_info：查磁盘扫描结果和开发环境\npomelo_kb_add：提议往知识库添加文件夹或网页\npomelo_side_open：提议新建子对话\npomelo_schedule：新建、修改或管理定时任务\npomelo_qbank：依据资料生成或改写面试题\nweb_extract：从本地保存的网页原件提取正文、标题和日期\nweb_find：在本地或在线网页定位词句及上下文\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\nexcel_create：从表名、行数据和公式新建工作簿\nppt_template_info：看 PPT 模板的版式、占位符、配色字体和用途说明\nppt_create：照模板和逐页内容生成新的演示文稿\n已有 PPT、图片、录音转写和剪辑需要附件，缺文件时请 Elen 拖进对话",
       "name": "pomelo_tools",
       "parameters": {
         "properties": {
@@ -1312,7 +1312,7 @@
   },
   {
     "function": {
-      "description": "读「我的技能」里一个技能的做法，即 SKILL.md 正文\n要用它之前先读",
+      "description": "读我的技能的做法（SKILL.md 的正文）。要用某个我的技能时先读。",
       "name": "pomelo_skill",
       "parameters": {
         "properties": {
@@ -1341,6 +1341,8 @@ web_extract：从本地保存的网页原件提取正文、标题和日期
 web_find：在本地或在线网页定位词句及上下文
 word_create：从 Markdown 或文档 JSON 新建带样式文稿
 excel_create：从表名、行数据和公式新建工作簿
+ppt_template_info：看 PPT 模板的版式、占位符、配色字体和用途说明
+ppt_create：照模板和逐页内容生成新的演示文稿
 == 查数据
 【查数据】你可以调用工具查用户在「柚儿园」（Pomelo，用户自己的生活记录 App）里的数据，只能读。今天是 2026-10-12（周一）；本周是 2026-10-12 至 2026-10-18，上周是 2026-10-05 至 2026-10-11，本月从 2026-10-01 开始。
 - 问题和这些数据有关时先查再答，可以连查几次；和这些数据无关就直接回答，不要查。
@@ -1415,6 +1417,8 @@ excel_create：从表名、行数据和公式新建工作簿
   - 答案写成能直接说出口的口述稿。
 - rater-qbank-job（pomelo_qbank，category=job）：用户要为投石问路里的某个岗位准备突击题时用
   - 可以出新题，也可以把已有的简历题、通用题按这家公司改写（原题不动）。
+- 用 ppt_template_info 看 PPT 版式和占位符
+- 用 ppt_create 新建 PPT，没指定模板就省略 template
 - 题库（pomelo_qbank：category=resume 简历题、category=general 通用题、category=job 突击题）：出的题进确认卡片，确认后才写进 Rater 题库；不要自己在回答里写一整套题代替它。卡片里还没确认的题要改答案：同一个工具加上 replace（编号）和 request。
 
 【我的技能】Elen 自己写的做法。用得上时先用 pomelo_skill 读它的做法，照着做。

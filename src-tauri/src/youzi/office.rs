@@ -165,9 +165,9 @@ pub fn is_doc(ext: &str) -> bool {
     matches!(ext, "docx" | "docm" | "dotx" | "dotm" | "doc" | "rtf" | "odt")
 }
 
-/// A deck the engine's ppt_read and ppt_find read (the installed `engine`); .pptx is the one Pomelo takes.
+/// Decks read by the installed engine.
 pub fn is_slides(ext: &str) -> bool {
-    ext == "pptx"
+    matches!(ext, "pptx" | "pptm" | "potx" | "ppt" | "key")
 }
 
 /// Every worksheet with content of a spreadsheet, CSV or TSV file (engine-excel).
@@ -423,7 +423,7 @@ pub struct Embedded {
 
 /// Word, PowerPoint or PDF: the kinds whose images can be looked at.
 pub fn holds_images(ext: &str) -> bool {
-    matches!(ext, "docx" | "pptx" | "pdf")
+    matches!(ext, "docx" | "pptx" | "pptm" | "potx" | "pdf")
 }
 
 fn embedded_media(part: &str) -> Option<&'static str> {
@@ -545,7 +545,7 @@ fn slide_images(data: &[u8]) -> Result<Vec<Embedded>, String> {
 pub fn embedded_images(data: &[u8], ext: &str) -> Result<Vec<Embedded>, String> {
     match ext {
         "docx" => word_images(data),
-        "pptx" => slide_images(data),
+        "pptx" | "pptm" | "potx" => slide_images(data),
         "pdf" => Ok(super::pdf::image_pages(data)?.into_iter().map(|(page, n)| Embedded { place: if n > 1 { format!("第 {page} 页（{n} 张图）") } else { format!("第 {page} 页") }, part: String::new(), page: Some(page), media: Some("image/jpeg") }).collect()),
         _ => Err("这种文件里的图片看不了（能看 .docx、.pptx、.pdf 的）".into()),
     }
@@ -607,7 +607,7 @@ pub fn look_at(data: &[u8], ext: &str, args: &serde_json::Value, tmp_dir: &Path)
 pub fn media_count(path: &Path, ext: &str) -> usize {
     let folder = match ext {
         "docx" => "word/media/",
-        "pptx" => "ppt/media/",
+        "pptx" | "pptm" | "potx" => "ppt/media/",
         _ => return 0,
     };
     let Ok(file) = std::fs::File::open(path) else { return 0 };

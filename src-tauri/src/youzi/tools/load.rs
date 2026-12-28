@@ -97,6 +97,7 @@ pub fn directory(defs: &[Value]) -> String {
 /// An engine's tools given at once with an attachment of its kind (`<engine>_<this>`); its others are in the directory.
 pub fn with_attachment(engine: &str) -> &'static [&'static str] {
     match engine {
+        "ppt" => &["read", "find"],
         "image" => &["info", "ocr", "find", "crop"],
         "audio" => &["info", "read", "find", "transcribe"],
         _ => &["read", "find", "outline"],

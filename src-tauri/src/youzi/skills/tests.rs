@@ -98,7 +98,7 @@ fn tools_instructions_and_the_mock() {
     let p = crate::youzi::Youzi::init(&crate::paths::DataPaths::new(dir.to_path_buf()), &dir, crate::youzi::Mode::Mock);
     let keys = |ctx| offered(&c, p.env(), ctx).iter().map(|s| s.key).collect::<Vec<_>>();
     assert_eq!(keys(Ctx::default()), [BOOKS, FILMS, WEB, WORD, EXCEL, SEEKER, QBANK_RESUME, QBANK_GENERAL, QBANK_JOB]);
-    assert_eq!(keys(Ctx { files: true, kb: true, text: true, pdf: true, tables: true, docs: true }), [BOOKS, FILMS, WEB, FILES, KB, PDF, WORD, TEXT, EXCEL, SEEKER, QBANK_RESUME, QBANK_GENERAL, QBANK_JOB]);
+    assert_eq!(keys(Ctx { files: true, kb: true, text: true, pdf: true, tables: true, docs: true, slides: true }), [BOOKS, FILMS, WEB, FILES, KB, PDF, WORD, TEXT, EXCEL, SEEKER, QBANK_RESUME, QBANK_GENERAL, QBANK_JOB]);
     set_on(&c, "online", false).unwrap();
     assert!(!keys(Ctx::default()).contains(&WEB));
     set_on(&c, "online", true).unwrap();

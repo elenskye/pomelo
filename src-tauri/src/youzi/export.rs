@@ -186,6 +186,7 @@ fn cited_block(text: &str, sources: &[super::cite::Source]) -> String {
 /// `preview`).
 fn edit_block(e: &super::work::FileEdit) -> String {
     let what = match e.kind.as_str() {
+        super::work::NEW_PPT => Some("PPT"),
         super::work::NEW_WORD => Some("Word"),
         super::work::NEW_EXCEL => Some("Excel"),
         "new-pdf" => Some("PDF"),
@@ -199,6 +200,10 @@ fn edit_block(e: &super::work::FileEdit) -> String {
             "cancelled" => "已取消".into(),
             _ => "还没保存".into(),
         };
+        if e.kind == super::work::NEW_PPT {
+            let rows = e.items.iter().map(|i| format!("- {}：{}", i.label.as_deref().unwrap_or(""), i.after)).collect::<Vec<_>>().join("\n");
+            return format!("新建 {what}「{}」（{state}）：\n\n{rows}", e.name);
+        }
         // (a PDF, picture or recording: one row saying what was done)
         let held = e.items.first().map(|i| i.preview.as_deref().or(Some(i.after.as_str()).filter(|a| !a.is_empty())).or(i.label.as_deref()).unwrap_or("")).unwrap_or("");
         return format!("新建 {what}「{}」（{state}）：\n\n{held}", e.name);

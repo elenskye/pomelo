@@ -70,7 +70,7 @@ pub use retrieval::*;
 
 const NAME_CHARS: usize = 30;
 pub const MAX_FILES: usize = 2000;
-const READABLE: &[&str] = &["txt", "text", "md", "markdown", "srt", "vtt", "pdf", "docx", "doc", "pptx", "xlsx", "xlsm", "xls", "ods", "csv"];
+const READABLE: &[&str] = &["txt", "text", "md", "markdown", "srt", "vtt", "pdf", "docx", "doc", "pptx", "pptm", "potx", "xlsx", "xlsm", "xls", "ods", "csv"];
 /// Read by 本机识别 (scans.rs; an SVG by its own words first), looked at by a cloud model.
 const IMAGES: &[&str] = &["png", "jpg", "jpeg", "gif", "webp", "heic", "heif", "tif", "tiff", "avif", "bmp", "svg"];
 

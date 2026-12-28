@@ -172,7 +172,7 @@ fn run_shot(target: &Target, window: i64, dir: &std::path::Path, shot: Shot) -> 
         let has = |engine: &str| skills::toolbox::of_engine(&editable, engine).next().is_some();
         let any = |fits: fn(&str) -> bool| materials.iter().any(|m| fits(&skills::files::ext_of(&m.name)));
         let (table, doc, slides) = (any(crate::youzi::office::is_table), any(crate::youzi::office::is_doc), any(crate::youzi::office::is_slides));
-        let ctx = skills::Ctx { files: !materials.is_empty(), kb: false, text: has("txt"), pdf: offers_pdf(read_only, worker, false, &materials), tables: table, docs: has("word") || doc };
+        let ctx = skills::Ctx { files: !materials.is_empty(), kb: false, text: has("txt"), pdf: offers_pdf(read_only, worker, false, &materials), tables: table, docs: has("word") || doc, slides };
         let attachment_engines = [("pdf", any(|e| e == "pdf")), ("word", doc), ("excel", table), ("ppt", slides), ("txt", has("txt"))].into_iter().filter(|(_, on)| *on).map(|(e, _)| e.to_string()).collect();
         let loaded = load::restored(request.loads.iter().map(|(_, r)| r.clone()));
         let (ticked, memo_groups) = session_tools(p, session).unwrap();
@@ -181,7 +181,7 @@ fn run_shot(target: &Target, window: i64, dir: &std::path::Path, shot: Shot) -> 
         let mut plan = tools::offer(p, skills::Env { mode: crate::youzi::Mode::Mock, keys: &keys }, &access, shot.scene, &situation).unwrap();
         tools::with_writing(&mut plan, &h.pomelo, &access, data::tests::TODAY, shot.scene);
         let all = [plan.tools.clone(), plan.deferred.clone()].concat();
-        let notes = ["txt", "word", "excel", "pdf"].map(|e| skills::toolbox::engine_note(&all, e, &editable)).into_iter().chain([skills::files::images_note(p, h.files_dir.as_ref().unwrap(), &materials)]);
+        let notes = ["txt", "word", "ppt", "excel", "pdf"].map(|e| skills::toolbox::engine_note(&all, e, &editable)).into_iter().chain([skills::files::images_note(p, h.files_dir.as_ref().unwrap(), &materials)]);
         let skilled = [plan.skilled.clone()].into_iter().chain(notes).filter(|n| !n.is_empty()).collect::<Vec<_>>().join("\n");
         request.data = [data::instructions(data::tests::TODAY, &access, plan.verify), plan.writing.clone(), skilled].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
         if memory::is_greeting(q) {

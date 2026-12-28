@@ -1,7 +1,7 @@
 //! 改文件 without a click, and 一键撤销 (站主 2026-12-10, Pith's way): every file the toolboxes change (Word,
-//! Excel / CSV, PDF, Markdown / text) that isn't open, 柚子 writes itself at the reply's end; the card under the reply then
+//! Excel / CSV, PowerPoint, PDF, Markdown / text) that isn't open, 柚子 writes itself at the reply's end; the card under the reply then
 //! says 已写入 and has 撤销. The rest of the rules are here (`Place`):
-//! - Held for a click (the card as before: ticks, 写入文件), `gate`: a Word / Excel file open now (`open`: its lock file
+//! - Held for a click (the card as before: ticks, 写入文件), `gate`: an Office file open now (`open`: its lock file
 //!   beside it, `~$…` or LibreOffice's `.~lock.…#`, and the app that makes it running — a lock file left by a crash
 //!   isn't open; PDF and text files can't tell, never open); a change the engine's list says to ask about every time
 //!   (`confirm: always`: pdf_redact, drafts.rs, `CONFIRM`); a file in a protected place (janitor/rules.rs `Protected`: Pomelo's
@@ -168,7 +168,7 @@ impl Place {
         Gate::Direct
     }
 
-    /// The app that has `path` open now (Word, Excel, LibreOffice): its lock file is there and the app is running.
+    /// The app that has `path` open now (Word, Excel, PowerPoint, LibreOffice): its lock file is there and the app is running.
     pub fn open(&self, path: &Path) -> Option<&'static str> {
         let (app, ids) = lock_of(path)?;
         let running = (self.apps)();
@@ -310,11 +310,13 @@ pub fn ask_folder(folder: &Path) -> super::ask::Question {
 /// The app a lock file beside `path` says has it open, and the apps (bundle ids) that would make it so; text files have none.
 fn lock_of(path: &Path) -> Option<(&'static str, &'static [&'static str])> {
     const WORD: &[&str] = &["com.microsoft.Word", "com.kingsoft.wpsoffice.mac", "com.kingsoft.wpsoffice.mac.global"];
+    const PPT: &[&str] = &["com.microsoft.Powerpoint", "com.kingsoft.wpsoffice.mac", "com.kingsoft.wpsoffice.mac.global"];
     const EXCEL: &[&str] = &["com.microsoft.Excel", "com.kingsoft.wpsoffice.mac", "com.kingsoft.wpsoffice.mac.global"];
     const LIBRE: &[&str] = &["org.libreoffice.script"];
     let (dir, name) = (path.parent()?, path.file_name()?.to_str()?);
     let ext = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
     let office = match ext.as_str() {
+        "pptx" | "pptm" => ("PowerPoint", PPT),
         "docx" | "docm" | "doc" => ("Word", WORD),
         "xlsx" | "xlsm" | "xls" | "csv" | "tsv" => ("Excel", EXCEL),
         _ => return None,
@@ -331,7 +333,7 @@ fn lock_of(path: &Path) -> Option<(&'static str, &'static [&'static str])> {
         if n == libre {
             return Some(("LibreOffice", LIBRE));
         }
-        // Word: 「~$」 and the name without its first one or two characters; Excel: 「~$」 and the whole name
+        // Accept both full and shortened Office owner names after ~$
         if let Some(rest) = n.strip_prefix("~$") {
             if !rest.is_empty() && name.ends_with(rest) && rest.chars().count() + 2 >= len {
                 found = Some(office);

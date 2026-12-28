@@ -132,7 +132,7 @@ fn scans_find_new_changed_and_gone_files() {
     std::fs::create_dir_all(root.join(".git")).unwrap();
     std::fs::create_dir_all(root.join("x.app")).unwrap();
     std::fs::create_dir_all(root.join("node_modules")).unwrap();
-    for (p, t) in [("a.md", "A"), ("子/b.txt", "B"), ("子/更深/c.csv", "x,y\n1,2"), (".隐藏.md", "h"), ("~$临时.docx", "t"), ("图.png", "i"), ("空.txt", ""), (".git/d.md", "g"), ("x.app/e.md", "e"), ("node_modules/f.md", "f")] {
+    for (p, t) in [("a.md", "A"), ("子/b.txt", "B"), ("子/更深/c.csv", "x,y\n1,2"), (".隐藏.md", "h"), ("~$临时.docx", "t"), ("VAULT.png", "v"), ("图.png", "i"), ("空.txt", ""), (".git/d.md", "g"), ("x.app/e.md", "e"), ("node_modules/f.md", "f")] {
         std::fs::write(root.join(p), t).unwrap();
     }
     std::os::unix::fs::symlink(root.join("a.md"), root.join("链接.md")).unwrap();
@@ -1001,4 +1001,34 @@ fn subtitles_stored_before_get_their_times() {
         assert_eq!(files::segments(c, a)?[0].heading.as_deref(), Some("00:12:05"));
         Ok(())
     }).unwrap();
+}
+
+#[test]
+fn ppt_and_images_use_only_the_allowed_library_sources() {
+    use crate::youzi::skills::{enginekit::Allowed, toolbox};
+    let c = memory_db();
+    let s = crate::search::store::tests::memory_db();
+    let dir = crate::db::tests::temp_dir("kb-engine-files");
+    let root = dir.join("资料");
+    std::fs::create_dir_all(&root).unwrap();
+    let (_, deck) = engine_ppt::samples::all().into_iter().find(|(n, _)| *n == "report.pptx").unwrap();
+    std::fs::write(root.join("报告.pptx"), deck).unwrap();
+    std::fs::write(root.join("插图.png"), b"image").unwrap();
+    let lib = create_library(&c, "工作").unwrap();
+    let folder = add_folder(&c, lib, &root, &dir.join("data")).unwrap();
+    scan_one(&c, &s, folder);
+    let inbox = add_file(&c, add(&c, &dir, "截图.png", b"picture"), false).unwrap();
+    ensure_web(&s, inbox, 7).unwrap();
+    set_cloud(&c, folder, false).unwrap();
+    set_cloud(&c, inbox, true).unwrap();
+    let session = crate::youzi::talk::main_id(&c).unwrap();
+    for cloud in [false, true] {
+        let scope = tool_scope(&c, session, cloud).unwrap().unwrap();
+        let files: Vec<_> = listed(&s, &scope).unwrap().into_iter().filter_map(|l| Allowed::from_kb(l, &dir.join("files"))).collect();
+        assert!(files.iter().any(|a| a.id == "截图.png" && std::fs::read(&a.path).unwrap() == b"picture"));
+        assert_eq!(files.iter().any(|a| a.id == "资料/插图.png" && a.path == root.canonicalize().unwrap().join("插图.png")), !cloud);
+        let editable = toolbox::editable(&c, Some(&s), &[], None, Some(&scope));
+        assert_eq!(editable.iter().any(|f| f.name == "资料/报告.pptx"), !cloud);
+        assert!(!editable.iter().any(|f| f.name.ends_with(".png")));
+    }
 }

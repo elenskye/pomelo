@@ -375,6 +375,7 @@ pub struct Ctx {
     /// A Word document to read or change: the question carries one, or there is a 知识库 (Word 工具箱's tools but
     /// word_create).
     pub docs: bool,
+    pub slides: bool,
 }
 
 pub fn skill(key: &str) -> Option<&'static Skill> {
@@ -557,7 +558,7 @@ pub fn instructions(skills: &[&Skill]) -> String {
 /// that changes a file) named as this reply has them (`offered`: depends on its files, the mode, the model, the scene).
 pub fn instructions_in(conn: &Connection, skills: &[&Skill], offered: &[&str]) -> String {
     let cat = enginekit::known();
-    instructions_with(skills, &|name| if cat.lands(name) || ["excel_", "word_", "txt_", "image_", "audio_"].iter().any(|p| name.starts_with(p)) { offered.contains(&name) } else { cat.has(name) }, &|k| super::prompts::part(conn, &md::key(k)))
+    instructions_with(skills, &|name| if cat.lands(name) || ["excel_", "word_", "ppt_", "txt_", "image_", "audio_"].iter().any(|p| name.starts_with(p)) { offered.contains(&name) } else { cat.has(name) }, &|k| super::prompts::part(conn, &md::key(k)))
 }
 
 /// The PDF 工具箱's line: only the tools this reply has (`has`); none of them, no line.
@@ -664,6 +665,26 @@ fn media_lines(cat: &enginekit::Catalog, has: &dyn Fn(&str) -> bool) -> String {
     s
 }
 
+fn slides_line(has: &dyn Fn(&str) -> bool) -> String {
+    let mut line = String::new();
+    if has("ppt_template_info") {
+        line.push_str("\n- 用 ppt_template_info 看 PPT 版式和占位符");
+    }
+    if has("ppt_create") {
+        line.push_str("\n- 用 ppt_create 新建 PPT，没指定模板就省略 template");
+    }
+    if has("ppt_edit") {
+        line.push_str("\n- 用 ppt_edit 改文字、备注和页序");
+    }
+    if has("ppt_chart") && has("ppt_object") {
+        line.push_str("\n- 图表用 ppt_chart，元素用 ppt_object");
+    }
+    if has("ppt_pages") {
+        line.push_str("\n- 改完用 ppt_pages 看页图，检查内容能否装下");
+    }
+    line
+}
+
 /// `instructions` with the engine tools this reply has (`has`: by name) and the SKILL.md of each (`skill_md`: by key).
 /// Each skill: its name and tool, when to use it, how (its body, indented); then what the program adds.
 pub fn instructions_with(skills: &[&Skill], has: &dyn Fn(&str) -> bool, skill_md: &dyn Fn(&str) -> String) -> String {
@@ -706,6 +727,7 @@ pub fn instructions_with(skills: &[&Skill], has: &dyn Fn(&str) -> bool, skill_md
             s.push_str("\n  知识库里的 PDF 要读整篇、按字找、看某一页时用 pdf_*（file 写 files 列出的路径）。");
         }
     }
+    s.push_str(&slides_line(has));
     s.push_str(&media_lines(&cat, has));
     let qbank: Vec<String> = skills.iter().filter_map(|sk| qbank::value_of(sk.key).and_then(|v| qbank::category(v).map(|c| format!("category={v} {c}")))).collect();
     if !qbank.is_empty() {

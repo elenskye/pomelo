@@ -4,6 +4,7 @@ use super::*;
 
 /// What the lookup loop needs around it: the app (`AppHost`) or a test.
 pub(super) trait Host {
+    fn deck_tools(&self) -> Vec<serde_json::Value> { vec![] }
     fn set_can_ask(&mut self, _can_ask: bool) {}
     async fn stream(&mut self, messages: Vec<Msg>, opts: Options) -> (Result<(), String>, Round);
     /// Runs one call within `budget` tokens.
@@ -22,6 +23,8 @@ pub(super) trait Host {
 }
 
 pub(super) struct AppHost<'a> {
+    pub(super) scene: tools::Scene,
+    pub(super) situation: &'a tools::Situation,
     pub(super) app: &'a AppHandle,
     pub(super) shared: &'a Shared,
     pub(super) target: Target,
@@ -139,10 +142,7 @@ impl AppHost<'_> {
             .unwrap_or_default();
         if let Some(scope) = &self.kb.scope {
             let listed = st.search.with_db(|c| knowledge::listed(c, scope)).unwrap_or_default();
-            out.extend(listed.into_iter().filter(|l| l.source.kind == "folder").filter_map(|l| {
-                let path = knowledge::file_path(&l.source, &l.path).ok()?;
-                Some(skills::enginekit::Allowed { id: l.shown.clone(), path, artifact: None, kb: Some(knowledge::KbRef { source: l.source.id, path: l.path.clone(), library: l.library.clone() }) })
-            }));
+            out.extend(listed.into_iter().filter_map(|l| skills::enginekit::Allowed::from_kb(l, &dir)));
         }
         self.shared.draft.lock().unwrap_or_else(|e| e.into_inner()).over(&mut out);
         out.retain(|a| !self.kb.is_shut_file(&a.id));
@@ -297,6 +297,7 @@ impl AppHost<'_> {
     async fn engine_write(&mut self, name: &str, args: &serde_json::Value, allowed: &[skills::enginekit::Allowed]) -> data::Answer {
         use skills::enginekit;
         let what = match enginekit::known().engine_of(name) {
+            Some("ppt") => "PPT",
             Some("word") => "Word 工具箱",
             Some("excel") => "Excel 工具箱",
             Some("pdf") => "PDF 工具箱",
@@ -555,6 +556,21 @@ pub(super) fn publish(app: &AppHandle, shared: &Shared, sources: &Sources, from:
 }
 
 impl Host for AppHost<'_> {
+    // Reapply the same scene and skill gates once the draft actually exists.
+    fn deck_tools(&self) -> Vec<serde_json::Value> {
+        if self.shared.draft.lock().unwrap_or_else(|e| e.into_inner()).staged.is_none() {
+            return vec![];
+        }
+        let mut s = self.situation.clone();
+        s.ctx.slides = true;
+        let st = self.app.state::<AppState>();
+        let plan = st.youzi.with_db(|c| Ok(tools::offer(c, st.youzi.env(), &self.access, self.scene, &s))).ok().flatten();
+        plan.into_iter().flat_map(|p| p.deferred).filter(|d| {
+            let n = tools::load::name(d);
+            n.starts_with("ppt_") && !self.given(n)
+        }).collect()
+    }
+
     fn set_can_ask(&mut self, can_ask: bool) {
         self.can_ask = can_ask;
     }

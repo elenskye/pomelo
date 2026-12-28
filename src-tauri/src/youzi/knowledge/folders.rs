@@ -78,7 +78,7 @@ pub(super) fn skipped_dir(name: &str) -> bool {
 
 /// The folder's readable files (subfolders too, by level), and whether there were more than MAX_FILES.
 pub fn walk(folder: &Path) -> Result<(Vec<Seen>, bool), String> {
-    if !std::fs::metadata(folder).is_ok_and(|m| m.is_dir()) {
+    if crate::youzi::assistants::janitor::rules::sealed(&folder.to_string_lossy()) || !std::fs::metadata(folder).is_ok_and(|m| m.is_dir()) {
         return Err("找不到这个文件夹".into());
     }
     let mut out = vec![];
@@ -89,7 +89,7 @@ pub fn walk(folder: &Path) -> Result<(Vec<Seen>, bool), String> {
         entries.sort_by_key(|e| e.file_name());
         for e in entries {
             let Some(name) = e.file_name().to_str().map(String::from) else { continue };
-            if name.starts_with('.') || name.starts_with("~$") {
+            if name.starts_with('.') || name.starts_with("~$") || crate::youzi::assistants::janitor::rules::sealed_name(&name) {
                 continue;
             }
             let Ok(ft) = e.file_type() else { continue }; // a symlink is neither a file nor a folder here

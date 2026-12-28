@@ -1535,6 +1535,241 @@
       }
     },
     "type": "function"
+  },
+  {
+    "function": {
+      "description": "看一份模板（.pptx、.potx）有哪些版式、每个版式的占位符叫什么、大约放多少字、什么时候用，以及主题色和字体。照模板生成（ppt_create）之前先看。",
+      "name": "ppt_template_info",
+      "parameters": {
+        "properties": {
+          "file": {
+            "description": "模板的路径；不写看自带的默认模板",
+            "type": "string"
+          },
+          "layout": {
+            "description": "只看这个版式，给每个占位符的位置和字号",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      }
+    },
+    "type": "function"
+  },
+  {
+    "function": {
+      "description": "按版式逐页生成 .pptx，返回文件和体检结果",
+      "name": "ppt_create",
+      "parameters": {
+        "properties": {
+          "check_only": {
+            "default": false,
+            "description": "只预览：照样生成并核对，不交文件",
+            "type": "boolean"
+          },
+          "folder": {
+            "description": "用户指定的完整文件夹路径，默认桌面",
+            "type": "string"
+          },
+          "name": {
+            "description": "交回的文件名",
+            "type": "string"
+          },
+          "pages": {
+            "description": "按顺序的每一页，至少一页",
+            "items": {
+              "properties": {
+                "fill": {
+                  "description": "填进文字占位符",
+                  "items": {
+                    "properties": {
+                      "slot": {
+                        "description": "占位符名",
+                        "type": "string"
+                      },
+                      "text": {
+                        "description": "一行一段，行首两个空格深一级",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "slot",
+                      "text"
+                    ],
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "layout": {
+                  "description": "版式的名字，照 ppt_template_info",
+                  "type": "string"
+                },
+                "notes": {
+                  "description": "备注（讲稿）",
+                  "type": "string"
+                },
+                "objects": {
+                  "description": "页内的表格、图片、形状、文本框",
+                  "items": {
+                    "properties": {
+                      "align": {
+                        "enum": [
+                          "left",
+                          "center",
+                          "right"
+                        ],
+                        "type": "string"
+                      },
+                      "area": {
+                        "description": "放进占位符；和 grid、box 三选一",
+                        "type": "string"
+                      },
+                      "box": {
+                        "description": "[左, 上, 宽, 高]，页面的百分比",
+                        "items": {
+                          "type": "number"
+                        },
+                        "type": "array"
+                      },
+                      "color": {
+                        "description": "主题色名（如 accent1）或 #RRGGBB",
+                        "type": "string"
+                      },
+                      "fill": {
+                        "description": "填充色；none 不填",
+                        "type": "string"
+                      },
+                      "font_size": {
+                        "description": "磅；不写跟版式",
+                        "type": "number"
+                      },
+                      "grid": {
+                        "description": "[几列, 几行, 第几列, 第几行, 占几列, 占几行]",
+                        "items": {
+                          "type": "integer"
+                        },
+                        "type": "array"
+                      },
+                      "layer": {
+                        "enum": [
+                          "front",
+                          "back"
+                        ],
+                        "type": "string"
+                      },
+                      "link": {
+                        "description": "line、arrow 连哪两个元素的名字",
+                        "items": {
+                          "type": "string"
+                        },
+                        "type": "array"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "outline": {
+                        "description": "边线色；none 没有",
+                        "type": "string"
+                      },
+                      "picture": {
+                        "properties": {
+                          "alt": {
+                            "description": "替代文字",
+                            "type": "string"
+                          },
+                          "fit": {
+                            "enum": [
+                              "contain",
+                              "cover"
+                            ],
+                            "type": "string"
+                          },
+                          "src": {
+                            "type": "string"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "rotate": {
+                        "description": "顺时针几度",
+                        "type": "number"
+                      },
+                      "shape": {
+                        "enum": [
+                          "rect",
+                          "round_rect",
+                          "ellipse",
+                          "diamond",
+                          "chevron",
+                          "right_arrow",
+                          "line",
+                          "arrow"
+                        ],
+                        "type": "string"
+                      },
+                      "table": {
+                        "properties": {
+                          "header": {
+                            "description": "第一行是表头",
+                            "type": "boolean"
+                          },
+                          "merge": {
+                            "description": "合并的格，如 A1:B1",
+                            "items": {
+                              "type": "string"
+                            },
+                            "type": "array"
+                          },
+                          "rows": {
+                            "items": {
+                              "items": {
+                                "type": "string"
+                              },
+                              "type": "array"
+                            },
+                            "type": "array"
+                          },
+                          "widths": {
+                            "description": "各列宽的比例",
+                            "items": {
+                              "type": "number"
+                            },
+                            "type": "array"
+                          }
+                        },
+                        "type": "object"
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "type": "object"
+                  },
+                  "maxItems": 60,
+                  "type": "array"
+                }
+              },
+              "required": [
+                "layout"
+              ],
+              "type": "object"
+            },
+            "maxItems": 200,
+            "type": "array"
+          },
+          "template": {
+            "description": "模板路径；.pptm、.potm 不带入宏；不写用默认模板",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "pages"
+        ],
+        "type": "object"
+      }
+    },
+    "type": "function"
   }
 ]
 == 查数据
@@ -1606,5 +1841,7 @@
   - 答案写成能直接说出口的口述稿。
 - rater-qbank-job（pomelo_qbank，category=job）：用户要为投石问路里的某个岗位准备突击题时用
   - 可以出新题，也可以把已有的简历题、通用题按这家公司改写（原题不动）。
+- 用 ppt_template_info 看 PPT 版式和占位符
+- 用 ppt_create 新建 PPT，没指定模板就省略 template
 - 题库（pomelo_qbank：category=resume 简历题、category=general 通用题、category=job 突击题）：出的题进确认卡片，确认后才写进 Rater 题库；不要自己在回答里写一整套题代替它。卡片里还没确认的题要改答案：同一个工具加上 replace（编号）和 request。
 == reads_files false · verify true · own false

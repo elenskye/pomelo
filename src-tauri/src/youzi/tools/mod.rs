@@ -880,11 +880,16 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
     let mut tools: Vec<Value> = SPECS.iter().filter(|sp| sp.name != load::TOOL && is_on(sp.group)).filter(|sp| sp.scenes.contains(&scene) && (s.allows(sp) || ticked.contains(&sp.name))).filter_map(|sp| (sp.define)(&o)).collect();
     // the installed engine's tools that go with these skills (this is where a reply reads its list)
     let mut keys: Vec<&str> = skills_now.iter().map(|sk| sk.key).collect();
-    keys.extend([skills::SLIDES, skills::MEDIA].into_iter().filter(|k| skill_scenes(k).contains(&scene) && is_on(skill_group(k)) && (s.has(skill_group(k)) || also.iter().any(|a| a == k))));
-    tools.extend(enginekit::offered(&keys, enginekit::Offer { real: env.mode == super::Mode::Real, cloud: access.cloud, writes: scene != Scene::Worker, tables: s.ctx.tables || s.loaded.attachments.iter().any(|e| e == "excel"), docs: s.ctx.docs || s.loaded.attachments.iter().any(|e| e == "word"), slides: s.carries("ppt"), images: s.carries("image"), audio: s.carries("audio") }));
+    // A picture alone can use the PDF composer without the PDF reading instructions.
+    let compose_only = s.carries("image") && !s.ctx.pdf && !s.carries("pdf");
+    keys.extend([skills::SLIDES, skills::MEDIA, skills::PDF].into_iter().filter(|k| (*k != skills::PDF || compose_only) && skill_scenes(k).contains(&scene) && is_on(skill_group(k)) && (s.has(skill_group(k)) || also.iter().any(|a| a == k))));
+    tools.extend(enginekit::offered(&keys, enginekit::Offer { real: env.mode == super::Mode::Real, cloud: access.cloud, writes: scene != Scene::Worker, tables: s.ctx.tables || s.loaded.attachments.iter().any(|e| e == "excel"), docs: s.ctx.docs || s.loaded.attachments.iter().any(|e| e == "word"), slides: s.ctx.slides || s.ctx.kb || s.carries("ppt"), images: s.ctx.kb || s.carries("image"), audio: s.carries("audio"), subtitles: s.ctx.kb || s.carries("subtitles") }));
     // a toolbox a 子对话 has only through a skill of mine: just the tools that skill ticked
     tools.retain(|t| {
         let n = load::name(t);
+        if compose_only && n.starts_with("pdf_") && n != "pdf_compose_images" {
+            return false;
+        }
         !enginekit::is_tool(n) || ticked.contains(&n) || s.has(skill_group(enginekit::skill_of(n)))
     });
     keep_payable(env, transcribe::SCENES.contains(&scene) && !s.unattended, &mut tools);
@@ -919,8 +924,15 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
         let directory: Vec<_> = deferred.iter().filter(|d| !always_preloaded(load::name(d))).cloned().collect();
         if !directory.is_empty() {
             // what only shows with a file of its kind: said here, or the model takes it for something it can't do
-            let missing: Vec<&str> = [(skills::SLIDES, "ppt", "PPT"), (skills::MEDIA, "image", "图片"), (skills::MEDIA, "audio", "录音")].into_iter().filter(|(k, e, _)| keys.contains(k) && !s.carries(e)).map(|(.., n)| n).collect();
-            let note = if missing.is_empty() || scene != Scene::Chat { String::new() } else { format!("\n{}的工具带上那种文件才给。用户说了文件或路径却没带进来：请他把文件拖进对话，别说没有工具。", missing.join("、")) };
+            let missing: Vec<&str> = [(skills::SLIDES, "ppt", "已有 PPT"), (skills::MEDIA, "image", "图片"), (skills::MEDIA, "audio", "录音转写和剪辑")].into_iter()
+                .filter(|(k, e, _)| keys.contains(k) && !s.carries(e) && (*e == "audio" || !s.ctx.kb && !(*e == "ppt" && s.ctx.slides))).map(|(.., n)| n).collect();
+            let mut note = String::new();
+            if scene == Scene::Chat && !missing.is_empty() {
+                note = format!("\n{}需要附件，没带进来就请 Elen 拖进对话，别说没有工具", missing.join("、"));
+            }
+            if s.ctx.kb && keys.contains(&skills::MEDIA) {
+                note.push_str("\n知识库里的图片和字幕，file 填 files 列出的路径");
+            }
             resident.push(load::definition(&format!("{}{note}", load::directory(&directory))));
         }
         for n in &s.loaded.names {
@@ -933,7 +945,7 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
         let cat = enginekit::known();
         for d in &deferred {
             let n = load::name(d);
-            let attached = cat.engine_of(n).is_some_and(|e| s.attachment_engines.iter().any(|a| a == e) && load::with_attachment(e).iter().any(|suffix| n == format!("{e}_{suffix}")));
+            let attached = cat.engine_of(n).is_some_and(|e| s.attachment_engines.iter().any(|a| a == e || (e == "audio" && a == "subtitles")) && load::with_attachment(e).iter().any(|suffix| n == format!("{e}_{suffix}")));
             let page = s.temp && s.page.as_deref().is_some_and(|m| load::page_tools(m).contains(&n));
             if (attached || page || ticked.contains(&n) || always_preloaded(n)) && !resident.iter().any(|d| load::name(d) == n) {
                 resident.push(d.clone());
@@ -942,7 +954,7 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
                 }
             }
         }
-        preloaded.attachments = s.attachment_engines.iter().filter(|e| !s.loaded.attachments.contains(e) && deferred.iter().any(|d| cat.engine_of(load::name(d)) == Some(e.as_str()))).cloned().collect();
+        preloaded.attachments = s.attachment_engines.iter().filter(|e| !s.loaded.attachments.contains(e) && deferred.iter().any(|d| cat.engine_of(load::name(d)) == Some(if e.as_str() == "subtitles" { "audio" } else { e.as_str() }))).cloned().collect();
         preloaded.files = s.ctx.files && !s.loaded.files && skills_now.iter().any(|sk| sk.key == skills::FILES);
         tools = resident;
     }
