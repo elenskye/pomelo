@@ -103,7 +103,11 @@ fn is_work(tool: &str) -> bool {
 }
 
 /// The module a call writes (书影 by its `kind`; None: not said yet).
-fn module_for(tool: &str, args: &Value) -> Option<&'static str> {
+fn module_for<'a>(tool: &str, args: &Value, made: &'a [data::Made]) -> Option<&'a str> {
+    if tool == made::TOOL {
+        let name = args["module"].as_str()?.trim();
+        return made.iter().find(|m| m.name == name).map(|m| m.key.as_str());
+    }
     let a = act(tool)?;
     if !is_work(tool) {
         return Some(a.module);
@@ -123,6 +127,9 @@ fn label_of(tool: &str, module: &str, op: Option<&Op>) -> String {
         (ADD_WORK, _) => "新影视".into(),
         (EDIT_WORK, "books") => "改书".into(),
         (EDIT_WORK, _) => "改影视".into(),
+        (ADD_ENTRY | EDIT_ENTRY, _) if matches!(op, Some(Op::Fixed { .. })) => "固定收支".into(),
+        (FINISH_LESSON, _) if matches!(op, Some(Op::EditLesson { patch, .. }) if patch["status"] != "done") => "改画画课节".into(),
+        (EDIT_ARTICLE, _) if matches!(op, Some(Op::EditArticle { edit, .. }) if edit.restore) => "恢复文章".into(),
         (EDIT_ARTICLE, _) if matches!(op, Some(Op::EditArticle { edit, .. }) if edit.how() == "polish") => "润色文章".into(),
         (EDIT_ARTICLE, _) if matches!(op, Some(Op::EditArticle { edit, .. }) if edit.how() == "continue") => "续写文章".into(),
         _ => act(tool).map_or("提议", |a| a.label).into(),
@@ -150,36 +157,43 @@ pub fn definition(tool: &str, access: &Access) -> Option<Value> {
     let offered: Vec<&str> = access.offered().iter().map(|m| m.key).collect();
     let s = |d: &str| json!({ "type": "string", "description": d });
     let n = |d: &str| json!({ "type": "number", "description": d });
-    let words = |d: &str| json!({ "type": "array", "items": { "type": "string" }, "description": d });
+    let id = json!({ "type": "integer" });
+    let string = json!({ "type": "string" });
+    let flag = json!({"type":"boolean"});
+    let words = json!({ "type": "array", "items": string });
     let kinds: Vec<&str> = [("books", "book"), ("films", "film")].iter().filter(|(m, _)| offered.contains(m)).map(|(_, k)| *k).collect();
     let kind = json!({ "type": "string", "enum": kinds });
     let (module, description, props, required): (&str, &str, Value, Vec<&str>) = match tool {
-        "pomelo_write_entry" => ("finance", "提议记一笔或改一笔收支", json!({
-            "flow": { "type": "string", "enum": ["out", "in"], "description": "收支方向" }, "amount": n("金额（元）"), "currency": s("CNY/SGD/HKD/USD/JPY，没说不写"), "day": s("日期"), "kind": s("分类，编辑时不改就不写"), "note": s("新备注，编辑时空串清空"),
-            "find": s("改时用来找的旧备注或分类，都没有就不写"), "on": s("改时原日期"), "was": n("改时原金额")
+        "pomelo_write_entry" => ("finance", "提议记或改收支（默认 entry）\n- 退款跟随原支出分类\n- 固定收支用 fixed、name、rule", json!({
+            "object": { "type": "string", "enum": ["entry", "fixed"] }, "id": id, "flow": { "type": "string", "enum": ["out", "in"] },
+            "amount": n("元"), "currency": string, "day": string, "end_day": string, "kind": string, "note": s("空串清空"),
+            "refund_of": { "type": ["integer","string"], "description": "原支出编号，新增也可用备注" },
+            "name": string, "rule": s("monthly:日 或 yearly:MM-DD"), "next_day": string, "stopped": flag,
+            "find": s("原备注、分类或固定名称"), "on": s("原日期"), "was": n("原金额")
         }), vec!["action"]),
         SET_BALANCE => ("finance", "提议更新账户余额", json!({ "account": s("账户"), "amount": n("余额（元）"), "day": s("日期") }), vec!["account", "amount"]),
         "pomelo_write_task" => ("todo", "提议新建任务、子任务\n改任务、完成、打卡、记进度也用它", json!({
             "title": s("标题，去掉时间词，编辑时写新标题"), "due_date": s("截止或要做的那天"), "start_date": s("开始日"), "group": s("分组"), "goal": s("目标"), "parent": s("新加时上一层任务名"), "note": s("说明"),
             "task": s("改时任务名"), "done": { "type": "boolean", "description": "改时完成、今天打卡或进度 +1" }, "amount": n("改时进度记几")
         }), vec!["action"]),
-        "pomelo_write_job" => ("jobs", "提议新建或改投递", json!({
-            "company": s("公司"), "position": s("岗位"), "location": s("城市"), "channel": s("渠道"),
-            "status": s("走到哪一步，投了是第一步，只是想投不写"), "day": s("那一步的日期"), "note": s("备注，编辑时是追加"), "new_note": s("编辑时整段替换备注，空串清空"), "job": s("改时原公司或岗位")
+        "pomelo_write_job" => ("jobs", "提议新建或改投递\n- status 加 day 改日期，undo 撤掉该步\n- follow_up 记今天跟进过", json!({
+            "id": id, "job": s("原公司或岗位"), "company": string, "position": string, "location": string, "channel": string, "link": string,
+            "status": s("走到哪一步"), "day": string, "undo": flag, "follow_up": flag, "note": s("追加"), "new_note": s("替换，空串清空")
         }), vec!["action"]),
         "pomelo_write_work" => ("books", "提议新加或改书影", json!({
             "kind": kind, "title": s("名称，编辑时原名称"), "new_title": s("编辑时新名称"), "creator": s("作者 / 导演"), "country": s("国家"), "type": s("类型"), "status": s("todo 想，doing 在，done 完"), "rating": n("1～5 星"), "year": s("读完看完的年份")
         }), vec!["action", "kind", "title"]),
-        FINISH_LESSON => ("drawing", "提议勾上画完的一节课", json!({ "course": s("课程"), "lesson": s("课节编号或名称，默认下一节") }), vec![]),
-        "pomelo_write_trip" => ("packing", "提议新建或改出行\n清单加物品、勾装好也用它", json!({
-            "name": s("目的地加天数，编辑时新名称"), "depart_on": s("出发日期"), "template": s("新加时模板"),
-            "trip": s("改时出行，默认还没出发的"), "add": words("改时要加的"), "pack": words("改时装好的")
+        FINISH_LESSON => ("drawing", "提议更新画画课节，默认画完", json!({ "id":id, "status":{"type":"string","enum":["done","doing","todo"]}, "note":s("备注"), "course": s("课程"), "lesson": s("课节编号或名称，默认下一节") }), vec![]),
+        "pomelo_write_trip" => ("packing", "提议新建或改出行\n- 加物品、装好、取消装好、去掉都写物品名", json!({
+            "name": string, "depart_on": string, "template": string, "note": string, "id": id, "trip": s("原名称，默认未出发"),
+            "add": words, "pack": words, "unpack": words, "remove": words
         }), vec!["action"]),
-        "pomelo_write_note" => ("notes", "提议记或改随手笔记", json!({
-            "content": s("全文，新加时照原话"), "find": s("改时笔记里的字"), "old": s("改时要换掉的原文"), "new": s("改时换成")
+        "pomelo_write_note" => ("notes", "提议记或改随手笔记，全文用 content，局部用 old 换成 new", json!({
+            "id": id, "pinned": flag, "content": string, "find": s("原文里的字"), "old": string, "new": string
         }), vec!["action"]),
-        "pomelo_write_article" => ("articles", "提议新建、修改、润色或续写「见字如面」的文章\n- 随手记用 pomelo_write_note\n- 改前用 pomelo_articles 的 read 读原文，old、after 照抄", json!({
-            "content": s("全文 Markdown，新加时首行是标题"), "id": n("改时文章编号"), "find": s("改时标题里的字"), "old": s("改时要换掉的原文"), "new": s("改时换成"), "append": s("改时续写的 Markdown"), "after": s("改时接在哪段原文后，默认文末")
+        "pomelo_write_article" => ("articles", "提议写或改见字如面的文章\n- 全文用 Markdown，首行标题\n- 用 pomelo_articles 读原文，old、after 照抄", json!({
+            "pinned": flag, "archived": flag, "restore": flag, "content": string, "id": id, "find": s("原标题"),
+            "old": string, "new": string, "append": string, "after": s("续写接在哪段后，默认文末")
         }), vec!["action"]),
         _ => return None,
     };
@@ -246,6 +260,13 @@ fn names(c: &Connection, module: &str, today: &str) -> Result<String, String> {
             joined(packing::templates(c)?.into_iter().map(|t| t.name).collect()),
             joined(packing::trips(c)?.into_iter().filter(|t| t.depart_on.as_deref().is_none_or(|d| d >= today)).map(|t| t.name).collect())
         ),
+        key if crate::modules::custom::parse_key(key).is_some() => {
+            let Some(m) = crate::modules::custom::by_key(c,key) else { return Ok(String::new()) };
+            match m.template {
+                crate::modules::custom::Template::List => format!("清单「{}」字段 {}",m.name,joined(crate::modules::lists::fields(c,m.id)?.into_iter().map(|f| f.name).collect())),
+                crate::modules::custom::Template::Progress => format!("进度「{}」{} / {}，类型 {}",m.name,m.course_word,m.lesson_word,kind_names(key)?),
+            }
+        }
         _ => String::new(),
     })
 }
@@ -253,7 +274,7 @@ fn names(c: &Connection, module: &str, today: &str) -> Result<String, String> {
 /// The part of the system message about writing: what may be proposed, the calendar and the names
 /// of the modules this model may write (empty when none).
 pub fn instructions(conn: &Connection, access: &Access, today: &str) -> Result<String, String> {
-    let writable: Vec<&Act> = ACTS.iter().filter(|a| access.allows(cloud_key(a.tool, a.module)) || (is_work(a.tool) && access.allows("films"))).collect();
+    let writable: Vec<&Act> = ACTS.iter().filter(|a| (a.tool == made::TOOL && access.made.iter().any(|m| access.allows(&m.key))) || access.allows(cloud_key(a.tool, a.module)) || (is_work(a.tool) && access.allows("films"))).collect();
     if writable.is_empty() {
         return Ok(String::new());
     }
@@ -292,6 +313,7 @@ pub fn instructions(conn: &Connection, access: &Access, today: &str) -> Result<S
     if writable.iter().any(|a| is_work(a.tool)) {
         modules.push("films");
     }
+    modules.extend(access.made.iter().map(|m| m.key.as_str()));
     modules.dedup();
     for m in modules.into_iter().filter(|m| access.allows(m)) {
         let line = names(conn, m, today)?;
@@ -419,28 +441,29 @@ pub fn answer(tool: &str, result: Result<(&str, usize, &Proposal), String>, repl
                     many.iter().map(|c| c.title.as_str()).collect::<Vec<_>>().join("；")
                 ),
             };
-            Answer { module: a.map(|_| cloud_key(tool, static_module(&p.module)).to_string()), label: format!("提议{} · {}", p.label, p.choices[0].title), state: "ok", text, records: vec![] }
+            Answer { module: a.map(|_| cloud_key(tool, &p.module).to_string()), label: format!("提议{} · {}", p.label, p.choices[0].title), state: "ok", text, records: vec![] }
         }
         Err(e) => Answer { module: a.map(|a| cloud_key(tool, a.module).to_string()), label: format!("提议{} · 没成", a.map_or("", |a| a.label)), state: "failed", text: format!("没放进卡片：{e}"), records: vec![] },
     }
 }
 
-fn static_module(m: &str) -> &'static str {
-    data::MODULES.iter().find(|x| x.key == m).map_or("", |x| x.key)
-}
-
 /// Hidden / cloud rules for a write call: None = allowed, else the answer that refuses.
 pub fn refused(access: &Access, tool: &str, arguments: &str) -> Option<Answer> {
     let args: Value = serde_json::from_str(arguments).unwrap_or_default();
-    let module = module_for(tool, &args)?;
-    let m = data::MODULES.iter().find(|m| m.key == module)?;
+    let module = module_for(tool, &args, &access.made);
+    if tool == made::TOOL && module.is_none() {
+        return Some(Answer { module: None, label: "提议条目".into(), state: "failed", text: "请用已有自建模块的完整名称 module".into(), records: vec![] });
+    }
+    let module = module?;
+    let name = data::MODULES.iter().find(|m| m.key == module).map(|m| m.label)
+        .or_else(|| access.made.iter().find(|m| m.key == module).map(|m| m.name.as_str()))?;
     let label = label_of(tool, module, None);
     if access.hidden.iter().any(|h| h == module) {
-        return Some(Answer { module: Some(m.key.into()), label: format!("提议{label} · 已隐藏"), state: "blocked", text: format!("没有提议：{}在模块坞里隐藏了，柚子不改它的数据。", m.label), records: vec![] });
+        return Some(Answer { module: Some(module.into()), label: format!("提议{label} · 已隐藏"), state: "blocked", text: format!("没有提议：{}在模块坞里隐藏了，柚子不改它的数据。", name), records: vec![] });
     }
     let key = cloud_key(tool, module);
     if !access.allows(key) {
-        let what = data::part_label(key).unwrap_or(m.label);
+        let what = data::part_label(key).unwrap_or(name);
         return Some(Answer {
             module: Some(key.into()),
             label: format!("提议{label} · 不发给云端"),
@@ -458,7 +481,7 @@ pub fn work_to_look_up(tool: &str, arguments: &str) -> Option<(&'static str, Str
         return None;
     }
     let args: Value = serde_json::from_str(arguments).ok()?;
-    let module = module_for(tool, &args)?;
+    let module = module_for(tool, &args, &[])?;
     let title = args["title"].as_str()?.trim().trim_matches(|c| c == '《' || c == '》').to_string();
     (!title.is_empty()).then(|| (module, title, args["creator"].as_str().map(String::from)))
 }

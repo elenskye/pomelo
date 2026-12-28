@@ -78,7 +78,9 @@ fn added_values_are_checked() {
     let c = seeded();
     let today = "2026-10-12";
     let entry = |args: &str| propose(&c, ADD_ENTRY, args, "", today).map(|p| patch_of(&p).clone());
-    let e = entry(r#"{"amount": "¥12.5", "currency": "港币", "day": "2026-02-30", "kind": "不存在", "flow": "支出"}"#).unwrap();
+    assert!(entry(r#"{"amount": 12, "kind":"不存在"}"#).unwrap_err().contains("分类"));
+    assert!(entry(r#"{"amount": 12, "day":"2026-02-30"}"#).unwrap_err().contains("day"));
+    let e = entry(r#"{"amount": "¥12.5", "currency": "港币", "flow": "支出"}"#).unwrap();
     assert_eq!((e["amount"].as_i64(), e["currency"].as_str(), e["day"].as_str(), e.get("kindId")), (Some(1250), Some("HKD"), Some(today), None));
     assert_eq!(entry(r#"{"amount": 9, "kind": "津贴"}"#).unwrap()["flow"], "in"); // an income 分类 means income
     let work = |args: &str| patch_of(&propose(&c, ADD_WORK, args, "", today).unwrap()).clone();
@@ -121,8 +123,11 @@ fn cards_keep_their_items_and_the_rules_refuse() {
     assert!(refused(&cloud, ADD_WORK, r#"{"kind": "film"}"#).is_some()); // not allowed in this setting
     assert!(refused(&Access { hidden: vec!["todo".into()], ..Access::default() }, EDIT_TASK, "{}").is_some());
     let names = |a: &Access| tools(a).iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-    assert_eq!(names(&Access::default()).len(), ACTS.len() - 7);
-    assert_eq!(names(&Access { hidden: vec!["finance".into()], ..Access::default() }).len(), ACTS.len() - 7 - 2);
+    let visible = names(&Access::default());
+    assert!(visible.iter().any(|n| n == days::TOOL) && !visible.iter().any(|n| n == made::TOOL));
+    let no_finance = names(&Access { hidden: vec!["finance".into()], ..Access::default() });
+    assert_eq!(no_finance.len(), visible.len() - 2);
+    assert!(!no_finance.iter().any(|n| n == "pomelo_write_entry" || n == SET_BALANCE));
     let no_books = tools(&Access { hidden: vec!["books".into()], ..Access::default() });
     let work = no_books.iter().find(|t| t["function"]["name"] == "pomelo_write_work").unwrap();
     assert_eq!(work["function"]["parameters"]["properties"]["kind"]["enum"], json!(["film"]));
@@ -723,4 +728,140 @@ fn action_parameters_and_lookup_ranges() {
     c.execute("UPDATE notes SET created_at = '2020-01-01' WHERE id = ?1", [n.id]).unwrap();
     let p = propose(&c, EDIT_NOTE, r#"{"find":"旧的独特的词语","content":"新内容"}"#, "x", &today).unwrap();
     assert_eq!(p.choices[0].op.target(), Some(("note", n.id)));
+}
+
+#[test]
+fn write_day_trials_append_and_match() {
+    use crate::modules::days as day;
+    let c = seeded();
+    let today = todo::today(&c).unwrap();
+    let tool = days::TOOL;
+    let (_,w) = write(&c,tool,r#"{"action":"add","kind":"birthday","name":"小云","date":"--05-01","ideas":"花","remind":[7,0],"gifts":[{"year":"2025","gift":"茶"}]}"#,"x");
+    let before = ops::fingerprint(&c,"day",w.id).unwrap();
+    let a = json!({"action":"edit","id":w.id,"add_idea":"书","add_gift":{"year":"2026","gift":"杯子"},"pinned":true});
+    let p = propose(&c,tool,&a.to_string(),"x",&today).unwrap();
+    assert_eq!(field(&p,"礼物").before.as_deref(),Some("2025 茶"));
+    assert_eq!(field(&p,"点子").after,"花\n书");
+    assert_eq!(before,ops::fingerprint(&c,"day",w.id).unwrap());
+    ops::apply(&c,&p.choices[0].op,&today).unwrap();
+    assert_eq!(day::get(&c,&today,w.id).unwrap().gifts.len(),2);
+    assert_ne!(before,ops::fingerprint(&c,"day",w.id).unwrap());
+    write(&c,tool,r#"{"action":"add","name":"小雨","date":"2027-04-10","repeat":"month"}"#,"x");
+    assert_eq!(propose(&c,tool,r#"{"action":"edit","find":"小","note":"提醒"}"#,"x",&today).unwrap().choices.len(),2);
+    for args in [r#"{"action":"edit","find":"小雨","ideas":"花"}"#,r#"{"action":"edit","find":"小云","bad":1}"#,r#"{"action":"add","id":4,"name":"小风","date":"2027-01-01"}"#] {
+        assert!(propose(&c,tool,args,"x",&today).is_err());
+    }
+    let hidden = Access { hidden: vec!["days".into()], ..Default::default() };
+    assert!(definition(tool,&hidden).is_none() && refused(&hidden,tool,"{}").is_some());
+}
+
+#[test]
+fn write_item_uses_each_modules_fields_and_permissions() {
+    use crate::modules::{lists,progress};
+    let c = seeded();
+    let today = todo::today(&c).unwrap();
+    let (list,_) = lists::tests::seed(&c);
+    let (progress,_,_) = progress::tests::seed(&c);
+    let key = format!("list/{list}");
+    let tool = made::TOOL;
+    let mut access = Access { cloud:true, made:data::made(&c), cloud_allowed:vec![key.clone()], ..Default::default() };
+    let args = r#"{"action":"add","module":"游戏","name":"云海","fields":{"平台":"PC","评分":3}}"#;
+    assert!(refused(&access,tool,args).is_none());
+    assert!(refused(&access,tool,r#"{"module":"动画"}"#).unwrap().text.contains("不发给云端"));
+    let prompt = instructions(&c,&access,&today).unwrap();
+    assert!(prompt.contains("游戏") && prompt.contains("平台") && !prompt.contains("动画"));
+    access.hidden.push(key.clone());
+    assert!(refused(&access,tool,args).unwrap().text.contains("隐藏"));
+    let (_,w) = write(&c,tool,args,"x");
+    let (p,_) = write(&c,tool,&json!({"action":"edit","module":"游戏","id":w.id,"fields":{"评分":5}}).to_string(),"x");
+    assert_eq!(answer(tool,Ok(("1-1",1,&p)),false).module,Some(key));
+    assert_eq!(field(&p,"字段 · 评分").before.as_deref(),Some("★★★"));
+    assert_eq!(lists::item(&c,w.id).unwrap().values.len(),2);
+    write(&c,tool,r#"{"action":"add","module":"游戏","name":"云山"}"#,"x");
+    assert_eq!(propose(&c,tool,r#"{"action":"edit","module":"游戏","find":"云","fields":{"通关":true}}"#,"x",&today).unwrap().choices.len(),2);
+    assert!(propose(&c,tool,r#"{"action":"edit","module":"游戏","find":"云","fields":{"名字":5}}"#,"x",&today).unwrap_err().contains("平台"));
+    for bad in [r#""fields":{"平台":"无"}"#,r#""course":"一""#,r#""unknown":"一""#] {
+        assert!(propose(&c,tool,&format!(r#"{{"module":"游戏","action":"add","name":"风",{bad}}}"#),"x",&today).is_err());
+    }
+    let (_,co) = write(&c,tool,r#"{"action":"add","module":"动画","object":"course","name":"第二季"}"#,"x");
+    assert_eq!(co.module,format!("progress/{progress}"));
+    write(&c,tool,&json!({"action":"edit","module":"动画","object":"course","id":co.id,"note":"测试"}).to_string(),"x");
+    let (_,l) = write(&c,tool,r#"{"action":"add","module":"动画","course":"第二季","title":"出发","status":"done","kind":"正篇","finished_month":"2026-11"}"#,"x");
+    assert_eq!(l.parent,Some(co.id));
+    assert_eq!(propose(&c,tool,r#"{"action":"edit","module":"动画","find":"出发","status":"todo"}"#,"x",&today).unwrap().choices.len(),2);
+    let (p,_) = write(&c,tool,&json!({"action":"edit","module":"动画","id":l.id,"status":"doing"}).to_string(),"x");
+    assert_eq!(field(&p,"完成月份").before.as_deref(),Some("2026-11"));
+    assert!(progress::lesson(&c,l.id).unwrap().finished_month.is_none());
+    assert!(ops::fingerprint(&c,"progress_lesson",l.id).is_some());
+}
+
+#[test]
+fn write_entry_refund_period_and_fixed() {
+    let c = seeded();
+    let today = todo::today(&c).unwrap();
+    let (_,e) = write(&c,ADD_ENTRY,r#"{"amount":22,"currency":"SGD","kind":"餐饮","note":"水果"}"#,"x");
+    let (_,r) = write(&c,ADD_ENTRY,r#"{"refund_of":"水果","amount":3}"#,"x");
+    assert_eq!(finance::entry(&c,r.id).unwrap().refund_of,Some(e.id));
+    assert!(propose(&c,ADD_ENTRY,&json!({"amount":20,"refund_of":e.id}).to_string(),"x",&today).is_err());
+    let (_,e) = write(&c,ADD_ENTRY,r#"{"amount":42,"day":"2026-01-01","end_day":"2026-01-05"}"#,"x");
+    let (p,_) = write(&c,EDIT_ENTRY,&json!({"id":e.id,"end_day":"2026-01-07"}).to_string(),"x");
+    assert!(field(&p,"日期").before.as_ref().unwrap().ends_with("01/05"));
+    let (_,f) = write(&c,ADD_ENTRY,r#"{"object":"fixed","name":"订阅","amount":12,"rule":"monthly:2","next_day":"2029-01-02"}"#,"x");
+    write(&c,EDIT_ENTRY,&json!({"object":"fixed","id":f.id,"amount":15}).to_string(),"x");
+    write(&c,EDIT_ENTRY,r#"{"object":"fixed","find":"订阅","stopped":true}"#,"x");
+    let fixed = finance::fixed(&c,f.id).unwrap();
+    assert!(fixed.stopped && fixed.amount == 1500);
+    assert!(propose(&c,EDIT_ENTRY,r#"{"object":"fixed","find":"订阅","end_day":"2026-12-10"}"#,"x",&today).unwrap_err().contains("end_day"));
+}
+
+#[test]
+fn write_edits_by_id_and_restore() {
+    let c = seeded();
+    let today = todo::today(&c).unwrap();
+    let (_,j) = write(&c,ADD_JOB,r#"{"company":"蓝天","status":"已投递","day":"2026-01-02"}"#,"x");
+    write(&c,EDIT_JOB,&json!({"id":j.id,"status":"面试","day":"2026-01-06"}).to_string(),"x");
+    let (p,_) = write(&c,EDIT_JOB,&json!({"id":j.id,"status":"已投递","day":"2026-01-03","link":"https://example.com","follow_up":true}).to_string(),"x");
+    assert!(field(&p,"时间线").after.contains("2026-01-03"));
+    assert_eq!(jobs::job(&c,j.id,&today).unwrap().followed_on,Some(today.clone()));
+    write(&c,EDIT_JOB,&json!({"id":j.id,"status":"面试","undo":true}).to_string(),"x");
+    assert_eq!(jobs::job(&c,j.id,&today).unwrap().steps.iter().filter(|s| s.done).count(),1);
+    let course = drawing::create_course(&c,serde_json::from_value(json!({"name":"水彩"})).unwrap()).unwrap();
+    let l = drawing::create_lesson(&c,course.id,serde_json::from_value(json!({"title":"天空","status":"done"})).unwrap()).unwrap();
+    write(&c,FINISH_LESSON,&json!({"id":l.id,"status":"todo","note":"重画"}).to_string(),"x");
+    assert!(drawing::lesson(&c,l.id).unwrap().finished_month.is_none());
+    let (_,t) = write(&c,ADD_TRIP,r#"{"name":"北城","note":"旧"}"#,"x");
+    write(&c,EDIT_TRIP,&json!({"id":t.id,"add":["纸","笔"]}).to_string(),"x");
+    write(&c,EDIT_TRIP,&json!({"id":t.id,"pack":["笔"]}).to_string(),"x");
+    write(&c,EDIT_TRIP,&json!({"id":t.id,"unpack":["笔"],"remove":["纸"],"note":"新"}).to_string(),"x");
+    let trip = packing::trip(&c,t.id).unwrap();
+    assert_eq!((trip.total,trip.packed,trip.note.as_deref()),(1,0,Some("新")));
+    let (_,n) = write(&c,ADD_NOTE,r#"{"content":"蓝天"}"#,"x");
+    write(&c,EDIT_NOTE,&json!({"id":n.id,"pinned":true}).to_string(),"x");
+    assert!(notes::get(&c,n.id).unwrap().pinned);
+    let (_,a) = write(&c,ADD_ARTICLE,r#"{"content":"蓝天"}"#,"x");
+    write(&c,EDIT_ARTICLE,&json!({"id":a.id,"archived":true,"pinned":true}).to_string(),"x");
+    articles::trash(&c,a.id).unwrap();
+    let (p,_) = write(&c,EDIT_ARTICLE,&json!({"id":a.id,"restore":true}).to_string(),"x");
+    assert_eq!(field(&p,"废纸篓").before.as_deref(),Some("是"));
+    let article = articles::get(&c,a.id,None).unwrap();
+    assert!(article.archived && article.pinned && article.trashed_at.is_none());
+}
+
+#[test]
+fn bookmark_card_shows_path_and_home_change() {
+    use crate::modules::bookmarks as links;
+    let c = seeded();
+    let ids = links::tests::seed(&c);
+    let id = ids["Gmail"];
+    let w = Op::Bookmark { id: Some(id), patch: json!({}) }.before(&c).unwrap().unwrap();
+    assert_eq!(w.module,"bookmarks");
+    let before = ops::show(&c,&w,"2026-12-01",false).unwrap();
+    let print = ops::fingerprint(&c,"bookmark",id).unwrap();
+    links::place(&c,&[id],Some(ids["读书"]),None).unwrap();
+    links::update(&c,id,serde_json::from_value(json!({"onHome":true})).unwrap()).unwrap();
+    let after = ops::show(&c,&w,"2026-12-01",false).unwrap();
+    let fields = ops::fields("bookmark",Some(&before),&after);
+    assert!(fields.iter().any(|f| f.label == "文件夹" && f.before.as_deref() == Some("工作 / 邮箱") && f.after == "读书"));
+    assert!(fields.iter().any(|f| f.label == "首页" && f.after == "是"));
+    assert_ne!(print,ops::fingerprint(&c,"bookmark",id).unwrap());
 }

@@ -28,7 +28,7 @@ fn one(op: Op) -> Result<Plan, String> {
     Ok(Plan { ops: vec![(op, vec![])], ..Default::default() })
 }
 
-fn some(ops: Vec<Op>) -> Plan {
+pub(super) fn some(ops: Vec<Op>) -> Plan {
     let more = ops.len().saturating_sub(MAX);
     Plan { ops: ops.into_iter().take(MAX).map(|o| (o, vec![])).collect(), more, note: None }
 }
@@ -98,7 +98,50 @@ pub fn fit<T>(items: Vec<T>, name: impl Fn(&T) -> String, query: &str) -> Vec<T>
     scored.into_iter().map(|(_, _, t)| t).collect()
 }
 
+pub(super) fn select<T>(items: Vec<T>, id: impl Fn(&T) -> i64, name: impl Fn(&T) -> String, a: &Value, key: &str) -> Result<Vec<T>, String> {
+    let found = if let Some(n) = a["id"].as_i64() {
+        if !a[key].is_null() { return Err(format!("id 和 {key} 只填一个")) }
+        items.into_iter().filter(|i| id(i) == n).collect()
+    } else {
+        fit(items, name, a[key].as_str().ok_or_else(|| format!("请写 id 或 {key}"))?)
+    };
+    if found.is_empty() { return Err(format!("没找到，请核对 id 或 {key}")) }
+    Ok(found)
+}
+
 pub fn plan(c: &Connection, tool: &str, a: &Value, question: &str, today: &str) -> Result<Plan, String> {
+    if matches!(tool, ADD_ENTRY | EDIT_ENTRY | ADD_JOB | EDIT_JOB | FINISH_LESSON | ADD_TRIP | EDIT_TRIP | ADD_NOTE | EDIT_NOTE | ADD_ARTICLE | EDIT_ARTICLE | days::TOOL | made::TOOL) {
+        for (k,v) in a.as_object().unwrap() {
+            if v.is_null() { continue }
+            match k.as_str() {
+                "find" | "job" | "trip" | "lesson" | "course" | "note" | "new_note" | "old" | "new" | "content" | "append" | "after" | "name" | "title" | "company" | "position" | "location" | "channel" | "kind" | "status" if !v.is_string() => return Err(format!("{k} 请写文字")),
+                "id" if tool == EDIT_ARTICLE && v.is_string() => (),
+                "refund_of" if tool == ADD_ENTRY && v.is_string() => (),
+                "id" | "refund_of" if v.as_i64().is_none() => return Err(format!("{k} 请写数字编号")),
+                "pinned" | "archived" | "restore" | "stopped" | "undo" | "follow_up" if !v.is_boolean() => return Err(format!("{k} 请写 true 或 false")),
+                "status" if matches!(tool, FINISH_LESSON | made::TOOL) && !matches!(v.as_str(),Some("done"|"doing"|"todo")) => return Err("status 请写 done、doing 或 todo".into()),
+                "amount" | "was" if cents(a,k).is_none_or(|n| n <= 0) => return Err(format!("{k} 请写正数金额")),
+                "add" | "pack" | "unpack" | "remove" if !v.is_string() && !v.as_array().is_some_and(|xs| xs.iter().all(|x| x.as_str().is_some_and(|x| !x.trim().is_empty()))) => return Err(format!("{k} 请写物品名数组")),
+                _ => (),
+            }
+        }
+    }
+    if matches!(tool, EDIT_NOTE | EDIT_ARTICLE) && !a["old"].is_null() && !a["new"].is_string() {
+        return Err("old 请配合 new，删掉这段用空串".into());
+    }
+    if matches!(tool, ADD_ENTRY | EDIT_ENTRY) {
+        let fixed = match a["object"].as_str() {
+            None if a["object"].is_null() => false,
+            Some("entry") => false,
+            Some("fixed") => true,
+            _ => return Err("object 请写 entry 或 fixed".into()),
+        };
+        let invalid: &[&str] = if fixed { &["on","was","day","end_day","refund_of"] } else { &["name","rule","next_day","stopped"] };
+        if let Some(k) = invalid.iter().find(|k| !a[**k].is_null()) { return Err(format!("{k} 不适用于这个 object，请核对 entry 或 fixed")) }
+        if !a["refund_of"].is_null() && !a["kind"].is_null() { return Err("退款跟随原支出分类，请去掉 kind".into()) }
+        if !a["currency"].is_null() && a["currency"].as_str().and_then(currency_code).is_none() { return Err("currency 请写 CNY/SGD/HKD/USD/JPY".into()) }
+        if !a["flow"].is_null() && !matches!(a["flow"].as_str(),Some("in"|"out"|"收入"|"支出")) { return Err("flow 请写 in 或 out".into()) }
+    }
     match tool {
         ADD_ENTRY => add_entry(c, a, question, today),
         EDIT_ENTRY => edit_entry(c, a, question, today),
@@ -142,19 +185,51 @@ fn add_entry(c: &Connection, a: &Value, question: &str, today: &str) -> Result<P
         Some(c) => c,
         None => finance::accounts(c)?.into_iter().find(|x| !x.closed).map_or("CNY".into(), |x| serde_json::to_value(x.currency).ok().and_then(|v| v.as_str().map(String::from)).unwrap_or("CNY".into())),
     };
-    let day = dates(a, &["day"], question, today).remove(0).unwrap_or_else(|| today.to_string());
-    let mut patch = json!({ "flow": if income { "in" } else { "out" }, "amount": amount, "currency": currency, "day": day });
+    let mut patch = json!({ "flow": if income { "in" } else { "out" }, "amount": amount, "currency": currency });
+    if !a["kind"].is_null() && a["kind"] != "未分类" && (if income { in_kind } else { out_kind }).is_none() {
+        return Err("请用该收支方向已有的分类 kind".into());
+    }
     if let Some(k) = if income { in_kind } else { out_kind } {
         patch["kindId"] = json!(k);
     }
     if let Some(n) = text(a, "note", 1000) {
         patch["note"] = json!(n);
     }
+    if a["object"] == "fixed" {
+        for (k,dest) in [("name","name"),("rule","rule"),("next_day","nextDay"),("stopped","stopped")] {
+            if !a[k].is_null() { patch[dest] = a[k].clone(); }
+        }
+        return one(Op::Fixed { id: None, patch });
+    }
+    let d = dates(a,&["day","end_day"],question,today);
+    if !a["day"].is_null() && d[0].is_none() { return Err("day 请写 YYYY-MM-DD".into()) }
+    patch["day"] = json!(d[0].as_deref().unwrap_or(today));
+    if !a["end_day"].is_null() { patch["endDay"] = json!(d[1].as_ref().ok_or("end_day 请写 YYYY-MM-DD")?); }
+    if !a["refund_of"].is_null() {
+        let originals = if let Some(id) = a["refund_of"].as_i64() {
+            vec![finance::entry(c,id)?]
+        } else {
+            let q = a["refund_of"].as_str().filter(|s| !s.trim().is_empty()).ok_or("refund_of 请写原支出编号或备注")?;
+            let entries = finance::entries_between(c,"1900-01-01",patch["day"].as_str().unwrap_or(today))?;
+            fit(entries.into_iter().filter(|e| e.flow == finance::Flow::Out && !e.is_refund).collect(), |e| e.note.clone().unwrap_or_default(),q)
+        };
+        if originals.is_empty() { return Err("没找到原支出，请核对 refund_of".into()) }
+        patch["isRefund"] = json!(true);
+        return Ok(some(originals.into_iter().map(|e| {
+            let mut patch = patch.clone();
+            patch["refundOf"] = json!(e.id);
+            if a["currency"].is_null() { patch["currency"] = json!(e.currency); }
+            Op::AddEntry { patch }
+        }).collect()));
+    }
     one(Op::AddEntry { patch })
 }
 
 fn edit_entry(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Plan, String> {
-    let d = dates(a, &["on", "day"], question, today);
+    let fixed = a["object"] == "fixed";
+    let d = dates(a, &["on", "day", "end_day"], question, today);
+    if !a["day"].is_null() && d[1].is_none() { return Err("day 请写 YYYY-MM-DD".into()) }
+    if !a["end_day"].is_null() && d[2].is_none() { return Err("end_day 请写 YYYY-MM-DD".into()) }
     let (on, day) = (d[0].clone(), d[1].clone());
     if text(a, "on", 20).is_some() && on.is_none() {
         return Err("原日期 on 不正确，请用 YYYY-MM-DD".into());
@@ -167,10 +242,10 @@ fn edit_entry(c: &Connection, a: &Value, question: &str, today: &str) -> Result<
         _ => Err("收支方向 flow 要用 in 或 out"),
     }).transpose()?;
     let currency = text(a, "currency", 10).map(|s| currency_code(&s).ok_or("币种 currency 不正确，请选 CNY/SGD/HKD/USD/JPY")).transpose()?;
-    if amount.is_none() && kind.is_none() && day.is_none() && note.is_none() && flow.is_none() && currency.is_none() {
+    if !fixed && a["end_day"].is_null() && a["refund_of"].is_null() && amount.is_none() && kind.is_none() && day.is_none() && note.is_none() && flow.is_none() && currency.is_none() {
         return Err("没说要改成什么（金额、分类、日期、备注、方向或币种）".into());
     }
-    if find.is_none() && was.is_none() && on.is_none() {
+    if a["id"].is_null() && find.is_none() && was.is_none() && on.is_none() {
         return Err("没说是哪一笔：请问 Elen（哪天的、备注是什么、多少钱）".into());
     }
     let (outs, ins) = (kind_names(c, finance::OUT_KINDS)?, kind_names(c, finance::IN_KINDS)?);
@@ -190,7 +265,13 @@ fn edit_entry(c: &Connection, a: &Value, question: &str, today: &str) -> Result<
         rows.sort_by(|a, b| b.4.cmp(&a.4).then(b.0.cmp(&a.0)));
         Ok(rows)
     };
-    let mut found = search(&from, to)?;
+    let mut found = if fixed {
+        select(finance::fixed_list(c)?, |f| f.id, |f| f.name.clone(), a, "find")?.into_iter().map(|f| (f.id,f.flow,f.kind_id,f.note,f.next_day)).collect()
+    } else if let Some(id) = a["id"].as_i64() {
+        if find.is_some() || was.is_some() || on.is_some() { return Err("已写 id，请去掉 find、was、on".into()) }
+        let e = finance::entry(c,id)?;
+        vec![(id,e.flow,e.kind_id,e.note,e.day)]
+    } else { search(&from, to)? };
     if found.is_empty() && on.is_none() {
         found = search("0001-01-01", &add_days(&from, -1))?;
     }
@@ -226,7 +307,19 @@ fn edit_entry(c: &Connection, a: &Value, question: &str, today: &str) -> Result<
         if let Some(d) = &day {
             patch["day"] = json!(d);
         }
-        ops.push(Op::EditEntry { id, patch });
+        if fixed {
+            for (k,dest) in [("name","name"),("rule","rule"),("next_day","nextDay"),("stopped","stopped")] {
+                if !a[k].is_null() { patch[dest] = a[k].clone(); }
+            }
+            ops.push(Op::Fixed { id: Some(id), patch });
+        } else {
+            if let Some(end) = &d[2] { patch["endDay"] = json!(end); }
+            if let Some(original) = a["refund_of"].as_i64() {
+                patch["isRefund"] = json!(true);
+                patch["refundOf"] = json!(original);
+            }
+            ops.push(Op::EditEntry { id, patch });
+        }
     }
     Ok(some(ops))
 }
@@ -361,11 +454,11 @@ fn add_job(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Pla
             patch[k] = json!(v);
         }
     }
-    if let Some(k) = pick(text(a, "channel", 20), &kind_names(c, jobs::CHANNELS)?) {
-        patch["kindId"] = json!(k);
-    }
+    if !a["link"].is_null() { patch["link"] = a["link"].clone(); }
+    if !a["channel"].is_null() { patch["kindId"] = json!(pick(text(a,"channel",20),&kind_names(c,jobs::CHANNELS)?).ok_or("channel 请写已有渠道")?); }
+    if status.is_none() && !a["day"].is_null() { return Err("day 请和 status 一起写".into()) }
     if let Some(s) = status {
-        let day = dates(a, &["day"], question, today).remove(0).unwrap_or_else(|| today.to_string());
+        let day = dates(a, &["day"], question, today).remove(0).or_else(|| a["day"].is_null().then(|| today.to_string())).ok_or("day 请写 YYYY-MM-DD")?;
         let mut steps: Vec<jobs::Step> = jobs::statuses(c)?
             .into_iter()
             .filter(|x| !matches!(x.stage, jobs::Stage::Wish | jobs::Stage::Closed))
@@ -381,7 +474,9 @@ fn add_job(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Pla
 }
 
 fn edit_job(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Plan, String> {
-    let name = text(a, "job", 100).ok_or("没说是哪个投递")?;
+    let undo = a["undo"] == true;
+    let follow_up = a["follow_up"] == true;
+    if undo && (a["status"].is_null() || !a["day"].is_null()) { return Err("撤掉步骤请写 status，去掉 day".into()) }
     let (status, note) = (text(a, "status", 20), text(a, "note", 2000));
     let new_note = a["new_note"].as_str();
     if note.is_some() && new_note.is_some() {
@@ -393,6 +488,7 @@ fn edit_job(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Pl
             base[k] = json!(v);
         }
     }
+    if !a["link"].is_null() { base["link"] = a["link"].clone(); }
     if let Some(channel) = text(a, "channel", 20) {
         let id = pick(Some(channel.clone()), &kind_names(c, jobs::CHANNELS)?).ok_or_else(|| format!("没有叫「{channel}」的渠道"))?;
         base["kindId"] = json!(id);
@@ -403,7 +499,7 @@ fn edit_job(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Pl
     if status.is_none() && text(a, "day", 10).is_some() {
         return Err("改状态日期时请同时指定状态 status".into());
     }
-    if status.is_none() && note.is_none() && base.as_object().is_some_and(|o| o.is_empty()) {
+    if !follow_up && status.is_none() && note.is_none() && base.as_object().is_some_and(|o| o.is_empty()) {
         return Err("没说要改什么（公司、岗位、城市、渠道、状态或备注）".into());
     }
     let sts: Vec<(i64, String)> = jobs::statuses(c)?.into_iter().filter(|x| x.stage != jobs::Stage::Wish).map(|x| (x.id, x.name)).collect();
@@ -411,33 +507,10 @@ fn edit_job(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Pl
         Some(s) => Some(pick(Some(s.clone()), &sts).ok_or(format!("没有「{s}」这个状态（有：{}）", joined(sts.iter().map(|x| x.1.clone()).collect())))?),
         None => None,
     };
-    let day = dates(a, &["day"], question, today).remove(0).unwrap_or_else(|| today.to_string());
-    let found = fit(jobs::jobs(c, today)?, |j| format!("{} {}", j.company, j.position.clone().unwrap_or_default()), &name);
-    if found.is_empty() {
-        return Err(format!("没找到「{name}」的投递：请问 Elen 是哪一个"));
-    }
-    let ops = found
-        .into_iter()
-        .map(|j| {
-            let mut patch = base.clone();
-            if let Some(s) = step {
-                let mut steps = j.steps.clone();
-                match steps.iter_mut().find(|x| x.status_id == s) {
-                    Some(x) => (x.done, x.done_on) = (true, Some(day.clone())),
-                    None => steps.push(jobs::Step { status_id: s, done: true, done_on: Some(day.clone()) }),
-                }
-                patch["steps"] = serde_json::to_value(steps).unwrap_or_default();
-            }
-            if let Some(n) = &note {
-                patch["note"] = json!(match j.note.as_deref().map(str::trim).filter(|o| !o.is_empty()) {
-                    Some(old) => format!("{old}\n{n}"),
-                    None => n.clone(),
-                });
-            }
-            Op::EditJob { id: j.id, patch }
-        })
-        .collect();
-    Ok(some(ops))
+    let day = dates(a, &["day"], question, today).remove(0).or_else(|| a["day"].is_null().then(|| today.to_string())).ok_or("day 请写 YYYY-MM-DD")?;
+    let found = select(jobs::jobs(c,today)?, |j| j.id, |j| format!("{} {}",j.company,j.position.as_deref().unwrap_or("")), a,"job")?;
+    let step = step.map(|status_id| jobs::Step { status_id, done: !undo, done_on: (!undo).then_some(day) });
+    Ok(some(found.into_iter().map(|j| Op::EditJob { id: j.id, patch: base.clone(), step: step.clone(), append: note.clone(), follow_up }).collect()))
 }
 
 // ---------- 摸鱼读读 · 好奇看看 ----------
@@ -541,9 +614,18 @@ fn edit_work(c: &Connection, a: &Value) -> Result<Plan, String> {
 
 fn finish_lesson(c: &Connection, a: &Value) -> Result<Plan, String> {
     let (course, lesson) = (text(a, "course", 100), text(a, "lesson", 100));
+    let mut patch = json!({"status":a["status"].as_str().unwrap_or("done")});
+    if !a["note"].is_null() { patch["note"] = a["note"].clone(); }
+    if patch["status"] != "done" { patch["finishedMonth"] = Value::Null; }
+    if let Some(id) = a["id"].as_i64() {
+        if course.is_some() || lesson.is_some() { return Err("已写 id，请去掉 course、lesson".into()) }
+        return one(Op::EditLesson { id, patch });
+    }
     if course.is_none() && lesson.is_none() {
         return Err("没说是哪门课、哪一节".into());
     }
+    let only_open = patch["status"] == "done" && a["note"].is_null();
+    if !only_open && lesson.is_none() && patch["status"] != "done" { return Err("改状态请指定 lesson 或 id".into()) }
     let all = drawing::courses(c)?;
     let names = joined(all.iter().map(|x| x.name.clone()).collect());
     let courses = match &course {
@@ -555,7 +637,7 @@ fn finish_lesson(c: &Connection, a: &Value) -> Result<Plan, String> {
     }
     let mut ops = vec![];
     for co in &courses {
-        let open: Vec<drawing::Lesson> = drawing::lessons(c, co.id)?.into_iter().filter(|l| l.status != crate::modules::common::Status::Done).collect();
+        let open: Vec<drawing::Lesson> = drawing::lessons(c, co.id)?.into_iter().filter(|l| (!only_open && lesson.is_some()) || l.status != crate::modules::common::Status::Done).collect();
         let picked: Vec<drawing::Lesson> = match &lesson {
             Some(q) => {
                 // 「第 3 课」「3」 → the lesson numbered 3, else by its title
@@ -566,9 +648,10 @@ fn finish_lesson(c: &Connection, a: &Value) -> Result<Plan, String> {
             // a lesson not named: the next one not done yet
             None => open.into_iter().take(1).collect(),
         };
-        ops.extend(picked.into_iter().map(|l| Op::EditLesson { id: l.id, patch: json!({ "status": "done" }) }));
+        ops.extend(picked.into_iter().map(|l| Op::EditLesson { id: l.id, patch: patch.clone() }));
     }
     if ops.is_empty() {
+        if !only_open { return Err("没找到课节，请核对 lesson".into()) }
         return Err(format!("只找未完成课节，没找到「{}」：请问 Elen 是哪一节", [course, lesson].into_iter().flatten().collect::<Vec<_>>().join(" ")));
     }
     Ok(some(ops))
@@ -578,29 +661,35 @@ fn finish_lesson(c: &Connection, a: &Value) -> Result<Plan, String> {
 
 fn add_trip(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Plan, String> {
     let mut patch = json!({ "name": text(a, "name", 100).ok_or("没说出行的名称")? });
-    if let Some(d) = dates(a, &["depart_on"], question, today).remove(0) {
-        patch["departOn"] = json!(d);
+    if !a["depart_on"].is_null() {
+        patch["departOn"] = json!(dates(a,&["depart_on"],question,today).remove(0).ok_or("depart_on 请写 YYYY-MM-DD")?);
     }
+    if !a["note"].is_null() { patch["note"] = a["note"].clone(); }
     let templates: Vec<(i64, String)> = packing::templates(c)?.into_iter().map(|t| (t.id, t.name)).collect();
-    one(Op::AddTrip { patch, template: pick(text(a, "template", 60), &templates) })
+    let template = pick(text(a,"template",60),&templates);
+    if !a["template"].is_null() && template.is_none() { return Err("template 请写已有模板".into()) }
+    one(Op::AddTrip { patch, template })
 }
 
 fn edit_trip(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Plan, String> {
     let (add, pack) = (list(a, "add"), list(a, "pack"));
+    let (unpack, remove) = (list(a,"unpack"),list(a,"remove"));
     let mut patch = json!({});
     if let Some(n) = text(a, "name", 100) {
         patch["name"] = json!(n);
     }
-    if let Some(d) = dates(a, &["depart_on"], question, today).remove(0) {
-        patch["departOn"] = json!(d);
+    if !a["depart_on"].is_null() {
+        patch["departOn"] = json!(dates(a,&["depart_on"],question,today).remove(0).ok_or("depart_on 请写 YYYY-MM-DD")?);
     }
+    if !a["note"].is_null() { patch["note"] = a["note"].clone(); }
     let edits = patch.as_object().is_some_and(|o| !o.is_empty());
-    if add.is_empty() && pack.is_empty() && !edits {
+    if add.is_empty() && pack.is_empty() && unpack.is_empty() && remove.is_empty() && !edits {
         return Err("没说要改名称、出发日期或加上、装好哪些东西".into());
     }
     let trips = packing::trips(c)?;
     // not named: the trips still ahead (else the newest)
     let found = match text(a, "trip", 100) {
+        _ if !a["id"].is_null() => select(trips, |t| t.id, |t| t.name.clone(), a, "trip")?,
         Some(q) => fit(trips, |t| t.name.clone(), &q),
         None => {
             let ahead: Vec<packing::Trip> = trips.iter().filter(|t| t.depart_on.as_deref().is_none_or(|d| d >= today)).cloned().collect();
@@ -612,7 +701,7 @@ fn edit_trip(c: &Connection, a: &Value, question: &str, today: &str) -> Result<P
     }
     let mut plan = Plan::default();
     let mut missing: Vec<String> = vec![];
-    for t in found {
+    'trips: for t in found {
         let items = packing::items(c, packing::List::Trip, t.id)?;
         let mut new: Vec<String> = vec![];
         for n in &add {
@@ -629,22 +718,35 @@ fn edit_trip(c: &Connection, a: &Value, question: &str, today: &str) -> Result<P
                 None => {}
             }
         }
-        if new.is_empty() && packed.is_empty() && !edits {
-            continue;
-        }
         let mut extra = vec![];
+        let (mut undone,mut removed) = (vec![],vec![]);
+        for (names,label,ids) in [(&unpack,"取消装好",&mut undone),(&remove,"去掉",&mut removed)] {
+            let mut matched = vec![];
+            for n in names {
+                let found = fit(items.iter().collect(), |i| i.name.clone(), n);
+                let [i] = found.as_slice() else { continue 'trips };
+                if label == "取消装好" && i.packed != Some(true) { continue 'trips }
+                if packed.iter().any(|p| p.0 == i.id) || ids.contains(&i.id) { return Err(format!("「{n}」请只写一个动作")) }
+                ids.push(i.id);
+                matched.push(i.name.clone());
+            }
+            if !matched.is_empty() { extra.push(Field { label: label.into(), before: None, after: matched.join("、"), long: false }); }
+        }
+        if undone.iter().any(|id| removed.contains(id)) { return Err("同一件物品不能同时 unpack 和 remove".into()) }
+        if new.is_empty() && packed.is_empty() && extra.is_empty() && !edits { continue; }
         if !new.is_empty() {
             extra.push(Field { label: "加上".into(), before: None, after: new.join("、"), long: false });
         }
         if !packed.is_empty() {
             extra.push(Field { label: "装好".into(), before: None, after: packed.iter().map(|p| p.1.as_str()).collect::<Vec<_>>().join("、"), long: false });
         }
-        plan.ops.push((Op::EditTrip { id: t.id, patch: edits.then(|| patch.clone()), add: new, pack: packed.into_iter().map(|p| p.0).collect() }, extra));
+        plan.ops.push((Op::EditTrip { id: t.id, patch: edits.then(|| patch.clone()), add: new, pack: packed.into_iter().map(|p| p.0).collect(), unpack: undone, remove: removed }, extra));
     }
     if !missing.is_empty() {
         plan.note = Some(format!("清单里没找到（或已经装好了）：{}", missing.join("、")));
     }
     if plan.ops.is_empty() {
+        if !unpack.is_empty() || !remove.is_empty() { return Err("请核对物品全名，unpack 只能选已装好的物品".into()) }
         return Err(plan.note.unwrap_or_else(|| "要加的都已经在清单里了".into()));
     }
     plan.more = plan.ops.len().saturating_sub(MAX);
@@ -656,19 +758,27 @@ fn edit_trip(c: &Connection, a: &Value, question: &str, today: &str) -> Result<P
 
 fn add_note(a: &Value) -> Result<Plan, String> {
     let content = text(a, "content", notes::MAX_CHARS).ok_or("没说笔记写什么")?;
-    one(Op::AddNote { patch: json!({ "content": content }) })
+    one(Op::AddNote { patch: json!({ "content": content, "pinned":a["pinned"] }) })
 }
 
 fn edit_note(c: &Connection, a: &Value) -> Result<Plan, String> {
-    let find = text(a, "find", 100).ok_or("没说是哪条笔记")?;
+    let id = a["id"].as_i64();
+    let find = text(a,"find",100).unwrap_or_default();
+    if id.is_none() && find.is_empty() { return Err("请写 id 或 find".into()) }
+    if id.is_some() && !find.is_empty() { return Err("id 和 find 只填一个".into()) }
+    if !a["content"].is_null() && (!a["old"].is_null() || !a["new"].is_null()) { return Err("content 和 old/new 只写一组".into()) }
+    if (id.is_some() || a["old"].as_str() == Some("")) && !a["new"].is_null() && a["old"].as_str().is_none_or(str::is_empty) { return Err("new 请配合 old".into()) }
     let content = text(a, "content", notes::MAX_CHARS);
     let new = a.get("new").and_then(Value::as_str).unwrap_or("");
     // 「押一付三改成押一付二」 given as find + new: the words found are the part replaced
-    let old = a.get("old").and_then(Value::as_str).filter(|s| !s.is_empty()).or_else(|| (content.is_none() && a.get("new").is_some()).then_some(find.as_str()));
-    if content.is_none() && old.is_none() {
+    let old = a.get("old").and_then(Value::as_str).filter(|s| !s.is_empty()).or_else(|| (content.is_none() && a["new"].is_string()).then_some(find.as_str()));
+    if content.is_none() && old.is_none() && a["pinned"].is_null() {
         return Err("没说要改成什么（改好后的全文 content，或者 old 换成 new）".into());
     }
-    let mut found = notes::list(c, &notes::Filter { q: Some(find.clone()), ..Default::default() })?;
+    let mut found = match id {
+        Some(id) => vec![notes::get(c,id)?],
+        None => notes::list(c, &notes::Filter { q: Some(find.clone()), ..Default::default() })?,
+    };
     if found.is_empty() {
         let all = notes::list(c, &notes::Filter::default())?;
         found = fit(all, |n| n.content.clone(), &find);
@@ -682,9 +792,12 @@ fn edit_note(c: &Connection, a: &Value) -> Result<Plan, String> {
             let next = match (&content, old) {
                 (Some(t), _) => t.clone(),
                 (None, Some(o)) => n.content.replacen(o, new, 1),
-                _ => return None,
+                _ => n.content.clone(),
             };
-            (next != n.content).then(|| Op::EditNote { id: n.id, patch: json!({ "content": next }) })
+            let mut patch = json!({});
+            if !a["pinned"].is_null() { patch["pinned"] = a["pinned"].clone(); }
+            if next != n.content { patch["content"] = json!(next); }
+            (patch != json!({})).then_some(Op::EditNote { id: n.id, patch })
         })
         .collect();
     if ops.is_empty() {
@@ -700,7 +813,7 @@ const AROUND: usize = 60;
 
 fn add_article(a: &Value) -> Result<Plan, String> {
     let content = text(a, "content", articles::MAX_CHARS).ok_or("没说文章写什么")?;
-    one(Op::AddArticle { patch: json!({ "content": content }) })
+    one(Op::AddArticle { patch: json!({ "content": content, "pinned":a["pinned"], "archived":a["archived"] }) })
 }
 
 /// The part of a long text a change touches, with a little unchanged text around it (to the line's
@@ -740,15 +853,25 @@ fn edit_article(c: &Connection, a: &Value) -> Result<Plan, String> {
         new: a.get("new").and_then(Value::as_str).unwrap_or("").to_string(),
         append: given("append").map(|s| s.trim().to_string()),
         after: given("after"),
+        pinned: a["pinned"].as_bool(), archived: a["archived"].as_bool(), restore: a["restore"] == true,
     };
-    if edit.content.is_none() && edit.old.is_none() && edit.append.is_none() {
+    if !a["id"].is_null() && id.is_none() { return Err("id 请写文章编号".into()) }
+    if id.is_some() && find.is_some() { return Err("id 和 find 只填一个".into()) }
+    if edit.content.is_some() && (edit.old.is_some() || edit.append.is_some()) { return Err("content 和局部修改只写一组".into()) }
+    if edit.after.is_some() && edit.append.is_none() { return Err("after 请配合 append".into()) }
+    if !a["new"].is_null() && edit.old.is_none() { return Err("new 请配合 old".into()) }
+    let metadata = edit.restore || edit.pinned.is_some() || edit.archived.is_some();
+    if edit.restore && (edit.content.is_some() || edit.old.is_some() || edit.append.is_some()) { return Err("请先 restore，恢复后再改正文".into()) }
+    if !metadata && edit.content.is_none() && edit.old.is_none() && edit.append.is_none() {
         return Err("没说要怎么改（润色：old 换成 new；续写：append，可以加 after；或者改好后的全文 content）".into());
     }
     if id.is_none() && find.is_none() {
         return Err("没说是哪一篇（编号 id，或标题里的字 find）".into());
     }
-    // only the ones 柚子 may read: never a locked one or the trash
-    let all: Vec<(i64, String, String)> = articles::readable(c)?;
+    let all = if edit.restore {
+        articles::list(c,&articles::Filter { view: Some("trash".into()), id, ..Default::default() })?.into_iter()
+            .filter(|s| !s.locked).map(|s| (s.id,s.title,String::new())).collect()
+    } else { articles::readable(c)? };
     let found: Vec<(i64, String, String)> = match (id, &find) {
         (Some(id), _) => all.into_iter().filter(|x| x.0 == id).collect(),
         (None, Some(q)) => {
@@ -763,6 +886,7 @@ fn edit_article(c: &Connection, a: &Value) -> Result<Plan, String> {
         (None, None) => vec![],
     };
     if found.is_empty() {
+        if edit.restore { return Err("废纸篓里没有匹配的未加密文章，请核对 id 或 find".into()) }
         return Err(match id {
             Some(id) => format!("没有编号 {id} 的文章（加密的、废纸篓里的不能改，也可能已经删了）：请问 Elen 是哪一篇"),
             None => format!("没找到标题或正文含「{}」的文章：请问 Elen 是哪一篇", find.unwrap_or_default()),
@@ -770,7 +894,11 @@ fn edit_article(c: &Connection, a: &Value) -> Result<Plan, String> {
     }
     let mut ops: Vec<(Op, Vec<Field>)> = vec![];
     for (id, _, text) in &found {
-        let Some(next) = edit.apply(text).filter(|n| n != text) else { continue };
+        let Some(next) = edit.apply(text) else { continue };
+        if &next == text {
+            if metadata { ops.push((Op::EditArticle { id: *id, edit: edit.clone() }, vec![])); }
+            continue;
+        }
         let (before, after) = changed_part(text, &next);
         ops.push((Op::EditArticle { id: *id, edit: edit.clone() }, vec![Field { label: "内容".into(), before: Some(before), after, long: true }]));
     }

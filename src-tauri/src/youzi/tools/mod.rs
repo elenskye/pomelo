@@ -386,18 +386,18 @@ impl Spec {
 }
 
 // the field lists (the parameters' names as their definitions have them)
-const F_WRITE_ENTRY: &[Field] = &[need(ACTION, "做什么", ""), need("amount", "金额", "问多少钱").on("add"), may("flow", "收入还是支出").on("add|edit"), may("kind", "分类").on("add|edit"), may("day", "日期").on("add|edit"), may("currency", "币种").on("add|edit"), may("note", "备注").on("add|edit"), need("find|on|was", "哪一笔", "问是哪天、多少钱的那笔").on("edit"), may("amount", "新金额").on("edit")];
+const F_WRITE_ENTRY: &[Field] = &[need(ACTION, "做什么", ""), need("amount", "金额", "问多少钱").on("add"), may("flow", "收入还是支出").on("add|edit"), may("kind", "分类").on("add|edit"), may("day", "日期").on("add|edit"), may("currency", "币种").on("add|edit"), may("note", "备注").on("add|edit"), may("object","对象"), may("name","固定名称"), may("rule","周期"), may("next_day","下次日期"), may("stopped","停用"), may("refund_of","原支出"), may("end_day","结束日"), need("id|find|on|was", "哪一笔", "问是哪天、多少钱的那笔").on("edit"), may("amount", "新金额").on("edit")];
 const F_SET_BALANCE: &[Field] = &[need("account", "账户", ""), need("amount", "余额", "问现在余额多少"), may("day", "日期")];
 const F_WRITE_TASK: &[Field] = &[need(ACTION, "做什么", ""), need("title", "要做什么", "").on("add"), may("title", "新标题").on("edit"), may("due_date", "哪天").on("add|edit"), may("start_date", "开始").on("add|edit"), may("group", "分组").on("add|edit"), may("goal", "目标").on("add|edit"), may("parent", "上一层任务").on("add"), may("note", "说明").on("add|edit"), need("task", "哪个任务", "").on("edit"), may("done", "完成 / 打卡").on("edit"), may("amount", "进度").on("edit")];
-const F_WRITE_JOB: &[Field] = &[need(ACTION, "做什么", ""), need("company", "公司", "").on("add"), may("company", "新公司").on("edit"), may("position", "岗位").on("add|edit"), may("status", "走到哪一步").on("add|edit"), may("day", "日期").on("add|edit"), may("channel", "渠道").on("add|edit"), may("location", "城市").on("add|edit"), may("note", "备注").on("add|edit"), may("new_note", "替换备注").on("edit"), need("job", "哪一条投递", "").on("edit")];
+const F_WRITE_JOB: &[Field] = &[need(ACTION, "做什么", ""), need("company", "公司", "").on("add"), may("company", "新公司").on("edit"), may("position", "岗位").on("add|edit"), may("status", "走到哪一步").on("add|edit"), may("day", "日期").on("add|edit"), may("channel", "渠道").on("add|edit"), may("location", "城市").on("add|edit"), may("note", "备注").on("add|edit"), may("new_note", "替换备注").on("edit"), may("link","链接"), may("undo","撤掉步骤").on("edit"), may("follow_up","跟进").on("edit"), need("id|job", "哪一条投递", "").on("edit")];
 const F_WRITE_WORK: &[Field] = &[need(ACTION, "做什么", ""), need("kind", "书还是影视", "").on("add|edit"), need("title", "名称", "").on("add|edit"), may("new_title", "新名称").on("edit"), may("status", "想 / 在 / 完").on("add|edit"), may("rating", "星").on("add|edit"), may("year", "年份").on("add|edit"), may("creator", "作者 / 导演").on("add|edit"), may("country", "国家").on("add|edit"), may("type", "类型").on("add|edit")];
-const F_FINISH_LESSON: &[Field] = &[may("course", "课程"), may("lesson", "哪一节")];
-const F_WRITE_TRIP: &[Field] = &[need(ACTION, "做什么", ""), need("name", "去哪、几天", "").on("add"), may("name", "新名称").on("edit"), may("depart_on", "出发日期").on("add|edit"), may("template", "模板").on("add"), need("add|pack|name|depart_on", "改什么", "").on("edit"), may("trip", "哪次出行").on("edit")];
-const F_WRITE_NOTE: &[Field] = &[need(ACTION, "做什么", ""), need("content", "内容", "").on("add"), need("find", "哪条笔记", "").on("edit"), need("content|new", "改成什么", "").on("edit"), may("old", "原文").on("edit")];
-const F_WRITE_ARTICLE: &[Field] = &[need(ACTION, "做什么", ""), need("content", "全文", "").on("add"), need("id|find", "哪篇", "").on("edit"), need("content|new|append", "改什么", "").on("edit"), may("old", "原文").on("edit"), may("after", "接在哪段后").on("edit")];
+const F_FINISH_LESSON: &[Field] = &[may("id","编号"), may("status","状态"), may("note","备注"), may("course", "课程"), may("lesson", "哪一节")];
+const F_WRITE_TRIP: &[Field] = &[need(ACTION, "做什么", ""), need("name", "去哪、几天", "").on("add"), may("name", "新名称").on("edit"), may("depart_on", "出发日期").on("add|edit"), may("template", "模板").on("add"), may("id","编号").on("edit"), may("note","备注").on("add"), need("add|pack|unpack|remove|note|name|depart_on", "改什么", "").on("edit"), may("trip", "哪次出行").on("edit")];
+const F_WRITE_NOTE: &[Field] = &[need(ACTION, "做什么", ""), need("content", "内容", "").on("add"), may("pinned","置顶").on("add"), need("id|find", "哪条笔记", "").on("edit"), need("content|new|pinned", "改成什么", "").on("edit"), may("old", "原文").on("edit")];
+const F_WRITE_ARTICLE: &[Field] = &[need(ACTION, "做什么", ""), need("content", "全文", "").on("add"), need("id|find", "哪篇", "").on("edit"), may("pinned","置顶").on("add"), may("archived","归档").on("add"), need("content|new|append|pinned|archived|restore", "改什么", "").on("edit"), may("old", "原文").on("edit"), may("after", "接在哪段后").on("edit")];
 const F_WRITE_BOOKMARK: &[Field] = &[need(ACTION, "做什么", "")];
-const F_WRITE_DAY: &[Field] = &[need(ACTION, "做什么", "")];
-const F_WRITE_ITEM: &[Field] = &[need(ACTION, "做什么", "")];
+const F_WRITE_DAY: &[Field] = &[need(ACTION,"做什么",""), need("name","名称","").on("add"), need("date","日期","").on("add"), need("id|find","哪个日子","").on("edit"), may("name","新名称").on("edit"), may("date","新日期").on("edit"), may("kind","类型"), may("repeat","重复"), may("remind","提醒"), may("note","备注"), may("pinned","置顶"), may("ideas","点子"), may("gifts","礼物"), may("add_idea","追加点子"), may("add_gift","追加礼物")];
+const F_WRITE_ITEM: &[Field] = &[need(ACTION,"做什么",""), need("module","模块名",""), need("id|find","哪一条","").on("edit"), may("object","对象"), may("name","名称"), may("fields","字段"), may("course","课程"), may("title","标题"), may("code","编号"), may("kind","类型"), may("status","状态"), may("finished_month","完成月份"), may("note","备注")];
 const F_DELETE: &[Field] = &[need("kind", "删哪一种", "")];
 const F_REVIEW: &[Field] = &[need("items", "问了什么", ""), may("form", "形式"), may("result", "结果"), may("feedback", "反馈"), may("thoughts", "自己的判断")];
 const F_TRASH: &[Field] = &[need("items", "移哪些", "")];
@@ -488,7 +488,7 @@ pub const SPECS: &[Spec] = &[
     spec("pomelo_write_task", "新 / 改任务", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, "pomelo_write_task")).gate("一步一步").fields(F_WRITE_TASK).selector(ACTION),
     spec("pomelo_write_job", "新 / 改投递", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, "pomelo_write_job")).gate("投石问路").fields(F_WRITE_JOB).selector(ACTION),
     spec("pomelo_write_work", "新 / 改书影", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, "pomelo_write_work")).gate("摸鱼读读 · 好奇看看").fields(F_WRITE_WORK).selector(ACTION),
-    spec(act::FINISH_LESSON, "画完一节", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::FINISH_LESSON)).gate("随意画画").fields(F_FINISH_LESSON),
+    spec(act::FINISH_LESSON, "更新画画课节", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::FINISH_LESSON)).gate("随意画画").fields(F_FINISH_LESSON),
     spec("pomelo_write_trip", "新 / 改出行", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, "pomelo_write_trip")).gate("出门走走").fields(F_WRITE_TRIP).selector(ACTION),
     spec("pomelo_write_note", "记 / 改笔记", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, "pomelo_write_note")).gate("念念不忘").fields(F_WRITE_NOTE).selector(ACTION),
     spec("pomelo_write_article", "写 / 改文章", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, "pomelo_write_article")).gate("见字如面").fields(F_WRITE_ARTICLE).selector(ACTION),
@@ -586,7 +586,7 @@ fn present(v: &Value) -> bool {
 /// The internal write operation supplies the action, including for calls under a legacy name.
 pub fn unsupported_act(tool: &str, args: &Value) -> Result<(), String> {
     let Some(s) = spec_of(current(tool)).filter(|s| s.handler == Handler::Act) else { return Ok(()) };
-    let picked = renamed(tool).map_or("", |r| r.with.1);
+    let picked = renamed(tool).map_or_else(|| args[ACTION].as_str().unwrap_or("").trim(), |r| r.with.1);
     let unsupported: Vec<&str> = args.as_object().into_iter().flatten().filter(|(k, v)| {
         present(v) && k.as_str() != "replace" && !s.fields.iter().any(|f| (f.when.is_empty() || f.when.split('|').any(|w| w == picked)) && f.name.split('|').any(|name| name == k.as_str()))
     }).map(|(k, _)| k.as_str()).collect();
@@ -709,6 +709,10 @@ pub fn card_name(name: &str) -> &str {
 
 /// Resolve the model-facing write selector back to the stored operation.
 pub fn write_operation<'a>(name: &'a str, arguments: &str) -> Option<&'a str> {
+    if matches!(name, act::days::TOOL | act::made::TOOL) {
+        let args: Value = serde_json::from_str(arguments).ok()?;
+        return matches!(args[ACTION].as_str(), Some("add" | "edit")).then_some(name);
+    }
     if act::is_act(name) {
         return Some(name);
     }
