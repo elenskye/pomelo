@@ -605,9 +605,9 @@ pub fn missing(name: &str, arguments: &str, can_ask: bool) -> Option<String> {
     let hints: Vec<&str> = left.iter().map(|(_, a)| *a).filter(|a| !a.is_empty()).collect();
     let hint = if hints.is_empty() { String::new() } else { format!("（{}）", hints.join("；")) };
     Some(if can_ask {
-        format!("{MISSING}{labels}。没有调用：我没说的、你拿不准的，先用问我（{}）问我{hint}，不要自己编；问到了再调用一次。", ask::TOOL)
+        format!("{MISSING}{labels}\n这次没有调用\n- 对方没说的、你拿不准的，先用 {} 问清楚{hint}，不要自己编\n- 问到了再调用一次", ask::TOOL)
     } else {
-        format!("{MISSING}{labels}。没有调用：在回复里直接问我{hint}，不要自己编；我答了再调用。")
+        format!("{MISSING}{labels}\n这次没有调用\n- 在回复里直接问对方{hint}，不要自己编\n- 对方答了再调用")
     })
 }
 

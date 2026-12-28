@@ -72,7 +72,7 @@ pub fn prepare(conn: &Connection, args: &Value) -> Result<(Item, String, Vec<Fie
     };
     match name {
         Some(n) => item.name = n.to_string(),
-        None if template.is_none() => return Err("缺：名字。先问我这个子对话叫什么".into()),
+        None if template.is_none() => return Err("缺：名字\n先问清楚这个子对话叫什么".into()),
         None => {}
     }
     if let Some(p) = args["prompt"].as_str().map(str::trim).filter(|p| !p.is_empty()) {

@@ -370,10 +370,10 @@ fn a_call_missing_what_it_needs_is_told_to_ask() {
     assert_eq!(missing(sched, full, true), None);
     let no_time = r#"{"action":"add","name":"下周计划","every":"week","day":7,"at":" ","prompt":"提醒我做下周计划"}"#;
     let told = missing(sched, no_time, true).unwrap();
-    assert!(told.starts_with("缺：几点。") && told.contains(ask::TOOL) && told.contains("不要自己编"), "{told}");
+    assert!(told.starts_with("缺：几点\n") && told.contains(ask::TOOL) && told.contains("不要自己编"), "{told}");
     // no 问我 (a model or a task that can't ask): in the reply
     let told = missing(sched, r#"{"action":"add","every":"day"}"#, false).unwrap();
-    assert!(told.starts_with("缺：名称、几点、到点做什么。") && told.contains("在回复里直接问我") && !told.contains(ask::TOOL), "{told}");
+    assert!(told.starts_with("缺：名称、几点、到点做什么\n") && told.contains("在回复里直接问对方") && !told.contains(ask::TOOL), "{told}");
     // any of a|b will do; reads, unknown tools and bad JSON aren't this check's
     assert_eq!(missing("pomelo_write_entry", r#"{"action":"edit","on":"2026-11-02","amount":30}"#, true), None);
     assert!(missing("pomelo_write_entry", r#"{"action":"edit","amount":30}"#, true).unwrap().starts_with("缺：哪一笔"));
@@ -383,24 +383,24 @@ fn a_call_missing_what_it_needs_is_told_to_ask() {
     // every week / month / year without its day is missing it too (not a failed check)
     for every in ["week", "month", "year"] {
         let told = missing(sched, &format!(r#"{{"action":"add","name":"下周计划","every":"{every}","at":"20:00","prompt":"提醒我"}}"#), true).unwrap();
-        assert!(told.starts_with("缺：哪天。") && told.contains(ask::TOOL), "{told}");
+        assert!(told.starts_with("缺：哪天\n") && told.contains(ask::TOOL), "{told}");
     }
-    assert!(missing(sched, r#"{"action":"add","every":"week"}"#, false).unwrap().starts_with("缺：名称、几点、到点做什么、哪天。"));
+    assert!(missing(sched, r#"{"action":"add","every":"week"}"#, false).unwrap().starts_with("缺：名称、几点、到点做什么、哪天\n"));
     assert_eq!(missing(sched, r#"{"action":"add","name":"喝水","every":"day","at":"08:00","prompt":"提醒我喝水"}"#, true), None);
     // a merged tool: what it does first, then only what that action needs (each action's own list)
-    assert!(missing(sched, "{}", true).unwrap().starts_with("缺：做什么。"));
+    assert!(missing(sched, "{}", true).unwrap().starts_with("缺：做什么\n"));
     assert_eq!(missing(sched, r#"{"action":"list"}"#, true), None);
-    assert!(missing(sched, r#"{"action":"edit"}"#, true).unwrap().starts_with("缺：哪个定时任务。"));
-    assert!(missing(sched, r#"{"action":"delete"}"#, true).unwrap().starts_with("缺：哪个定时任务。"));
+    assert!(missing(sched, r#"{"action":"edit"}"#, true).unwrap().starts_with("缺：哪个定时任务\n"));
+    assert!(missing(sched, r#"{"action":"delete"}"#, true).unwrap().starts_with("缺：哪个定时任务\n"));
     assert_eq!(missing(sched, r#"{"action":"edit","id":3,"enabled":false}"#, true), None);
     let memo = super::super::memory::TOOL;
-    for (args, first) in [(r#"{"action":"add","content":"x"}"#, "缺：哪个组。"), (r#"{"action":"edit"}"#, "缺：哪一条。"), (r#"{"action":"merge","content":"x"}"#, "缺：哪几条。"), (r#"{"action":"move","id":1}"#, "缺：常驻还是档案。"), (r#"{"action":"delete"}"#, "缺：哪一条。")] {
+    for (args, first) in [(r#"{"action":"add","content":"x"}"#, "缺：哪个组\n"), (r#"{"action":"edit"}"#, "缺：哪一条\n"), (r#"{"action":"merge","content":"x"}"#, "缺：哪几条\n"), (r#"{"action":"move","id":1}"#, "缺：常驻还是档案\n"), (r#"{"action":"delete"}"#, "缺：哪一条\n")] {
         assert!(missing(memo, args, true).unwrap().starts_with(first), "{args}");
     }
     for args in [r#"{"action":"find","query":"x"}"#, r#"{"action":"tidy"}"#, r#"{"action":"edit","id":2}"#] {
         assert_eq!(missing(memo, args, true), None, "{args}");
     }
-    assert!(missing(skills::qbank::TOOL, r#"{"count":3}"#, true).unwrap().starts_with("缺：哪类题。"));
+    assert!(missing(skills::qbank::TOOL, r#"{"count":3}"#, true).unwrap().starts_with("缺：哪类题\n"));
     assert_eq!(missing(skills::qbank::TOOL, r#"{"category":"job"}"#, true), None);
     // 开子对话: a template's name will do for its name
     assert_eq!(missing(act::side::TOOL, r#"{"template":"雅思考官"}"#, true), None);

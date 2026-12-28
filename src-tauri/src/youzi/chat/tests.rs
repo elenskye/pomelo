@@ -2088,7 +2088,7 @@ fn merged_tools_run_each_action_and_take_old_names() {
     }
     // what the model was told: an old name's call ran as today's; the missing day of a week asked for; film is off
     let told: Vec<String> = h.requests[1].0.iter().filter(|m| m.role == "tool").map(|m| m.content.clone()).collect();
-    assert!(told[8].starts_with("缺：常驻还是档案。") && told[13].starts_with("缺：哪天。") && told[15].contains("kind 这次只能是 book"), "{told:?}");
+    assert!(told[8].starts_with("缺：常驻还是档案\n") && told[13].starts_with("缺：哪天\n") && told[15].contains("kind 这次只能是 book"), "{told:?}");
     // the assistant message carries today's names (the next round's tools match them)
     assert!(h.requests[1].0.iter().flat_map(|m| &m.tool_calls).all(|c| [memory::TOOL, own::SCHEDULE, skills::WORKS_TOOL].contains(&c.name.as_str())));
 }

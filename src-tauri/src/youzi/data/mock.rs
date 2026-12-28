@@ -131,7 +131,7 @@ pub fn mock_answer(messages: &[Msg]) -> String {
         return format!("{out}这是开发版的**模拟回答**：{}。", did.join("；"));
     }
     if let Some(m) = results.iter().find_map(|r| r.strip_prefix(super::super::tools::MISSING)) {
-        return format!("{out}这是开发版的**模拟回答**：还差{}，你说一下？", m.split('。').next().unwrap_or(""));
+        return format!("{out}这是开发版的**模拟回答**：还差{}，你说一下？", m.split(['。', '\n']).next().unwrap_or(""));
     }
     // the file toolboxes: written at the reply's end, or held for a click
     if let Some(r) = results.iter().find(|r| r.contains("改好了：") || r.contains("新建好了：")) {

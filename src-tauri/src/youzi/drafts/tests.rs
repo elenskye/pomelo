@@ -410,12 +410,6 @@ fn a_card_is_written_once_and_cancel_wins_during_the_replay() {
     };
     let state = |run: i64| work::edit_of(&c, run).unwrap().unwrap().state;
     let place = Place::test(&dir);
-    let made = |bytes: &[u8]| {
-        let scratch = Scratch(crate::db::tests::temp_dir("drafts-made").to_path_buf());
-        std::fs::create_dir_all(&scratch.0).unwrap();
-        std::fs::write(scratch.0.join("made"), bytes).unwrap();
-        Made { path: scratch.0.join("made"), _dir: scratch }
-    };
 
     // a second 写入 while the first replays: refused
     let job = card("一");
@@ -513,9 +507,11 @@ fn a_file_only_half_written_when_quitting_is_not_taken_for_written() {
     assert_eq!(state(job.run_id), "written");
 }
 
-/// A replay's result with these bytes.
+/// A replay's result with these bytes, in a folder of its own (tests run side by side and each drops its folder).
 fn made(bytes: &[u8]) -> Made {
-    let scratch = Scratch(crate::db::tests::temp_dir("drafts-made").to_path_buf());
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let scratch = Scratch(crate::db::tests::temp_dir(&format!("drafts-made-{n}")).to_path_buf());
     std::fs::create_dir_all(&scratch.0).unwrap();
     std::fs::write(scratch.0.join("made"), bytes).unwrap();
     Made { path: scratch.0.join("made"), _dir: scratch }

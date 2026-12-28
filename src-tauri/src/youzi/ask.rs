@@ -251,7 +251,7 @@ pub fn mock_call() -> super::provider::ToolCall {
 
 /// The mock model asking for what a tool said is missing (`缺：几点…`): a fill-in question.
 pub fn mock_fill(missing: &str) -> super::provider::ToolCall {
-    let what = missing.trim_start_matches(super::tools::MISSING).split('。').next().unwrap_or("").to_string();
+    let what = missing.trim_start_matches(super::tools::MISSING).split(['。', '\n']).next().unwrap_or("").to_string();
     let arguments = json!({ "questions": [{ "question": format!("模拟：{what}？"), "kind": "fill" }] }).to_string();
     super::provider::ToolCall { id: "ask2".into(), name: TOOL.into(), arguments }
 }

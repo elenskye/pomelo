@@ -65,7 +65,7 @@ fn library(conn: &Connection, named: Option<&str>) -> Result<(i64, String), Stri
     match (named.map(str::trim).filter(|n| !n.is_empty()), all.as_slice()) {
         (_, []) => Err("还没有知识库：请用户先在「柚子 → 知识库」建一个库".into()),
         (None, [one]) => Ok((one.id, one.name.clone())),
-        (None, _) => Err(format!("缺：加到哪个库（现有：{}）。先问我，不要自己挑", names())),
+        (None, _) => Err(format!("缺：加到哪个库（现有：{}）\n先问清楚，不要自己挑", names())),
         (Some(n), _) => all.iter().find(|l| l.name == n).or_else(|| all.iter().find(|l| norm(&l.name) == norm(n))).map(|l| (l.id, l.name.clone())).ok_or_else(|| format!("没有叫「{n}」的库，现有：{}", names())),
     }
 }
@@ -95,7 +95,7 @@ pub fn prepare(conn: &Connection, args: &Value, data_root: &Path, page: Option<P
             let lines = vec![line("网页", title.clone()), line("网址", p.url.clone())];
             (Item { library: id, folder: None, page: Some(p) }, title, lines)
         }
-        (None, None) => return Err("缺：文件夹或网页。先问我要加哪个，不要编".into()),
+        (None, None) => return Err("缺：文件夹或网页\n先问清楚要加哪个，不要编".into()),
     };
     drop(tx);
     Ok((item, title, [vec![line("库", name)], what].concat()))
