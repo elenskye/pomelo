@@ -130,6 +130,20 @@ fn bookmarks_in_a_tree_found_and_read() {
 }
 
 #[test]
+fn lines_say_their_records_where_a_write_may_follow() {
+    let c = memory_db();
+    let ids = crate::modules::bookmarks::tests::seed(&c);
+    seed_jobs(&c);
+    let run = |tool: &str, args: Value, tags: Tags| super::run_as(&c, &all(), tool, &args.to_string(), TODAY, 4000, tags).text;
+    let tree = run("pomelo_bookmarks", json!({ "view": "tree" }), Tags::Muse);
+    // under its folder still, and the folder says its own
+    assert!(tree.contains(&format!("\n    - 〔bookmark {}〕Gmail：", ids["Gmail"])) && tree.contains("〕文件夹「工作」"), "{tree}");
+    let jobs = json!({ "view": "list" });
+    assert!(run("pomelo_jobs", jobs.clone(), Tags::All).contains("- 〔job "));
+    assert!(!run("pomelo_jobs", jobs.clone(), Tags::Muse).contains('〔') && !run("pomelo_jobs", jobs, Tags::None).contains('〔'));
+}
+
+#[test]
 fn cloud_settings_default_to_finance_assets_local_only() {
     let p = crate::youzi::store::tests::memory_db();
     let made = [Made { key: "list/3".into(), name: "游戏".into(), template: Template::List }, Made { key: "progress/4".into(), name: "日语".into(), template: Template::Progress }];
