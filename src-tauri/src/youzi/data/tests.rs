@@ -704,7 +704,7 @@ fn a_question_keeps_its_page_and_the_model_gets_what_it_may() {
     assert!(r.prompt.starts_with("这条投递该怎么跟进\n\n【我正在看的页面】\n页面：投石问路 · 投递\n打开的投递："), "{}", r.prompt);
     let mut only = b.request.clone();
     only.with_page(|_| false);
-    assert_eq!(only.prompt, "这条投递该怎么跟进\n\n【我正在看的页面】\n页面：投石问路 · 投递（这一页的内容这次不能给你，只说在哪一页；别替用户查这个模块）");
+    assert_eq!(only.prompt, "这条投递该怎么跟进\n\n【我正在看的页面】\n页面：投石问路 · 投递（这一页的内容这次不能给你，只说在哪一页；别替 Elen 查这个模块）");
     let shown = crate::youzi::chat::path(&p, b.session_id).unwrap();
     assert_eq!(shown[0].page.as_ref().map(|x| x.label.as_str()), Some("投递：甲公司 · 产品经理"));
     assert!(shown[1].queries.is_empty()); // the page isn't a lookup

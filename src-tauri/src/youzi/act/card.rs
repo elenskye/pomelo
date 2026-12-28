@@ -110,7 +110,7 @@ pub fn find_ref(conn: &Connection, runs: &[i64], this: i64, r: &str) -> Result<(
     match state.as_deref() {
         None => return Err(format!("这个对话里没有编号 {r} 的卡片")),
         Some("pending") => {}
-        Some(_) => return Err(format!("编号 {r} 那张卡片用户已经确认或取消了，不能再改：要改就不写 replace，新提议一条")),
+        Some(_) => return Err(format!("编号 {r} 那张卡片 Elen 已经确认或取消了，不能再改：要改就不写 replace，新提议一条")),
     }
     let tool: String = conn.query_row("SELECT tool FROM card_items WHERE run_id = ?1 AND position = ?2", params![run, n - 1], |x| x.get(0)).optional().map_err(err)?.ok_or_else(|| format!("卡片里没有编号 {r} 这一条"))?;
     // an item kept under a tool's old name is that tool's (tools/mod.rs `LEGACY`)
@@ -162,10 +162,10 @@ pub fn fates(conn: &Connection, result: &str) -> Result<Vec<(String, Fate)>, Str
 /// The same for the model ("" while all of them wait): the 编号 only where the items fared differently.
 pub fn told(fates: &[(String, Fate)]) -> String {
     let said = |f: Fate| match f {
-        Fate::Waiting => "用户还没点确认",
-        Fate::Written => "用户点了确认，当时写进去了",
-        Fate::Unticked => "用户确认卡片时没勾，没写",
-        Fate::Cancelled => "用户取消了卡片，没写",
+        Fate::Waiting => "Elen 还没点确认",
+        Fate::Written => "Elen 点了确认，当时写进去了",
+        Fate::Unticked => "Elen 确认卡片时没勾，没写",
+        Fate::Cancelled => "Elen 取消了卡片，没写",
         Fate::Replaced => "被你后来重新提议的换掉了，这一版没写",
     };
     let of = |f: Fate| fates.iter().filter(|x| x.1 == f).map(|x| x.0.as_str()).collect::<Vec<_>>();

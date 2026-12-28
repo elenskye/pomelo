@@ -189,7 +189,7 @@ pub fn answer(result: Result<(usize, String, Vec<Field>), String>, run_id: i64, 
             label: format!("{LABEL} · {title}"),
             state: "ok",
             text: format!(
-                "已{}确认卡片（第 {n} 条，编号 {}），等用户确认：{LABEL} · {title}（{}）。告诉用户已经放进卡片、可以在卡片上改了再开，不要说已经开好。",
+                "已{}确认卡片（第 {n} 条，编号 {}），等 Elen 确认：{LABEL} · {title}（{}）。告诉 Elen 已经放进卡片、可以在卡片上改了再开，不要说已经开好。",
                 if replaced { "换掉" } else { "放进" },
                 super::card::reference(run_id, n as i64 - 1),
                 fields.iter().map(super::card::field_text).collect::<Vec<_>>().join("；")

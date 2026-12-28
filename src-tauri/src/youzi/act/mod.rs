@@ -395,9 +395,9 @@ pub fn answer(tool: &str, result: Result<(&str, usize, &Proposal), String>, repl
             let place = if replaced { format!("已把卡片里编号 {r} 那一条换成") } else { format!("已放进确认卡片（第 {n} 条，编号 {r}）") };
             let text = match p.choices.as_slice() {
                 // the card's own lines, so the reply says what will really be written
-                [one] => format!("{place}，等用户确认：{} · {}（{}）{note}", p.label, one.title, one.fields.iter().map(card::field_text).collect::<Vec<_>>().join("；")),
+                [one] => format!("{place}，等 Elen 确认：{} · {}（{}）{note}", p.label, one.title, one.fields.iter().map(card::field_text).collect::<Vec<_>>().join("；")),
                 many => format!(
-                    "{place}，等用户在卡片里选是哪一条再确认：找到 {} 条可能是的{}：{}{note}",
+                    "{place}，等 Elen 在卡片里选是哪一条再确认：找到 {} 条可能是的{}：{}{note}",
                     many.len() + p.more,
                     if p.more > 0 { format!("，列了最相关的 {} 条", many.len()) } else { String::new() },
                     many.iter().map(|c| c.title.as_str()).collect::<Vec<_>>().join("；")

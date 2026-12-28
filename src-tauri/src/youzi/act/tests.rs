@@ -264,7 +264,7 @@ fn an_edit_with_several_fits_waits_for_a_pick() {
     let one = st.with_db(|c| propose(c, EDIT_ENTRY, r#"{"find": "午饭", "on": "x", "amount": 50}"#, "昨天的午饭改成 50", &today)).unwrap();
     assert_eq!(one.choices.len(), 1);
     let none = st.with_db(|c| propose(c, EDIT_ENTRY, r#"{"find": "晚饭", "amount": 50}"#, "晚饭改成 50", &today)).unwrap_err();
-    assert!(none.contains("请问用户"), "{none}");
+    assert!(none.contains("请问 Elen"), "{none}");
 }
 
 #[test]

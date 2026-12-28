@@ -103,12 +103,12 @@ fn proposals_go_again_with_what_became_of_them() {
     let told = sent(&[data::FIN_FLOW]);
     assert_eq!(told.len(), 3, "{told:?}");
     assert!(told[0].starts_with("已放进确认卡片") && told[0].ends_with("后来：被你后来重新提议的换掉了，这一版没写。"), "{}", told[0]);
-    assert!(told[1].ends_with("后来：用户确认卡片时没勾，没写。"), "{}", told[1]);
-    assert!(told[2].starts_with("已把卡片里编号") && told[2].ends_with("后来：用户点了确认，当时写进去了。"), "{}", told[2]);
+    assert!(told[1].ends_with("后来：Elen 确认卡片时没勾，没写。"), "{}", told[1]);
+    assert!(told[2].starts_with("已把卡片里编号") && told[2].ends_with("后来：Elen 点了确认，当时写进去了。"), "{}", told[2]);
     assert_eq!(sent(&[data::FIN_ASSETS]), Vec::<String>::new());
     // one result with several items: each by its 编号
     use act::card::{told as say, Fate};
-    assert_eq!(say(&[("1-1".into(), Fate::Unticked), ("1-2".into(), Fate::Written), ("1-3".into(), Fate::Written)]), "后来：编号 1-2、1-3 用户点了确认，当时写进去了；编号 1-1 用户确认卡片时没勾，没写。");
+    assert_eq!(say(&[("1-1".into(), Fate::Unticked), ("1-2".into(), Fate::Written), ("1-3".into(), Fate::Written)]), "后来：编号 1-2、1-3 Elen 点了确认，当时写进去了；编号 1-1 Elen 确认卡片时没勾，没写。");
     assert_eq!(say(&[("1-1".into(), Fate::Waiting)]), "");
 }
 
@@ -1679,7 +1679,7 @@ fn writing_is_proposed_into_a_card_and_refused_for_the_cloud() {
     assert_eq!((t["title"].as_str(), t["dueDate"].as_str()), (Some("交开题报告"), Some("2026-10-23")));
     // an edit nothing fits: told to ask
     ask(&mut h, "把晚饭改成 40").unwrap();
-    assert!(h.content.contains("没找到") && h.content.contains("请问用户"), "{}", h.content);
+    assert!(h.content.contains("没找到") && h.content.contains("请问 Elen"), "{}", h.content);
 
     let cloud = data::Access { cloud: true, cloud_allowed: vec!["todo".into()], ..data::Access::default() };
     let mut h = TestHost::new(crate::db::tests::memory_db(), cloud);

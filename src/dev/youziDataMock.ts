@@ -434,7 +434,7 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       const currency = rawCurrency && (({ 人民币: "CNY", RMB: "CNY", 新币: "SGD", 新加坡元: "SGD", 港币: "HKD", 港元: "HKD", 美元: "USD", 美金: "USD", 日元: "JPY", 日币: "JPY", 円: "JPY", YEN: "JPY" } as Record<string, string>)[rawCurrency.toUpperCase()] ?? rawCurrency.toUpperCase());
       if (currency && !["CNY", "SGD", "HKD", "USD", "JPY"].includes(currency)) throw "币种 currency 不正确，请选 CNY/SGD/HKD/USD/JPY";
       if (!amount && !kind && !day && note === undefined && !flow && !currency) throw "没说要改成什么（金额、分类、日期、备注、方向或币种）";
-      if (!find && was === null && !on) throw "没说是哪一笔：请问用户（哪天的、备注是什么、多少钱）";
+      if (!find && was === null && !on) throw "没说是哪一笔：请问 Elen（哪天的、备注是什么、多少钱）";
       const search = (from: string, to: string) => {
         let found = ipc.fin.entries.filter((e) => e.day >= from && e.day <= to && (was === null || e.amount === was));
         if (find) found = pFit(found, (e) => `${e.note ?? ""} ${pKindName(e.kindId) ?? ""}`, find);
@@ -442,7 +442,7 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       };
       let found = on ? search(on, on) : search(addDays(today, -30), today);
       if (!found.length && !on) found = search("0001-01-01", addDays(today, -31));
-      if (!found.length) throw `没找到「${[on, find].filter(Boolean).join("、")}」这笔收支：请问用户是哪一笔`;
+      if (!found.length) throw `没找到「${[on, find].filter(Boolean).join("、")}」这笔收支：请问 Elen 是哪一笔`;
       return pSome(found.map((e) => {
         const next = flow ?? e.flow;
         const kindId = kind ? pPick(kind, pFinKinds(next)) : e.kindId;
@@ -459,7 +459,7 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       const day = pDates(a, ["day"], q)[0] ?? today;
       const open = ipc.fin.accounts.filter((x) => !x.closed);
       const found = pFit(open, (x) => x.name, name);
-      if (!found.length) throw `没有叫「${name}」的账户（只找未关闭的，有：${pNames(open.map((x) => x.name))}）：请问用户是哪个`;
+      if (!found.length) throw `没有叫「${name}」的账户（只找未关闭的，有：${pNames(open.map((x) => x.name))}）：请问 Elen 是哪个`;
       return pSome(found.map((x) => ({ op: "set_balance", account: x.id, day, amount })));
     }
     case "pomelo_add_task": {
@@ -470,7 +470,7 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       const parent = pStr(a, "parent");
       if (parent) {
         const ps = pFit(pOpenTasks(), (t) => t.title, parent);
-        if (!ps.length) throw `没找到叫「${parent}」的任务（只找没完成的）：请问用户要加在哪个任务下面`;
+        if (!ps.length) throw `没找到叫「${parent}」的任务（只找没完成的）：请问 Elen 要加在哪个任务下面`;
         return pSome(ps.map((p) => ({ op: "add_task", patch: { ...base, parentId: p.id } })));
       }
       const goals = ipc.tGoals.filter((g) => g.status === "active");
@@ -501,7 +501,7 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       if (!done && !amount && !edits) throw "没说要做什么（完成、打卡、记进度、改标题、说明、日期或分组）";
       let found = pFit(pOpenTasks(), (t) => t.title, name);
       if (!found.length && !done && !amount) found = pFit(ipc.tTasks.filter((t) => t.done).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id), (t) => t.title, name);
-      if (!found.length) throw `没找到叫「${name}」的任务：请问用户是哪一个`;
+      if (!found.length) throw `没找到叫「${name}」的任务：请问 Elen 是哪一个`;
       return pSome(found.map((t) => ({ op: "edit_task", id: t.id, patch: edits ? patch : null, done: done && !amount, log: amount })));
     }
     case "pomelo_add_job": {
@@ -548,7 +548,7 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       if (status && !step) throw `没有「${status}」这个状态（有：${pNames(sts.map((s) => s.name))}）`;
       const day = pDates(a, ["day"], q)[0] ?? today;
       const found = pFit(ipc.jb.jobs, (j) => `${j.company} ${j.position ?? ""}`, name);
-      if (!found.length) throw `没找到「${name}」的投递：请问用户是哪一个`;
+      if (!found.length) throw `没找到「${name}」的投递：请问 Elen 是哪一个`;
       return pSome(
         found.map((j) => {
           const patch: Record<string, unknown> = { ...base };
@@ -589,7 +589,7 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       const patch = { ...(newTitle ? { title: newTitle } : {}), ...(creator ? { [module === "books" ? "author" : "director"]: creator } : {}), ...(country ? { country } : {}), ...(kindId ? { kindId } : {}), ...(status ? { status } : {}), ...(typeof a.rating === "number" && a.rating >= 1 && a.rating <= 5 ? { rating: a.rating } : {}), ...(/^\d{4}$/.test(String(a.year ?? "")) ? { finishedYear: a.year } : {}) };
       if (!Object.keys(patch).length) throw "没说要改什么（名称、作者或导演、国家、类型、状态、星级、年份）";
       const found = pFit(pWorks(module), (w) => w.title, title);
-      if (!found.length) throw `${module === "books" ? "摸鱼读读" : "好奇看看"}里没有「${title}」：要新加就用 pomelo_write_work（action=add），不确定就问用户`;
+      if (!found.length) throw `${module === "books" ? "摸鱼读读" : "好奇看看"}里没有「${title}」：要新加就用 pomelo_write_work（action=add），不确定就问 Elen`;
       return pSome(found.map((w) => ({ op: "edit_work", module, id: w.id, patch })));
     }
     case "pomelo_finish_lesson": {
@@ -608,7 +608,7 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
         }
         ops.push(...picked.map((l) => ({ op: "edit_lesson", id: l.id, patch: { status: "done" } })));
       }
-      if (!ops.length) throw `只找未完成课节，没找到「${[course, lesson].filter(Boolean).join(" ")}」：请问用户是哪一节`;
+      if (!ops.length) throw `只找未完成课节，没找到「${[course, lesson].filter(Boolean).join(" ")}」：请问 Elen 是哪一节`;
       return pSome(ops);
     }
     case "pomelo_add_trip": {
@@ -629,7 +629,7 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       const name = pStr(a, "trip");
       const ahead = trips.filter((t) => !t.departOn || t.departOn >= today);
       const found = name ? pFit(trips, (t) => t.name, name) : ahead.length ? ahead : trips.slice(0, 1);
-      if (!found.length) throw "没找到这次出行：请问用户是哪一次";
+      if (!found.length) throw "没找到这次出行：请问 Elen 是哪一次";
       const plan: PPlan = { ops: [], more: 0, note: null };
       const missing: string[] = [];
       for (const t of found) {
@@ -671,7 +671,7 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
         const text = content ?? n.content.replace(old!, next);
         return text !== n.content ? [{ op: "edit_note", id: n.id, patch: { content: text } }] : [];
       });
-      if (!ops.length) throw `没找到要改的笔记（含「${find}」${old ? `、写着「${old}」` : ""}）：请问用户是哪一条`;
+      if (!ops.length) throw `没找到要改的笔记（含「${find}」${old ? `、写着「${old}」` : ""}）：请问 Elen 是哪一条`;
       return pSome(ops);
     }
   }

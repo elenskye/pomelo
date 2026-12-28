@@ -494,7 +494,7 @@ pub fn continues(name: &str, args: &Value) -> bool {
     known().continues(name, args)
 }
 /// `folder`'s description.
-pub const FOLDER: &str = "用户指定的完整文件夹路径，默认桌面";
+pub const FOLDER: &str = "Elen 指定的完整文件夹路径，默认桌面";
 
 /// The ledger and the name Pomelo calls the engine with (`Who`): the real app into the shared ledger as 「Pomelo」;
 /// mock mode into its own data folder (`LEDGERS`), never the shared one: the engine keeps a long recording's transcript
@@ -601,7 +601,7 @@ pub fn adjust(name: &str, mut args: Value, cloud: bool, room: usize, real: bool)
             return Err("开发版借不了 PowerPoint 或 Keynote".into());
         }
         if BORROWS.contains(&name) && name.starts_with("word_") {
-            return Err("开发版借不了这台 Mac 的 Word：用 word_read 读（页数、目录页码请用户在 Word 里看）。".into());
+            return Err("开发版借不了这台 Mac 的 Word：用 word_read 读（页数、目录页码请 Elen 在 Word 里看）。".into());
         }
         if BORROWS.contains(&name) {
             return Err("开发版借不了这台 Mac 的 Excel：用 excel_read 读文件里存的值。".into());

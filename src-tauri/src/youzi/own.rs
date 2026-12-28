@@ -162,7 +162,7 @@ pub fn run_schedule(st: &AppState, arguments: &str) -> Answer {
             match made {
                 Ok((s, p)) => done(
                     format!("新建定时任务「{}」· {}", s.name, s.rule.text()),
-                    format!("已新建定时任务（编号 {}）：{} · {} · 预设 {p} · 提示词：{}。回复下面有一行，用户点了能看到它，⌘Z 能撤销。", s.id, s.name, s.rule.text(), s.prompt),
+                    format!("已新建定时任务（编号 {}）：{} · {} · 预设 {p} · 提示词：{}。回复下面有一行，Elen 点了能看到它，⌘Z 能撤销。", s.id, s.name, s.rule.text(), s.prompt),
                     rec(s.id, &s.name),
                 ),
                 Err(e) => Answer::failed("定时任务 · 没建成", format!("没建成：{e}")),
@@ -313,7 +313,7 @@ fn plan_open(access: &Access, arguments: &str, search: impl FnOnce(&str) -> Vec<
     let a: Value = serde_json::from_str(arguments).unwrap_or_default();
     let Some(path) = text(&a, "page").map(|p| p.trim_matches('/').to_string()) else { return no("打开 · 没写哪里", "要写 page（打开哪里）。".into()) };
     if module_of(&path) == "vault" {
-        return no("打开 · 芝麻开门", "芝麻开门不能由柚子打开，请用户自己点。".into());
+        return no("打开 · 芝麻开门", "芝麻开门不能由柚子打开，请 Elen 自己点。".into());
     }
     let Some((path, name)) = pages(access).into_iter().find(|(p, _)| *p == path) else {
         return no("打开 · 没有这一页", format!("没有「{path}」这一页（或在模块坞里隐藏了）。能打开的照 page 的列表写。"));

@@ -167,7 +167,7 @@ fn edit_entry(c: &Connection, a: &Value, question: &str, today: &str) -> Result<
         return Err("没说要改成什么（金额、分类、日期、备注、方向或币种）".into());
     }
     if find.is_none() && was.is_none() && on.is_none() {
-        return Err("没说是哪一笔：请问用户（哪天的、备注是什么、多少钱）".into());
+        return Err("没说是哪一笔：请问 Elen（哪天的、备注是什么、多少钱）".into());
     }
     let (outs, ins) = (kind_names(c, finance::OUT_KINDS)?, kind_names(c, finance::IN_KINDS)?);
     let from = on.clone().unwrap_or_else(|| add_days(today, -30));
@@ -192,7 +192,7 @@ fn edit_entry(c: &Connection, a: &Value, question: &str, today: &str) -> Result<
     }
     if found.is_empty() {
         let what = [on.map(|d| d.replace('-', "/")), find, was.map(|w| format!("{} 元", w as f64 / 100.0))].into_iter().flatten().collect::<Vec<_>>().join("、");
-        return Err(format!("没找到「{what}」这笔收支：请问用户是哪一笔"));
+        return Err(format!("没找到「{what}」这笔收支：请问 Elen 是哪一笔"));
     }
     let mut ops = vec![];
     for (id, old_flow, old_kind, _, _) in found {
@@ -235,7 +235,7 @@ fn set_balance(c: &Connection, a: &Value, question: &str, today: &str) -> Result
     let all = joined(open.iter().map(|x| x.name.clone()).collect());
     let found = fit(open, |x| x.name.clone(), &name);
     if found.is_empty() {
-        return Err(format!("没有叫「{name}」的账户（只找未关闭的，有：{all}）：请问用户是哪个"));
+        return Err(format!("没有叫「{name}」的账户（只找未关闭的，有：{all}）：请问 Elen 是哪个"));
     }
     Ok(some(found.into_iter().map(|x| Op::SetBalance { account: x.id, day: day.clone(), amount }).collect()))
 }
@@ -273,7 +273,7 @@ fn add_task(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Pl
     if let Some(p) = text(a, "parent", 100) {
         let parents = fit(tasks(c, false)?, |t| t.1.clone(), &p);
         if parents.is_empty() {
-            return Err(format!("没找到叫「{p}」的任务（只找没完成的）：请问用户要加在哪个任务下面"));
+            return Err(format!("没找到叫「{p}」的任务（只找没完成的）：请问 Elen 要加在哪个任务下面"));
         }
         return Ok(some(parents.into_iter().map(|(id, _)| { let mut patch = base.clone(); patch["parentId"] = json!(id); Op::AddTask { patch } }).collect()));
     }
@@ -331,7 +331,7 @@ fn edit_task(c: &Connection, a: &Value, question: &str, today: &str) -> Result<P
         found = fit(tasks(c, true)?, |t| t.1.clone(), &name);
     }
     if found.is_empty() {
-        return Err(format!("没找到叫「{name}」的{}任务：请问用户是哪一个", if done || amount.is_some() { "未完成" } else { "" }));
+        return Err(format!("没找到叫「{name}」的{}任务：请问 Elen 是哪一个", if done || amount.is_some() { "未完成" } else { "" }));
     }
     Ok(some(found.into_iter().map(|(id, _)| Op::EditTask { id, patch: edits.then(|| patch.clone()), done: done && amount.is_none(), log: amount }).collect()))
 }
@@ -410,7 +410,7 @@ fn edit_job(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Pl
     let day = dates(a, &["day"], question, today).remove(0).unwrap_or_else(|| today.to_string());
     let found = fit(jobs::jobs(c, today)?, |j| format!("{} {}", j.company, j.position.clone().unwrap_or_default()), &name);
     if found.is_empty() {
-        return Err(format!("没找到「{name}」的投递：请问用户是哪一个"));
+        return Err(format!("没找到「{name}」的投递：请问 Elen 是哪一个"));
     }
     let ops = found
         .into_iter()
@@ -528,7 +528,7 @@ fn edit_work(c: &Connection, a: &Value) -> Result<Plan, String> {
     }
     let found = fit(works(c, module)?, |w| w.1.clone(), title.trim_matches(|c| c == '《' || c == '》'));
     if found.is_empty() {
-        return Err(format!("{}里没有「{title}」：要新加就用 pomelo_write_work（action=add），不确定就问用户", if module == "books" { "摸鱼读读" } else { "好奇看看" }));
+        return Err(format!("{}里没有「{title}」：要新加就用 pomelo_write_work（action=add），不确定就问 Elen", if module == "books" { "摸鱼读读" } else { "好奇看看" }));
     }
     Ok(some(found.into_iter().map(|(id, _)| Op::EditWork { module: module.into(), id, patch: patch.clone() }).collect()))
 }
@@ -565,7 +565,7 @@ fn finish_lesson(c: &Connection, a: &Value) -> Result<Plan, String> {
         ops.extend(picked.into_iter().map(|l| Op::EditLesson { id: l.id, patch: json!({ "status": "done" }) }));
     }
     if ops.is_empty() {
-        return Err(format!("只找未完成课节，没找到「{}」：请问用户是哪一节", [course, lesson].into_iter().flatten().collect::<Vec<_>>().join(" ")));
+        return Err(format!("只找未完成课节，没找到「{}」：请问 Elen 是哪一节", [course, lesson].into_iter().flatten().collect::<Vec<_>>().join(" ")));
     }
     Ok(some(ops))
 }
@@ -604,7 +604,7 @@ fn edit_trip(c: &Connection, a: &Value, question: &str, today: &str) -> Result<P
         }
     };
     if found.is_empty() {
-        return Err("没找到这次出行：请问用户是哪一次".into());
+        return Err("没找到这次出行：请问 Elen 是哪一次".into());
     }
     let mut plan = Plan::default();
     let mut missing: Vec<String> = vec![];
@@ -684,7 +684,7 @@ fn edit_note(c: &Connection, a: &Value) -> Result<Plan, String> {
         })
         .collect();
     if ops.is_empty() {
-        return Err(format!("没找到要改的笔记（含「{find}」{}）：请问用户是哪一条", old.map(|o| format!("、写着「{o}」")).unwrap_or_default()));
+        return Err(format!("没找到要改的笔记（含「{find}」{}）：请问 Elen 是哪一条", old.map(|o| format!("、写着「{o}」")).unwrap_or_default()));
     }
     Ok(some(ops))
 }
@@ -760,8 +760,8 @@ fn edit_article(c: &Connection, a: &Value) -> Result<Plan, String> {
     };
     if found.is_empty() {
         return Err(match id {
-            Some(id) => format!("没有编号 {id} 的文章（加密的、废纸篓里的不能改，也可能已经删了）：请问用户是哪一篇"),
-            None => format!("没找到标题或正文含「{}」的文章：请问用户是哪一篇", find.unwrap_or_default()),
+            Some(id) => format!("没有编号 {id} 的文章（加密的、废纸篓里的不能改，也可能已经删了）：请问 Elen 是哪一篇"),
+            None => format!("没找到标题或正文含「{}」的文章：请问 Elen 是哪一篇", find.unwrap_or_default()),
         });
     }
     let mut ops: Vec<(Op, Vec<Field>)> = vec![];

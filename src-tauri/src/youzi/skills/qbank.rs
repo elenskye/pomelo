@@ -160,7 +160,7 @@ async fn rewrite(app: &AppHandle, cards: &[i64], run_id: i64, r: &str, request: 
             module: Some(data::RATER.into()),
             label: format!("{label} · 编号 {}", act::card::reference(run, pos)),
             state: "ok",
-            text: format!("已重写卡片里编号 {} 那道题的答案（等用户确认后才写进 Rater 题库）：「{}」{}（约 {} 秒）\n（{}）\n回答里简单说改了什么、请用户在卡片里确认；不要把答案全文再抄一遍。", act::card::reference(run, pos), after.question, after.answer.chars().take(120).collect::<String>(), rater::seconds(&after.answer), [proposal.advice, proposal.note, format!("用的模型：{}", proposal.model)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("；")),
+            text: format!("已重写卡片里编号 {} 那道题的答案（等 Elen 确认后才写进 Rater 题库）：「{}」{}（约 {} 秒）\n（{}）\n回答里简单说改了什么、请 Elen 在卡片里确认；不要把答案全文再抄一遍。", act::card::reference(run, pos), after.question, after.answer.chars().take(120).collect::<String>(), rater::seconds(&after.answer), [proposal.advice, proposal.note, format!("用的模型：{}", proposal.model)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("；")),
             records: vec![],
         },
         Err(e) => failed(&format!("{label} · 没改成"), format!("没改成：{e}")),
@@ -182,8 +182,8 @@ async fn new_or_polish(app: &AppHandle, run_id: i64, category: &str, label: &str
                 ask.kind = qbank::POLISH.into();
                 ask.question = Some(one.id.clone());
             }
-            [] => return failed(&format!("{label} · 没找到这道题"), format!("{category}里没有含「{words}」的题。请问用户是哪一道，或者不写 question 出新题。")),
-            many => return failed(&format!("{label} · 有几道"), format!("含「{words}」的{category}有 {} 道：{}。请问用户是哪一道。", many.len(), many.iter().take(5).map(|q| format!("「{}」", q.question)).collect::<Vec<_>>().join("、"))),
+            [] => return failed(&format!("{label} · 没找到这道题"), format!("{category}里没有含「{words}」的题。请问 Elen 是哪一道，或者不写 question 出新题。")),
+            many => return failed(&format!("{label} · 有几道"), format!("含「{words}」的{category}有 {} 道：{}。请问 Elen 是哪一道。", many.len(), many.iter().take(5).map(|q| format!("「{}」", q.question)).collect::<Vec<_>>().join("、"))),
         }
     }
     if ask.kind == "简历题" {
@@ -207,8 +207,8 @@ async fn new_or_polish(app: &AppHandle, run_id: i64, category: &str, label: &str
         let found: Vec<&(i64, String)> = jobs.iter().filter(|(_, name)| words_in(name, &words)).collect();
         match found.as_slice() {
             [one] => ask.job = Some(one.0),
-            [] => return failed(&format!("{label} · 没找到岗位"), format!("投石问路里没有含「{words}」的岗位。请问用户是哪个。")),
-            many => return failed(&format!("{label} · 有几个岗位"), format!("含「{words}」的岗位有 {} 个：{}。请问用户是哪一个。", many.len(), many.iter().take(5).map(|(_, n)| format!("「{}」", n.trim_end_matches(" · "))).collect::<Vec<_>>().join("、"))),
+            [] => return failed(&format!("{label} · 没找到岗位"), format!("投石问路里没有含「{words}」的岗位。请问 Elen 是哪个。")),
+            many => return failed(&format!("{label} · 有几个岗位"), format!("含「{words}」的岗位有 {} 个：{}。请问 Elen 是哪一个。", many.len(), many.iter().take(5).map(|(_, n)| format!("「{}」", n.trim_end_matches(" · "))).collect::<Vec<_>>().join("、"))),
         }
     }
     let proposal = match qbank::generate(app, ask.clone()).await {
@@ -239,7 +239,7 @@ async fn new_or_polish(app: &AppHandle, run_id: i64, category: &str, label: &str
                 module: Some(data::RATER.into()),
                 label: format!("{label} · {}", if proposal.after.is_some() { "改答案".to_string() } else { format!("{n} 道") }),
                 state: "ok",
-                text: format!("{head}（从第 {} 条起，等用户确认后才写进 Rater 题库）：\n{}\n（{note}）\n回答里简单说出了哪些、请用户在卡片里确认；不要把答案全文再抄一遍，也不要说已经写进题库；编号只用来改卡片，回答里不用提。", first.unwrap_or(1), lines.join("\n")),
+                text: format!("{head}（从第 {} 条起，等 Elen 确认后才写进 Rater 题库）：\n{}\n（{note}）\n回答里简单说出了哪些、请 Elen 在卡片里确认；不要把答案全文再抄一遍，也不要说已经写进题库；编号只用来改卡片，回答里不用提。", first.unwrap_or(1), lines.join("\n")),
                 records: vec![],
             }
         }

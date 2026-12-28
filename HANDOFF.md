@@ -4,7 +4,7 @@
 
 ## 现在
 
-- **正式版是 2.2.5**：见字如面只有原生的写字框，别处都用网页的，不再互换。
+- **正式版是 2.2.6**：见字如面只有原生的写字框，别处都用网页的，不再互换。
 - **引擎的开关**在引擎的共用账本里，不在仓库里（`engine callers` 看）。这台 Mac 上给 pomelo 打开了 23 个：`pdf_edit`、`pdf_redact`、`pdf_searchable`、`pdf_compose_images`、`pdf_assemble`、`pdf_split`、`txt_edit`、`word_format`、`word_style`、`word_clean`、`word_compare`、`word_note`、`word_ref`、`word_math_edit`、`image_prep`、`image_render_svg`、`audio_prep`，和 PPT 的 `ppt_template_info`、`ppt_create`、`ppt_edit`、`ppt_object`、`ppt_chart`、`ppt_pages`。付费的联网工具打开了也不给柚子；云端转写（`audio_transcribe_cloud`）引擎默认就开着，柚子有 Key 才有它。换机器、清了账本要重开（`engine callers set pomelo <工具> on`）。
 - **视觉方案** Pomelo `1.0.5`（atelier tag `pomelo-v1.0.5`；Atlas 的设计 Tabloid 1.1.2）。Design System「Pomelo 柚儿园」云端那份停在 1.0.1，之后的只在本地，站主说了再发。
 - **云端 MCP**：elenskye.com 的 DNS 在 Cloudflare，`mcp.elenskye.com` 指隧道 `pomelo`，用 Homebrew 的 `cloudflared` 和 `~/.cloudflared` 里的登录。
@@ -19,7 +19,8 @@
 - **加密文章「存不上」又碰上自动上锁，三种极少见的不修**（站主定）：①那一篇随后被彻底删除，稿子没地方打开，只在退出时提到；②主密码换过，稿子解不开，每次打开提示一次，直到退出；③正卡着时又恢复备份，新放的附件可能指到别的文件。
 - **`~/Applications` 里的 Pomelo Editor Lab、Pomelo Keys 留着**，测原生写字框用（一直要用，不删），Keys 有「辅助功能」授权（重编要用同一个签名、放同一个位置，不然得重新授权）。每次跑之前问站主借键盘。
 - **柚子说「没有这个功能」**多半是没去翻按需加载的目录：改 `prompts.rs` 的底线那一句，或 `tools/load.rs` 里那件工具的目录行。
-- **PPT 的写工具** pomelo 默认关着；在 `engine callers` 打开了也只在带着 .pptx 时才给，`ppt_create` 没接「不带文件也能新建」（Excel、Word 的 `FROM_NOTHING` 那样），要用先补这一处。
+- **云端转写**没真的上传过：报价、问卡片、记账用编的引擎结果测过，真的等站主在正式版里试一次。
+- **`ppt_pages`**（看页图，借 PowerPoint 或 Keynote）只在正式版里有，没在真机上看过。
 - **刚装新 `engine` 后第一遍 `pnpm check`** 里两条经引擎找 PDF 的测试偶尔不成（`finds_traditional_across_lines_and_on_scans`、`an_attached_pdf_is_read_with_the_pdf_tools_and_cited_by_page`），再跑就过；再出现就单独跑这两条看。引擎出了新版先装新的 `engine` 再跑 `pnpm check`。
 - **原生写字框的测试和打包同时跑**，出过一次 `previews: sizes` 和 `random view 1/4`（一处宽度 700 对 684）不成；单独跑、不打包时整套再跑都过，原因没查到。再出现就先单独跑这两条。
 - **写字的框里画出来的小东西都不可选**：可选的不可编辑单元落在框的最开头或最末尾，WebKit 的 ⌘A 就只剩一个光标。

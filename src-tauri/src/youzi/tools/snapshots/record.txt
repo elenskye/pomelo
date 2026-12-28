@@ -1432,7 +1432,7 @@
             "type": "object"
           },
           "folder": {
-            "description": "用户指定的完整文件夹路径，默认桌面",
+            "description": "Elen 指定的完整文件夹路径，默认桌面",
             "type": "string"
           },
           "lang": {
@@ -1492,7 +1492,7 @@
       "parameters": {
         "properties": {
           "folder": {
-            "description": "用户指定的完整文件夹路径，默认桌面",
+            "description": "Elen 指定的完整文件夹路径，默认桌面",
             "type": "string"
           },
           "name": {
@@ -1568,7 +1568,7 @@
             "type": "boolean"
           },
           "folder": {
-            "description": "用户指定的完整文件夹路径，默认桌面",
+            "description": "Elen 指定的完整文件夹路径，默认桌面",
             "type": "string"
           },
           "name": {

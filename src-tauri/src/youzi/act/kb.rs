@@ -63,7 +63,7 @@ fn library(conn: &Connection, named: Option<&str>) -> Result<(i64, String), Stri
     let all: Vec<_> = knowledge::libraries(conn)?.into_iter().filter(|l| !l.inbox).collect();
     let names = || all.iter().map(|l| l.name.as_str()).collect::<Vec<_>>().join("、");
     match (named.map(str::trim).filter(|n| !n.is_empty()), all.as_slice()) {
-        (_, []) => Err("还没有知识库：请用户先在「柚子 → 知识库」建一个库".into()),
+        (_, []) => Err("还没有知识库：请 Elen 先在「柚子 → 知识库」建一个库".into()),
         (None, [one]) => Ok((one.id, one.name.clone())),
         (None, _) => Err(format!("缺：加到哪个库（现有：{}）\n先问清楚，不要自己挑", names())),
         (Some(n), _) => all.iter().find(|l| l.name == n).or_else(|| all.iter().find(|l| norm(&l.name) == norm(n))).map(|l| (l.id, l.name.clone())).ok_or_else(|| format!("没有叫「{n}」的库，现有：{}", names())),
@@ -123,7 +123,7 @@ pub fn answer(result: Result<(usize, String, Vec<Field>), String>, run_id: i64) 
             label: format!("{LABEL} · {title}"),
             state: "ok",
             text: format!(
-                "已放进确认卡片（第 {n} 条，编号 {}），等用户确认：{LABEL} · {title}（{}）。告诉用户已经放进卡片、请确认，不要说已经加好。",
+                "已放进确认卡片（第 {n} 条，编号 {}），等 Elen 确认：{LABEL} · {title}（{}）。告诉 Elen 已经放进卡片、请确认，不要说已经加好。",
                 super::card::reference(run_id, n as i64 - 1),
                 fields.iter().map(super::card::field_text).collect::<Vec<_>>().join("；")
             ),

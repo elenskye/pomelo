@@ -502,7 +502,7 @@ pub(super) fn made_page(conn: &Connection, access: &Access, today: &str, ctx: &P
 pub fn page_block(q: &Query, full: bool) -> String {
     let text = match (full, &q.module) {
         (true, _) => q.result.clone(),
-        (false, Some(_)) => format!("{}（这一页的内容这次不能给你，只说在哪一页；别替用户查这个模块）", q.result.lines().next().unwrap_or("")),
+        (false, Some(_)) => format!("{}（这一页的内容这次不能给你，只说在哪一页；别替 Elen 查这个模块）", q.result.lines().next().unwrap_or("")),
         (false, None) => q.result.lines().next().unwrap_or("").to_string(),
     };
     format!("【我正在看的页面】\n{text}")

@@ -195,16 +195,16 @@ pub fn in_history(edit: Option<&FileEdit>) -> String {
     let new = is_new(&e.kind);
     let how = match e.state.as_str() {
         "written" => (if new { "已存好" } else { "已写入" }).to_string(),
-        "undone" => (if new { "用户点了撤销，已移进废纸篓" } else { "用户点了撤销，文件已还原" }).to_string(),
-        "cancelled" => "用户点了取消，没写".to_string(),
+        "undone" => (if new { "Elen 点了撤销，已移进废纸篓" } else { "Elen 点了撤销，文件已还原" }).to_string(),
+        "cancelled" => "Elen 点了取消，没写".to_string(),
         _ => match (&e.error, e.held.as_deref()) {
             (Some(x), _) => format!("没写成：{}", x.trim().chars().take(80).collect::<String>()),
-            (None, Some(super::fileundo::OPEN)) => "等用户确认（文件开着）".to_string(),
-            (None, Some(super::fileundo::PROTECTED)) => "等用户确认（受保护的地方）".to_string(),
-            (None, Some(super::fileundo::DEV)) => "等用户确认（开发版）".to_string(),
-            (None, Some(super::fileundo::BIG)) => "等用户确认（文件太大）".to_string(),
-            (None, Some(super::fileundo::CONFIRM)) => "等用户确认（这种改动每次都先问）".to_string(),
-            _ => "等用户确认".to_string(),
+            (None, Some(super::fileundo::OPEN)) => "等 Elen 确认（文件开着）".to_string(),
+            (None, Some(super::fileundo::PROTECTED)) => "等 Elen 确认（受保护的地方）".to_string(),
+            (None, Some(super::fileundo::DEV)) => "等 Elen 确认（开发版）".to_string(),
+            (None, Some(super::fileundo::BIG)) => "等 Elen 确认（文件太大）".to_string(),
+            (None, Some(super::fileundo::CONFIRM)) => "等 Elen 确认（这种改动每次都先问）".to_string(),
+            _ => "等 Elen 确认".to_string(),
         },
     };
     format!("\n\n〔{}「{}」：{how}〕", if new { "新建" } else { "改" }, e.name)
@@ -570,13 +570,13 @@ mod tests {
         let h = |e: FileEdit| in_history(Some(&e));
         assert_eq!(in_history(None), "");
         assert_eq!(h(card("markdown", "written", None, None)), "\n\n〔改「笔记.md」：已写入〕");
-        assert_eq!(h(card("markdown", "undone", None, None)), "\n\n〔改「笔记.md」：用户点了撤销，文件已还原〕");
-        assert_eq!(h(card("markdown", "cancelled", None, None)), "\n\n〔改「笔记.md」：用户点了取消，没写〕");
-        assert_eq!(h(card("word", "pending", None, Some("open"))), "\n\n〔改「笔记.md」：等用户确认（文件开着）〕");
-        assert_eq!(h(card("word", "pending", None, None)), "\n\n〔改「笔记.md」：等用户确认〕");
+        assert_eq!(h(card("markdown", "undone", None, None)), "\n\n〔改「笔记.md」：Elen 点了撤销，文件已还原〕");
+        assert_eq!(h(card("markdown", "cancelled", None, None)), "\n\n〔改「笔记.md」：Elen 点了取消，没写〕");
+        assert_eq!(h(card("word", "pending", None, Some("open"))), "\n\n〔改「笔记.md」：等 Elen 确认（文件开着）〕");
+        assert_eq!(h(card("word", "pending", None, None)), "\n\n〔改「笔记.md」：等 Elen 确认〕");
         assert_eq!(h(card("markdown", "pending", Some("《笔记.md》在这之间被改过了"), None)), "\n\n〔改「笔记.md」：没写成：《笔记.md》在这之间被改过了〕");
         assert_eq!(h(card("new-word", "written", None, None)), "\n\n〔新建「笔记.md」：已存好〕");
-        assert_eq!(h(card("new-excel", "undone", None, None)), "\n\n〔新建「笔记.md」：用户点了撤销，已移进废纸篓〕");
+        assert_eq!(h(card("new-excel", "undone", None, None)), "\n\n〔新建「笔记.md」：Elen 点了撤销，已移进废纸篓〕");
     }
 
     #[test]

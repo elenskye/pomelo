@@ -86,7 +86,7 @@ fn the_next_question_knows_the_card_was_written_then_undone() {
     assert_eq!(last(&c), "已把第 2 段改成「新的」。\n\n〔改「验收-笔记.md」：已写入〕");
     assert_eq!(undo(&c, &place, b.run_id, false).unwrap(), Undone::Done);
     assert_eq!(std::fs::read_to_string(&p).unwrap(), "# 笔记\n\n旧的。\n");
-    assert_eq!(last(&c), "已把第 2 段改成「新的」。\n\n〔改「验收-笔记.md」：用户点了撤销，文件已还原〕");
+    assert_eq!(last(&c), "已把第 2 段改成「新的」。\n\n〔改「验收-笔记.md」：Elen 点了撤销，文件已还原〕");
     // a card turned down, and a reply without one
     let (_, files2) = md(&dir, "别的.md", "# 别的\n\n旧的。\n");
     let b2 = begin_run(&c, Some(b.session_id), "再改一个", "local:x", "X").unwrap();
@@ -95,7 +95,7 @@ fn the_next_question_knows_the_card_was_written_then_undone() {
     finish(&c, b2.run_id, b2.reply_id, &Outcome { content: "要改别的，先放着。".into(), state: "completed", ..Default::default() }).unwrap();
     let b3 = begin_run(&c, Some(b.session_id), "谢谢", "local:x", "X").unwrap();
     let said: Vec<&str> = b3.request.history.iter().filter(|m| m.role == "assistant").map(|m| m.content.as_str()).collect();
-    assert!(said.contains(&"要改别的，先放着。\n\n〔改「别的.md」：用户点了取消，没写〕"), "{said:?}");
+    assert!(said.contains(&"要改别的，先放着。\n\n〔改「别的.md」：Elen 点了取消，没写〕"), "{said:?}");
     finish(&c, b3.run_id, b3.reply_id, &Outcome { content: "不客气。".into(), state: "completed", ..Default::default() }).unwrap();
     let b4 = begin_run(&c, Some(b.session_id), "好", "local:x", "X").unwrap();
     assert!(b4.request.history.iter().any(|m| m.content == "不客气。"));

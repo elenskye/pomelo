@@ -170,7 +170,7 @@ impl AppHost<'_> {
                     let _ = st.youzi.with_db(|c| fileundo::allow_folder(c, &p));
                     (Some(p.display().to_string()), None)
                 }
-                _ => to_desktop("用户没同意"),
+                _ => to_desktop("Elen 没同意"),
             },
         }
     }
@@ -234,7 +234,7 @@ impl AppHost<'_> {
         // the engine's spend rule: asked when it says so (a card that waits for me), then again with yes
         if let Ok(Ok(engine_core::runtime::Called::Quote { quote, why })) = &result {
             if !self.attended {
-                return failed("这一次要先问用户同不同意花钱，现在没人能答，没有发请求。".into());
+                return failed("这一次要先问 Elen 同不同意花钱，现在没人能答，没有发请求。".into());
             }
             let q = enginekit::ask_question(&name, file.as_ref().map_or("文件", |f| f.id.as_str()), quote.as_ref(), why.as_deref().unwrap_or(""));
             let yes = match self.ask_questions(&[q]).await {
@@ -242,7 +242,7 @@ impl AppHost<'_> {
                 Err(e) => return failed(e),
             };
             if !yes {
-                return data::Answer::failed(format!("引擎 · {name} · 你没同意"), format!("用户没同意，没有上传，一个请求都没发。别再试这一次的 {name}。"));
+                return data::Answer::failed(format!("引擎 · {name} · 你没同意"), format!("Elen 没同意，没有上传，一个请求都没发。别再试这一次的 {name}。"));
             }
             result = run(true).await;
         }
