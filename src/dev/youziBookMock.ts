@@ -93,9 +93,17 @@ export function pHandbook() {
     pHbTool("pdf_edit", "编辑 PDF", "PDF", "direct", { skill: "general-pdf-toolkit" }),
     pHbTool("pdf_redact", "永久涂黑 PDF（需 PDFium）", "PDF", "direct", { skill: "general-pdf-toolkit" }),
     pHbTool("pdf_split", "提取 PDF 页面", "PDF", "direct", { skill: "general-pdf-toolkit" }),
-    pHbTool("image_ocr", "识别图片文字", "图片 · 录音", "read", { skill: "general-file-reader" }),
-    pHbTool("audio_transcribe", "本机转写录音", "图片 · 录音", "read", { skill: "general-file-reader" }),
-    pHbTool("audio_transcribe_cloud", "云端转写录音", "图片 · 录音", "read", { cost: "百炼或 OpenAI：每次先问", who: chatOnly, skill: "general-file-reader" }),
+    pHbTool("image_ocr", "识别图片文字", "图片 · 录音", "read"),
+    pHbTool("audio_transcribe", "本机转写录音", "图片 · 录音", "read"),
+    pHbTool("audio_transcribe_cloud", "云端转写录音", "图片 · 录音", "read", { cost: "百炼或 OpenAI：每次先问", who: chatOnly }),
+    pHbTool("ppt_read", "读演示文稿", "PPT · 文本", "read"),
+    pHbTool("ppt_find", "在演示文稿里找字", "PPT · 文本", "read"),
+    pHbTool("ppt_pages", "看页图和体检", "PPT · 文本", "read"),
+    pHbTool("ppt_template_info", "看模板有什么版式", "PPT · 文本", "read"),
+    pHbTool("ppt_create", "照模板做演示文稿", "PPT · 文本", "direct"),
+    pHbTool("ppt_edit", "改页和文字", "PPT · 文本", "direct"),
+    pHbTool("ppt_object", "改页里的元素", "PPT · 文本", "direct"),
+    pHbTool("ppt_chart", "加和改图表", "PPT · 文本", "direct"),
     pHbTool("txt_read", "读文字文件的一段", "PPT · 文本", "read", { skill: "general-text-toolkit" }),
     pHbTool("txt_find", "在文字文件里找字", "PPT · 文本", "read", { skill: "general-text-toolkit" }),
     pHbTool("txt_edit", "改文字文件里的几处字", "PPT · 文本", "direct", { skill: "general-text-toolkit" }),
@@ -289,6 +297,14 @@ export const pSkillCalls = (q: string, scheduled = false, has: (group: string) =
     out.push(["excel_edit", { file: "预算.xlsx", ops: [{ action: "set_cell", sheet: "十月", cell: "B3", value: "3200" }, { action: "add_rows", sheet: "十月", after_row: 4, data: [["网费", "100"]] }] }]);
     out.push(["excel_edit", { file: "预算.xlsx", ops: [{ action: "set_cell", sheet: "十月", cell: "C3", value: "已付" }, { action: "set_cell", sheet: "十月", cell: "B5", value: "=B3+B4" }] }]);
   }
+  // PPT (the engine's ppt_*, drafts.rs): 「做成 PPT」 creates then adds a chart (two steps); 「把汇报 PPT 改一下」 reads, then changes one place
+  if (offered("text") && /(存成|写成|保存成|做成|新建|做一份) ?PPT/i.test(q)) {
+    out.push(["ppt_create", { name: "柚子的汇报", pages: [{ layout: "标题", fill: [{ slot: "标题", text: "十月小结" }] }, { layout: "仅标题", fill: [{ slot: "标题", text: "花销" }] }], ...pFolderOf(q) }]);
+    out.push(["ppt_chart", { file: "柚子的汇报.pptx", edits: [{ action: "add", page: 2, box: [5, 25, 90, 65], chart: { type: "column", data: [["", "花销"], ["九月", "3000"], ["十月", "3200"]] } }] }]);
+  } else if (offered("text") && /改|润色/.test(q) && /PPT|pptx/i.test(q)) {
+    out.push(["ppt_read", { file: "汇报.pptx" }]);
+    out.push(["ppt_edit", { file: "汇报.pptx", edits: [{ action: "set_text", page: 1, id: "2", expect: "季度汇报", text: "第三季度汇报" }] }]);
+  }
   // 读文件's images (chat.rs file_images): 「文档里的图」
   if (offered("files") && /(文档|Word|PPT|PowerPoint|PDF).*图/i.test(q)) out.push(["pomelo_file", { view: "images", file: "报告.docx" }], ["pomelo_file", { view: "look", file: "报告.docx", image: 1 }]);
   // PDF 工具箱 (skills/enginekit.rs): 「把合同 PDF 第 3 页删掉」 edits it, 「涂黑」 redacts (always a card), 「合同 PDF 里押金那段在哪一页」 finds
@@ -401,6 +417,22 @@ const pTextRun = (tool: string, args: Record<string, unknown>, msgId: number): P
   pky.edits.set(msgId, e);
   return { module: null, label: `${e.name} · txt_edit`, state: "ok", result: `改了 ${edits.length} 处\n\n${pEditNote(e, false)}`, records: [] };
 };
+/** The PPT tools, mocked (drafts.rs): a row a page made or a place changed; a new deck's pages stay ticked. */
+const pPptRun = (tool: string, args: Record<string, unknown>, msgId: number): PQuery => {
+  if (!["ppt_create", "ppt_edit", "ppt_object", "ppt_chart"].includes(tool)) return { module: null, label: `汇报.pptx · ${tool}`, state: "ok", result: "汇报.pptx，共 1 页\n第 1 页（标题）\n- 2 标题：季度汇报", records: [] };
+  const card = pky.edits.get(msgId);
+  const step = (card?.total ?? 0) + 1;
+  const isNew = tool === "ppt_create";
+  const row = (index: number, page: number, before: string, after: string) => ({ op: isNew ? "pages" : "edits", index, kind: "page", label: `第 ${page} 页`, before, after });
+  const rows = isNew ? ["十月小结", "花销"].map((t, i) => row(i, i + 1, "", t)) : tool === "ppt_chart" ? [row(0, 2, "", "柱形图：九月 3000，十月 3200")] : [row(0, 1, "季度汇报", "第三季度汇报")];
+  const e = card ?? { runId: msgId, path: isNew ? String(args.folder ?? P_DESKTOP) : "/Users/me/Documents/汇报.pptx", name: isNew ? `${String(args.name)}.pptx` : "汇报.pptx", kind: isNew ? ("new-ppt" as const) : ("ppt" as const), total: 0, state: "pending" as const, error: null, items: [], direct: true, held: null, undoable: false };
+  const at = e.items.length;
+  e.items.push(...rows.map((r, i) => ({ ...r, position: at + i, paragraph: step, step, checked: true })));
+  e.total = step;
+  e.items.forEach((it) => (it.locked = (it.step ?? 0) < step || (e.kind === "new-ppt" && it.step === 1) || undefined));
+  pky.edits.set(msgId, e);
+  return { module: null, label: `PPT · ${tool} · ${e.name} · 改了`, state: "ok", result: `${rows.map((r) => `${r.label}：${r.after}`).join("\n")}\n\n${pEditNote(e, isNew)}`, records: [] };
+};
 /** PDF 工具箱's write tools, mocked (drafts.rs): one locked row saying what was done; pdf_redact always waits for a click (`confirm`); pdf_split makes a new file. */
 const pPdfRun = (tool: string, args: Record<string, unknown>, msgId: number): PQuery => {
   const card = pky.edits.get(msgId);
@@ -448,6 +480,7 @@ export const pSkillRun = (tool: string, args: Record<string, unknown>, sources: 
   if (tool.startsWith("excel_")) return pExcelRun(tool, args, msgId);
   if (tool.startsWith("word_")) return pWordRun(tool, args, msgId);
   if (tool.startsWith("txt_")) return pTextRun(tool, args, msgId);
+  if (tool.startsWith("ppt_")) return pPptRun(tool, args, msgId);
   if (tool.startsWith("image_") || tool.startsWith("audio_")) return pMediaRun(tool, msgId);
   if (["pdf_edit", "pdf_redact", "pdf_split"].includes(tool)) return pPdfRun(tool, args, msgId);
   if (tool === "pdf_find") {

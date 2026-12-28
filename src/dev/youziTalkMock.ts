@@ -1270,10 +1270,12 @@ export const talkHandlers: Record<string, (a: Args) => unknown> = {
     const bytes = { 图片: 840_000, 录音: 48_000_000, 视频: 1_600_000_000 }[format as string];
     const same = pky.artifacts.find((x) => x.path === path && !x.deleted);
     if (same) return pInfo(same);
-    const pages = format === "PDF" ? 12 : format === "PowerPoint" ? 8 : bytes ? 0 : 2;
-    const segments = Array.from({ length: pages }, (_, i) => `${name} 第 ${i + 1} 部分。` + "这里是用来模拟的正文，讲向量检索、资料整理和论文写作。".repeat(format === "PDF" ? 30 : 4));
+    // (.ppt and .key: only the engine reads them, files.rs)
+    const unread = ext === "ppt" || ext === "key";
+    const pages = unread ? 1 : format === "PDF" ? 12 : format === "PowerPoint" ? 8 : bytes ? 0 : 2;
+    const segments = Array.from({ length: pages }, (_, i) => unread ? "演示文稿，仅供 ppt_read、ppt_find 读取" : `${name} 第 ${i + 1} 部分。` + "这里是用来模拟的正文，讲向量检索、资料整理和论文写作。".repeat(format === "PDF" ? 30 : 4));
     const rowCount = format === "Excel" || format === "CSV" ? (name.includes("大") ? 320 : 24) : null;
-    const art: PArtifact = { id: ipc.id(), name, format, pageCount: format === "PDF" || format === "PowerPoint" ? pages : null, byteCount: bytes ?? segments.join("").length * 3, deleted: false, path, segments, rowCount };
+    const art: PArtifact = { id: ipc.id(), name, format, pageCount: !unread && (format === "PDF" || format === "PowerPoint") ? pages : null, byteCount: bytes ?? segments.join("").length * 3, deleted: false, path, segments, rowCount };
     pky.artifacts.push(art);
     return pInfo(art);
   },
