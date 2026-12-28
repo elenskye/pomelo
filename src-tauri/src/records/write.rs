@@ -37,7 +37,7 @@ pub fn definition(tool: &str, kinds: &[Kind], find: bool) -> Option<Definition> 
     let bare = json!({ "type": "string" });
     let (what, mut props, required): (&str, Value, &'static [&'static str]) = match tool {
         TASK => (
-            "待办：分组 → 目标 → 任务 → 子任务\n- add 新加，edit 只写要改的字段\n- 只给任务的\n  - done 完成、打卡、完成重复的这一次，undone 取消\n  - log 记进度，skip 跳过重复的这一次",
+            "待办：分组 → 目标 → 任务 → 子任务\n- add 新加，edit 只写要改的字段\n- 只给任务的\n  - done 完成、打卡或做完这一次，undone 取消\n  - log 记进度，skip 跳过这一次",
             json!({
                 "object": one(&["task", "goal", "group"], "默认 task"),
                 "action": { "type": "string", "enum": ["add", "edit", "done", "undone", "log", "skip"] },
@@ -48,18 +48,18 @@ pub fn definition(tool: &str, kinds: &[Kind], find: bool) -> Option<Definition> 
                 "note": s("备注，整段换掉"),
                 "link": bare,
                 "start_date": s("YYYY-MM-DD，任务要同时有截止"),
-                "due_date": s("截止或要做的那天，重复任务不写"),
-                "status": one(&["active", "paused", "done"], "目标的状态"),
-                "review": s("目标的复盘"),
+                "due_date": s("截止日，重复任务不写"),
+                "status": one(&["active", "paused", "done"], "目标状态"),
+                "review": s("目标复盘"),
                 "type": one(&["normal", "repeat", "checkin", "progress"], "普通 / 重复 / 打卡 / 进度"),
                 "repeat": s("daily、weekly:1,3、monthly:1,15、yearly:10-01（每两年加 /2）、every:3d、every:2w\n- 做完再过多久 after:3d / 1w / 1m / 1y\n- 打卡只能 daily、weekly"),
                 "repeat_total": n("一共几次"),
-                "repeat_done": n("已做几次"),
+                "repeat_done": n("做了几次"),
                 "repeat_start": s("after 从哪天起"),
                 "target": n("进度目标数"),
                 "unit": bare,
-                "amount": n("log 记几，默认 1"),
-                "day": s("log、打卡的那天，默认今天"),
+                "amount": n("log 数量，默认 1"),
+                "day": s("默认今天"),
             }),
             &["action"],
         ),

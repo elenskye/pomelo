@@ -679,7 +679,7 @@
   },
   {
     "function": {
-      "description": "提议新加或改一条待办：分组 → 目标 → 任务 → 子任务\n- add 新加，edit 只写要改的字段\n- 只给任务的\n  - done 完成、打卡、完成重复的这一次，undone 取消\n  - log 记进度，skip 跳过重复的这一次",
+      "description": "提议新加或改一条待办：分组 → 目标 → 任务 → 子任务\n- add 新加，edit 只写要改的字段\n- 只给任务的\n  - done 完成、打卡或做完这一次，undone 取消\n  - log 记进度，skip 跳过这一次",
       "name": "pomelo_write_task",
       "parameters": {
         "properties": {
@@ -695,7 +695,7 @@
             "type": "string"
           },
           "amount": {
-            "description": "log 记几，默认 1",
+            "description": "log 数量，默认 1",
             "type": "integer"
           },
           "clear": {
@@ -706,11 +706,11 @@
             "type": "array"
           },
           "day": {
-            "description": "log、打卡的那天，默认今天",
+            "description": "默认今天",
             "type": "string"
           },
           "due_date": {
-            "description": "截止或要做的那天，重复任务不写",
+            "description": "截止日，重复任务不写",
             "type": "string"
           },
           "find": {
@@ -758,7 +758,7 @@
             "type": "string"
           },
           "repeat_done": {
-            "description": "已做几次",
+            "description": "做了几次",
             "type": "integer"
           },
           "repeat_start": {
@@ -774,7 +774,7 @@
             "type": "string"
           },
           "review": {
-            "description": "目标的复盘",
+            "description": "目标复盘",
             "type": "string"
           },
           "start_date": {
@@ -782,7 +782,7 @@
             "type": "string"
           },
           "status": {
-            "description": "目标的状态",
+            "description": "目标状态",
             "enum": [
               "active",
               "paused",
