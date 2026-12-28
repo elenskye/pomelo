@@ -344,7 +344,8 @@ pub fn instructions(today: &str, access: &Access, names: &[&str]) -> String {
          - 用提问的语言回答，调用工具前后说的话也一样\n\
          - 合计、平均、占比、变化、天数、预计完成这类数字直接引用查到的，不自己加总或推算\n\
          - 查到的内容里没有的，就说没有记录，不编\n\
-         - 提到具体的记录时写出它的完整名称\n\
+         - 提到具体的记录时写出它的完整名称\n  \
+           - 结果里的〔task 12〕是种类和编号，只在调用工具时用，回答里不写\n\
          - 推荐书、电影、剧或游戏时，推荐单子里还没有的新作品，不只列读过看过的\n  \
            - {check}\n\
          - 出行清单可能漏了什么，除了查到的，也可以按目的地和天数用常识补充\n\
@@ -515,9 +516,29 @@ fn rec(module: &str, kind: &str, id: i64, title: &str) -> Rec {
 }
 
 /// The modules Muse may write (mcp/write.rs), each by its own key.
-pub const WRITABLE: [&str; 4] = ["todo", "books", "films", "games"];
+pub const WRITABLE: [&str; 5] = ["todo", "books", "films", "games", "bookmarks"];
 
-/// 「〔task 12〕」: which record a line is, for a reader that writes by kind and id (Muse; mcp/).
+/// Whose lines say which record they are (`tag`): what is written by kind and id.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tags {
+    None,
+    /// `WRITABLE`'s (the 云端 MCP).
+    Muse,
+    /// Every record's (柚子, where she may propose).
+    All,
+}
+
+impl Tags {
+    pub fn on(self, module: &str) -> bool {
+        match self {
+            Tags::None => false,
+            Tags::Muse => WRITABLE.contains(&module),
+            Tags::All => true,
+        }
+    }
+}
+
+/// 「〔task 12〕」: which record a line is, for a reader that writes by kind and id.
 pub fn tag(kind: &str, id: i64) -> String {
     format!("〔{kind} {id}〕")
 }
@@ -574,11 +595,11 @@ impl Found {
     }
 
     pub(crate) fn render(self, budget: i64) -> (String, Vec<Rec>) {
-        self.render_as(budget, false)
+        self.render_as(budget, Tags::None)
     }
 
-    /// `tagged`: each line of a record Muse may write says which it is (`tag`).
-    pub(crate) fn render_as(self, budget: i64, tagged: bool) -> (String, Vec<Rec>) {
+    /// `tags`: whose lines say which record they are.
+    pub(crate) fn render_as(self, budget: i64, tags: Tags) -> (String, Vec<Rec>) {
         let est = super::context::estimate;
         let mut out: Vec<String> = self.head.clone();
         let mut used: i64 = out.iter().map(|l| est(l) + 1).sum();
@@ -592,8 +613,10 @@ impl Found {
                 out.push(t);
             }
             for mut r in s.rows {
-                if let Some(rec) = r.rec.as_ref().filter(|rec| tagged && WRITABLE.contains(&rec.module.as_str())) {
-                    r.text = format!("- {}{}", tag(&rec.kind, rec.id), r.text.trim_start_matches("- "));
+                if let Some(rec) = r.rec.as_ref().filter(|rec| tags.on(&rec.module)) {
+                    // (a bookmark's line is indented by its folder)
+                    let pad = r.text.len() - r.text.trim_start_matches(' ').len();
+                    r.text = format!("{}- {}{}", &r.text[..pad], tag(&rec.kind, rec.id), r.text[pad..].trim_start_matches("- "));
                 }
                 let cost = est(&r.text) + 1;
                 if used + cost > budget {
@@ -614,13 +637,13 @@ impl Found {
 
 /// Runs one call for the model. `budget`: tokens the result may take.
 pub fn run(conn: &Connection, access: &Access, name: &str, arguments: &str, today: &str, budget: i64) -> Answer {
-    run_as(conn, access, name, arguments, today, budget, false)
+    run_as(conn, access, name, arguments, today, budget, Tags::None)
 }
 
-/// `run`, with the kind and id before each record Muse may write (`tagged`: the 云端 MCP only).
-pub fn run_as(conn: &Connection, access: &Access, name: &str, arguments: &str, today: &str, budget: i64, tagged: bool) -> Answer {
+/// `run`, with the kind and id before the records of `tags`.
+pub fn run_as(conn: &Connection, access: &Access, name: &str, arguments: &str, today: &str, budget: i64, tags: Tags) -> Answer {
     if name == LISTS_TOOL || name == PROGRESS_TOOL {
-        return made_run(conn, access, if name == LISTS_TOOL { Template::List } else { Template::Progress }, arguments, today, budget);
+        return made_run(conn, access, if name == LISTS_TOOL { Template::List } else { Template::Progress }, arguments, today, budget, tags);
     }
     let media_kind = if name == MEDIA_TOOL {
         match Args::parse(arguments).ok().and_then(|a| a.str("kind")).filter(|k| MEDIA_KINDS.contains(&k.as_str())) {
@@ -681,7 +704,7 @@ pub fn run_as(conn: &Connection, access: &Access, name: &str, arguments: &str, t
     match found {
         Ok(f) => {
             let label = format!("{} · {}", m.label, f.label);
-            let (text, records) = f.render_as(budget.min(MAX_RESULT), tagged);
+            let (text, records) = f.render_as(budget.min(MAX_RESULT), tags);
             Answer { module: Some(key.into()), label, state: "ok", text, records }
         }
         Err(e) => failed(m, e),

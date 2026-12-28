@@ -78,6 +78,11 @@ pub(super) fn earlier_runs(c: &Connection, run_id: i64) -> Result<Vec<i64>, Stri
 }
 
 impl AppHost<'_> {
+    /// Where she may propose a delete, results say each record's kind and id: what she names one by.
+    fn tags(&self) -> data::Tags {
+        if self.given(act::delete::TOOL) { data::Tags::All } else { data::Tags::None }
+    }
+
     fn given(&self, tool: &str) -> bool {
         self.given.iter().any(|n| n == tool)
     }
@@ -639,7 +644,8 @@ impl AppHost<'_> {
         match tools::handler(&call.name) {
             Some(H::Search) => {
                 let before = self.sources.0.len();
-                let a = cite::search(self.app, &self.access, &mut self.sources, &call.arguments, budget).await;
+                let mut a = cite::search(self.app, &self.access, &mut self.sources, &call.arguments, budget).await;
+                a.text = crate::records::tag_found(&a.text, &self.sources, self.tags());
                 publish(self.app, self.shared, &self.sources, before);
                 a
             }
@@ -791,7 +797,7 @@ impl AppHost<'_> {
             Some(H::Data | H::Pub2md | H::Load) | None => self
                 .app
                 .state::<AppState>()
-                .with_db(|c| Ok(data::run(c, &self.access, &call.name, &call.arguments, &self.today, budget)))
+                .with_db(|c| Ok(data::run_as(c, &self.access, &call.name, &call.arguments, &self.today, budget, self.tags())))
                 .unwrap_or_else(|e| data::Answer::failed("没查成", format!("没查成：{e}"))),
         }
     }

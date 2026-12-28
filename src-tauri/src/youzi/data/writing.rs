@@ -405,7 +405,7 @@ pub(super) fn bookmarks_view(conn: &Connection, a: &Args) -> Result<Found, Strin
 
 /// One tool over every made module of `t`: hidden ones aren't there, ones this cloud model may not
 /// get are named (the answer starts with the sentence).
-pub(super) fn made_run(conn: &Connection, access: &Access, t: Template, arguments: &str, today: &str, budget: i64) -> Answer {
+pub(super) fn made_run(conn: &Connection, access: &Access, t: Template, arguments: &str, today: &str, budget: i64, tags: Tags) -> Answer {
     let label = t.label();
     let mine = access.made_offered(t);
     let refused: Vec<&str> = mine.iter().filter(|m| access.check_made(&m.key).is_err()).map(|m| m.name.as_str()).collect();
@@ -428,7 +428,7 @@ pub(super) fn made_run(conn: &Connection, access: &Access, t: Template, argument
                 f.head.insert(0, format!("{}的数据不发给云端模型，没有查。请在回答开头写明「{sentence}」。", refused.join("、")));
             }
             let l = format!("{label} · {}", f.label);
-            let (text, records) = f.render(budget.min(MAX_RESULT));
+            let (text, records) = f.render_as(budget.min(MAX_RESULT), tags);
             Answer { module: Some(key.unwrap_or_else(|| t.as_str().into())), label: l, state: "ok", text, records }
         }
         Err(e) => answer("failed", format!("{label} · 没查成"), format!("没查成：{e}")),

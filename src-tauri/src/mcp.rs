@@ -301,7 +301,7 @@ impl Server {
                 Some(tools::Handler::Search) => {
                     let mut a = self.search(&dbs.pomelo, &access, arguments);
                     if self.desk.is_some() {
-                        a.text = records::tag_found(&a.text, &self.sources);
+                        a.text = records::tag_found(&a.text, &self.sources, data::Tags::Muse);
                     }
                     a
                 }
@@ -314,7 +314,7 @@ impl Server {
                     }
                     data::record_text(&dbs.pomelo, &today, &data::PageRef { kind: kind.into(), id }).map(|(_, text, _)| text)
                 }),
-                _ => data::run_as(&dbs.pomelo, &access, name, arguments, &today, BUDGET, self.desk.is_some()),
+                _ => data::run_as(&dbs.pomelo, &access, name, arguments, &today, BUDGET, if self.desk.is_some() { data::Tags::Muse } else { data::Tags::None }),
             }
         };
         log(&self.paths.root, &entry(&answer.label, answer.state));

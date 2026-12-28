@@ -401,12 +401,12 @@ pub fn name(c: &Connection, kind: Kind, id: i64) -> Result<String, String> {
     })
 }
 
-/// The search's lines with the kind and id of what Muse may write: 「[1] 〔task 12〕任务 · …」.
-pub fn tag_found(text: &str, sources: &cite::Sources) -> String {
+/// The search's lines with the kind and id of the records of `tags`: 「[1] 〔task 12〕任务 · …」.
+pub fn tag_found(text: &str, sources: &cite::Sources, tags: data::Tags) -> String {
     let line = |l: &str| -> Option<String> {
         let (n, rest) = l.strip_prefix('[')?.split_once("] ")?;
         let s = sources.get(n.parse().ok()?)?;
-        let kind = Kind::parse(s.record_kind.as_deref()?).filter(|k| s.module.as_deref() == Some(k.module()))?;
+        let kind = Kind::parse(s.record_kind.as_deref()?).filter(|_| s.module.as_deref().is_some_and(|m| tags.on(m)))?;
         Some(format!("[{n}] {}{rest}", kind.tag(s.id?)))
     };
     text.lines().map(|l| line(l).unwrap_or_else(|| l.to_string())).collect::<Vec<_>>().join("\n")
