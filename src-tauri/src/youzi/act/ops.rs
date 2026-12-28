@@ -5,18 +5,19 @@
 //!   edit was taken back (⌘Z restores it exactly). A new record that is gone was taken back too.
 //! - `show`: the record's lines on the card; an edit shows the changed ones as 改前 → 改后 and the
 //!   lines that name the record (`IDENTITY`), a new one shows everything filled in.
-//! - 见字如面: a locked article or one in the trash is refused (`writable_article`), when proposing and confirming.
+//! - 见字如面: a locked article is refused, and trash requires restore (`writable_article`), when proposing and confirming.
 
 use super::Field;
 use crate::modules::common::{err, Tx};
-use crate::modules::{articles, books, drawing, films, finance, jobs, kinds, notes, packing, todo};
+use crate::modules::{articles, bookmarks, books, custom, days, lists, progress, drawing, films, finance, jobs, kinds, notes, packing, todo};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Op {
+    Fixed { id: Option<i64>, patch: Value },
     AddEntry { patch: Value },
     EditEntry { id: i64, patch: Value },
     SetBalance { account: i64, day: String, amount: i64 },
@@ -33,13 +34,13 @@ pub enum Op {
         log: Option<i64>,
     },
     AddJob { patch: Value },
-    EditJob { id: i64, patch: Value },
+    EditJob { id: i64, patch: Value, #[serde(default)] step: Option<jobs::Step>, #[serde(default)] append: Option<String>, #[serde(default)] follow_up: bool },
     AddWork { module: String, patch: Value },
     EditWork { module: String, id: i64, patch: Value },
     EditLesson { id: i64, patch: Value },
     AddTrip { patch: Value, template: Option<i64> },
     /// New items by name; trip item ids to mark packed.
-    EditTrip { id: i64, #[serde(default, skip_serializing_if = "Option::is_none")] patch: Option<Value>, add: Vec<String>, pack: Vec<i64> },
+    EditTrip { id: i64, #[serde(default, skip_serializing_if = "Option::is_none")] patch: Option<Value>, add: Vec<String>, pack: Vec<i64>, #[serde(default)] unpack: Vec<i64>, #[serde(default)] remove: Vec<i64> },
     AddNote { patch: Value },
     EditNote { id: i64, patch: Value },
     /// 见字如面: the patch is the whole new text.
@@ -68,12 +69,18 @@ pub struct Rewrite {
     pub append: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub after: Option<String>,
+    #[serde(default)]
+    pub pinned: Option<bool>,
+    #[serde(default)]
+    pub archived: Option<bool>,
+    #[serde(default)]
+    pub restore: bool,
 }
 
 impl Rewrite {
     /// polish | continue | "" (the whole text given).
     pub fn how(&self) -> &'static str {
-        if self.content.is_some() {
+        if self.content.is_some() || (self.old.is_none() && self.append.is_none()) {
             ""
         } else if self.old.is_some() {
             "polish"
@@ -135,7 +142,7 @@ pub struct Written {
     pub before: Option<String>,
 }
 
-fn rec(module: &str, kind: &str, id: i64, parent: Option<i64>, day: Option<String>) -> Written {
+pub(super) fn rec(module: &str, kind: &str, id: i64, parent: Option<i64>, day: Option<String>) -> Written {
     Written { module: module.into(), kind: kind.into(), id, parent, day, gone: false, before: None }
 }
 
@@ -147,7 +154,7 @@ pub fn work_kind(module: &str) -> &'static str {
     if module == "books" { "book" } else { "film" }
 }
 
-fn patch<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T, String> {
+pub(super) fn patch<T: serde::de::DeserializeOwned>(v: &Value) -> Result<T, String> {
     serde_json::from_value(v.clone()).map_err(|e| format!("参数不对：{e}"))
 }
 
@@ -155,6 +162,7 @@ impl Op {
     /// The record an edit changes (kind, id); None for a new one.
     pub fn target(&self) -> Option<(&'static str, i64)> {
         Some(match self {
+            Op::Fixed { id: Some(id), .. } => ("fixed", *id),
             Op::EditEntry { id, .. } => ("entry", *id),
             Op::SetBalance { account, .. } => ("account", *account),
             Op::EditTask { id, .. } => ("task", *id),
@@ -166,7 +174,7 @@ impl Op {
             Op::EditArticle { id, .. } => ("article", *id),
             Op::Bookmark { id: Some(id), .. } => ("bookmark", *id),
             Op::Day { id: Some(id), .. } => ("day", *id),
-            Op::Item { module, id: Some(id), .. } => (if module.starts_with("list/") { "list_item" } else { "progress_lesson" }, *id),
+            Op::Item { module, id: Some(id), patch } => (if module.starts_with("list/") { "list_item" } else if patch["isCourse"] == true { "progress_course" } else { "progress_lesson" }, *id),
             _ => return None,
         })
     }
@@ -178,7 +186,7 @@ impl Op {
             Op::SetBalance { day, .. } => rec("finance", "account", id, None, Some(day.clone())),
             Op::EditTask { .. } => task_rec(&todo::task(c, id)?),
             Op::EditLesson { .. } => rec("drawing", "lesson", id, Some(drawing::lesson(c, id)?.course_id), None),
-            Op::EditWork { module, .. } => rec(module, kind, id, None, None),
+            Op::Item { module, .. } | Op::EditWork { module, .. } => rec(module, kind, id, None, None),
             _ => rec(module_of(kind), kind, id, None, None),
         }))
     }
@@ -186,7 +194,9 @@ impl Op {
 
 fn module_of(kind: &str) -> &'static str {
     match kind {
-        "entry" | "account" => "finance",
+        "entry" | "account" | "fixed" => "finance",
+        "day" => "days",
+        "bookmark" => "bookmarks",
         "task" => "todo",
         "job" => "jobs",
         "book" => "books",
@@ -198,13 +208,14 @@ fn module_of(kind: &str) -> &'static str {
     }
 }
 
-/// 柚子 never writes a locked article or one in the trash (nor reads them: data.rs `readable_articles`).
-fn writable_article(c: &Connection, id: i64) -> Result<(), String> {
+/// Restoration is explicit and never unlocks an article.
+fn writable_article(c: &Connection, id: i64, restore: bool) -> Result<(), String> {
     let s = articles::list(c, &articles::Filter { view: Some("any".into()), id: Some(id), ..Default::default() })?.pop().ok_or("找不到这篇文章，可能已经被删除了")?;
     if s.locked {
         return Err("这篇加密了：柚子不看也不改加密的文章".into());
     }
-    if s.trashed {
+    if restore && !s.trashed { return Err("这篇不在废纸篓，请去掉 restore".into()) }
+    if s.trashed && !restore {
         return Err("这篇在废纸篓里：先捡回来再改".into());
     }
     Ok(())
@@ -217,6 +228,13 @@ pub fn apply(c: &Connection, op: &Op, today: &str) -> Result<Written, String> {
         Op::Day { .. } => super::days::apply(c, op, today)?,
         Op::Item { .. } => super::made::apply(c, op, today)?,
         Op::Delete(_) => super::delete::apply(c, op, today)?,
+        Op::Fixed { id, patch: p } => {
+            let f = match id {
+                Some(id) => finance::update_fixed(c,*id,patch(p)?,today)?,
+                None => finance::create_fixed(c,patch(p)?,today)?,
+            };
+            rec("finance","fixed",f.id,None,None)
+        }
         Op::AddEntry { patch: p } => {
             let e = finance::create_entry(c, patch(p)?)?;
             rec("finance", "entry", e.id, None, Some(e.day))
@@ -245,7 +263,29 @@ pub fn apply(c: &Connection, op: &Op, today: &str) -> Result<Written, String> {
             task_rec(&todo::task(c, *id)?)
         }
         Op::AddJob { patch: p } => rec("jobs", "job", jobs::create_job(c, patch(p)?, today)?.id, None, None),
-        Op::EditJob { id, patch: p } => rec("jobs", "job", jobs::update_job(c, *id, patch(p)?, today)?.id, None, None),
+        Op::EditJob { id, patch: p, step, append, follow_up } => {
+            // Earlier items on this card may already have changed another step.
+            let j = jobs::job(c, *id, today)?;
+            let mut update: jobs::JobPatch = patch(p)?;
+            if let Some(step) = step {
+                let mut steps = j.steps;
+                match steps.iter_mut().find(|s| s.status_id == step.status_id) {
+                    Some(s) if s.done || step.done => *s = step.clone(),
+                    None if step.done => steps.push(step.clone()),
+                    _ => return Err("没有勾上这一步，请核对 status".into()),
+                }
+                update.steps = Some(steps);
+            }
+            if let Some(note) = append {
+                update.note = Some(Some(match j.note {
+                    Some(old) => format!("{old}\n{note}"),
+                    None => note.clone(),
+                }));
+            }
+            if step.is_some() || append.is_some() || p != &json!({}) { jobs::update_job(c, *id, update, today)?; }
+            if *follow_up { jobs::follow_up(c, *id, today)?; }
+            rec("jobs", "job", *id, None, None)
+        }
         Op::AddWork { module, patch: p } => {
             let id = if module == "books" { books::create(c, patch(p)?)?.id } else { films::create(c, patch(p)?)?.id };
             rec(module, work_kind(module), id, None, None)
@@ -263,7 +303,7 @@ pub fn apply(c: &Connection, op: &Op, today: &str) -> Result<Written, String> {
             rec("drawing", "lesson", l.id, Some(l.course_id), None)
         }
         Op::AddTrip { patch: p, template } => rec("packing", "trip", packing::create_trip(c, patch(p)?, *template)?.id, None, None),
-        Op::EditTrip { id, patch: p, add, pack } => {
+        Op::EditTrip { id, patch: p, add, pack, unpack, remove } => {
             packing::trip(c, *id)?;
             let tx = Tx::begin(c)?;
             if let Some(p) = p {
@@ -272,11 +312,15 @@ pub fn apply(c: &Connection, op: &Op, today: &str) -> Result<Written, String> {
             for name in add {
                 packing::create_item(&tx, packing::List::Trip, *id, packing::ItemPatch { name: Some(name.clone()), ..Default::default() })?;
             }
-            for item in pack {
+            for item in pack.iter().chain(unpack).chain(remove) {
                 if packing::item(&tx, packing::List::Trip, *item)?.parent_id != *id {
                     return Err("这件物品不在这次出行里".into());
                 }
-                packing::update_item(&tx, packing::List::Trip, *item, packing::ItemPatch { packed: Some(true), ..Default::default() })?;
+                if remove.contains(item) {
+                    packing::delete_item(&tx, packing::List::Trip, *item)?;
+                } else {
+                    packing::update_item(&tx, packing::List::Trip, *item, packing::ItemPatch { packed: Some(pack.contains(item)), ..Default::default() })?;
+                }
             }
             tx.commit()?;
             rec("packing", "trip", *id, None, None)
@@ -285,10 +329,14 @@ pub fn apply(c: &Connection, op: &Op, today: &str) -> Result<Written, String> {
         Op::EditNote { id, patch: p } => rec("notes", "note", notes::update(c, *id, patch(p)?)?.id, None, None),
         Op::AddArticle { patch: p } => rec("articles", "article", articles::create(c, patch(p)?)?.id, None, None),
         Op::EditArticle { id, edit } => {
-            writable_article(c, *id)?;
+            writable_article(c, *id, edit.restore)?;
+            if edit.restore { articles::restore(c, *id)?; }
             let now = articles::get(c, *id, None)?.content;
             let next = edit.apply(&now).ok_or("文章里已经没有要改的那一段了（可能刚改过）：再说一次要改哪里")?;
-            rec("articles", "article", articles::update(c, *id, articles::Patch { content: Some(next), ..Default::default() }, None)?.id, None, None)
+            if next != now || edit.pinned.is_some() || edit.archived.is_some() {
+                articles::update(c, *id, articles::Patch { content: (next != now).then_some(next), pinned: edit.pinned, archived: edit.archived, ..Default::default() }, None)?;
+            }
+            rec("articles", "article", *id, None, None)
         }
     })
 }
@@ -298,6 +346,12 @@ pub fn apply(c: &Connection, op: &Op, today: &str) -> Result<Written, String> {
 /// The record's rows (first query: the record itself; None when it is gone), hashed (FNV-1a).
 pub fn fingerprint(c: &Connection, kind: &str, id: i64) -> Option<String> {
     let sqls: &[&str] = match kind {
+        "fixed" => &["SELECT * FROM fin_fixed WHERE id = ?1"],
+        "day" => &["SELECT * FROM days WHERE id = ?1", "SELECT * FROM day_gifts WHERE day_id = ?1 ORDER BY id"],
+        "bookmark" => &["SELECT * FROM bookmarks WHERE id = ?1"],
+        "list_item" => &["SELECT * FROM list_items WHERE id = ?1"],
+        "progress_course" => &["SELECT * FROM progress_courses WHERE id = ?1"],
+        "progress_lesson" => &["SELECT * FROM progress_lessons WHERE id = ?1"],
         "entry" => &["SELECT * FROM fin_entries WHERE id = ?1"],
         "account" => &["SELECT id FROM fin_accounts WHERE id = ?1", "SELECT * FROM fin_balances WHERE account_id = ?1 ORDER BY day"],
         "task" => &["SELECT * FROM todo_tasks WHERE id = ?1", "SELECT * FROM todo_logs WHERE task_id = ?1 ORDER BY id"],
@@ -340,14 +394,14 @@ pub fn fingerprint(c: &Connection, kind: &str, id: i64) -> Option<String> {
 /// One line of a record on the card (None = empty).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Line {
-    pub label: &'static str,
+    pub label: String,
     pub value: Option<String>,
     /// Long text (shown with its changes marked).
     pub long: bool,
 }
 
 fn line(label: &'static str, value: Option<String>) -> Line {
-    Line { label, value, long: false }
+    Line { label: label.into(), value, long: false }
 }
 
 fn slash(d: &str) -> String {
@@ -394,9 +448,54 @@ fn task_state(t: &todo::Task) -> String {
 
 /// The record's lines on the card (`fresh`: just made — a new task's 没完成 isn't worth a line).
 pub fn show(c: &Connection, w: &Written, today: &str, fresh: bool) -> Result<Vec<Line>, String> {
+    let yes = |b: bool| Some(if b { "是" } else { "否" }.to_string());
     Ok(match w.kind.as_str() {
+        "day" => {
+            let d = days::get(c,today,w.id)?;
+            let repeat = match d.repeat { days::Repeat::None => "不重复", days::Repeat::Year => "每年", days::Repeat::Month => "每月", days::Repeat::Week => "每周" };
+            vec![line("名称",Some(d.name)), line("类型",Some(d.kind.label().into())), line("日期",Some(d.date)), line("重复",Some(repeat.into())),
+                line("提前提醒",(!d.remind.is_empty()).then(|| d.remind.iter().map(|n| format!("{n}天")).collect::<Vec<_>>().join("、"))),
+                line("置顶",yes(d.pinned)), line("备注",d.note), line("点子",d.ideas),
+                line("礼物",(!d.gifts.is_empty()).then(|| d.gifts.iter().map(|g| format!("{} {}",g.year,g.gift)).collect::<Vec<_>>().join("\n")))]
+        }
+        "bookmark" => {
+            let all = bookmarks::list(c)?;
+            let (b,path) = bookmarks::in_order(&all).into_iter().find(|(b,_)| b.id == w.id).ok_or("找不到网址")?;
+            vec![line("名称",Some(b.title.clone())), line("网址",Some(b.url.clone())), line("文件夹",Some(if path.is_empty() { "顶层".into() } else { path.join(" / ") })), line("首页",yes(b.on_home))]
+        }
+        "list_item" => {
+            let i = lists::item(c,w.id)?;
+            let mut v = vec![line("模块",Some(custom::get(c,i.module_id)?.name)),line("名称",Some(i.name))];
+            for f in lists::fields(c,i.module_id)? {
+                let value = i.values.get(&f.id.to_string()).map(|x| lists::value_text(&f,x));
+                v.push(Line { label: format!("字段 · {}", f.name), value, long: false });
+            }
+            v
+        }
+        "progress_course" => {
+            let co = progress::course(c,w.id)?;
+            vec![line("模块",Some(custom::get(c,co.module_id)?.name)),line("课程",Some(co.name)),line("备注",co.note)]
+        }
+        "progress_lesson" => {
+            let l = progress::lesson(c,w.id)?;
+            let co = progress::course(c,l.course_id)?;
+            let names = kinds::name_map(c,&w.module)?;
+            let status = match l.status.as_str() { "done" => "已完成", "doing" => "进行中", _ => "未开始" };
+            vec![line("模块",Some(custom::get(c,co.module_id)?.name)),line("课程",Some(co.name)),line("编号",l.code),line("标题",Some(l.title)),
+                line("类型",l.kind_id.and_then(|k| names.get(&k).cloned())),line("状态",Some(status.into())),line("完成月份",l.finished_month),line("备注",l.note)]
+        }
+        "fixed" => {
+            let f = finance::fixed(c,w.id)?;
+            let income = f.flow == finance::Flow::In;
+            let names = kinds::name_map(c,if income { finance::IN_KINDS } else { finance::OUT_KINDS })?;
+            vec![line("名称",Some(f.name)),line("收支",Some(if income { "收入" } else { "支出" }.into())),line("金额",Some(super::data::money(f.amount,f.currency))),
+                line("分类",f.kind_id.and_then(|k| names.get(&k).cloned())),line("周期",Some(f.rule)),line("下次",Some(f.next_day)),line("停用",yes(f.stopped)),line("备注",f.note)]
+        }
         "entry" => {
             let e = finance::entry(c, w.id)?;
+            let original = e.refund_of.map(|id| finance::entry(c,id)).transpose()?.map(|o| {
+                format!("{} {} {}〔entry {}〕",o.day,o.note.unwrap_or_default(),super::data::money(o.amount,o.currency),o.id)
+            });
             let inflow = e.flow == finance::Flow::In;
             let names = kinds::name_map(c, if inflow { finance::IN_KINDS } else { finance::OUT_KINDS })?;
             let day = match &e.end_day {
@@ -404,7 +503,8 @@ pub fn show(c: &Connection, w: &Written, today: &str, fresh: bool) -> Result<Vec
                 None => slash(&e.day),
             };
             vec![
-                line("收支", Some(if inflow { "收入" } else { "支出" }.into())),
+                line("原支出", original),
+                line("收支", Some(if e.is_refund { "退款" } else if inflow { "收入" } else { "支出" }.into())),
                 line("金额", Some(super::super::data::money(e.amount, e.currency))),
                 line("日期", Some(day)),
                 line("分类", Some(e.kind_id.and_then(|k| names.get(&k).cloned()).unwrap_or_else(|| "未分类".into()))),
@@ -433,7 +533,7 @@ pub fn show(c: &Connection, w: &Written, today: &str, fresh: bool) -> Result<Vec
             if let Some(p) = t.parent_id {
                 place.push(todo::task(c, p)?.title);
             }
-            let mut v = vec![line("任务", Some(t.title.clone())), line("在", Some(place.join(" / "))), line("时间", when(&t)), Line { label: "内容", value: t.note.clone(), long: true }];
+            let mut v = vec![line("任务", Some(t.title.clone())), line("在", Some(place.join(" / "))), line("时间", when(&t)), Line { label: "内容".into(), value: t.note.clone(), long: true }];
             if !fresh {
                 v.push(line("状态", Some(task_state(&t))));
             }
@@ -452,8 +552,11 @@ pub fn show(c: &Connection, w: &Written, today: &str, fresh: bool) -> Result<Vec
                 line("岗位", j.position),
                 line("地点", j.location),
                 line("渠道", j.kind_id.and_then(|k| channels.get(&k).cloned())),
+                line("链接",j.link),
+                line("跟进",j.followed_on),
+                line("时间线",Some(j.steps.iter().filter(|x| x.done).filter_map(|x| sts.iter().find(|s| s.id == x.status_id).map(|s| format!("{} {}",s.name,x.done_on.as_deref().unwrap_or("")))).collect::<Vec<_>>().join("、"))),
                 line("进度", progress),
-                Line { label: "备注", value: j.note, long: true },
+                Line { label: "备注".into(), value: j.note, long: true },
             ]
         }
         "book" | "film" => {
@@ -484,6 +587,7 @@ pub fn show(c: &Connection, w: &Written, today: &str, fresh: bool) -> Result<Vec
                 line("课程", Some(drawing::course(c, l.course_id)?.name)),
                 line("课节", Some(name)),
                 line("状态", status_label("drawing", l.status)),
+                line("备注", l.note),
                 line("画完", l.finished_month.map(|m| slash(&m))),
             ]
         }
@@ -491,12 +595,16 @@ pub fn show(c: &Connection, w: &Written, today: &str, fresh: bool) -> Result<Vec
             let t = packing::trip(c, w.id)?;
             vec![
                 line("出行", Some(t.name)),
+                line("备注", t.note),
                 line("出发", t.depart_on.map(|d| slash(&d))),
                 line("模板", t.template_name),
                 line("物品", Some(format!("共 {} 件 · 装好 {} 件", t.total, t.packed))),
             ]
         }
-        "note" => vec![Line { label: "内容", value: Some(notes::get(c, w.id)?.content), long: true }],
+        "note" => {
+            let n = notes::get(c,w.id)?;
+            vec![Line { label: "内容".into(), value: Some(n.content), long: true },line("置顶",yes(n.pinned))]
+        }
         // an edit's 内容 is the part it changes (make.rs `changed_part`), not the whole text twice
         "article" => {
             let a = articles::get(c, w.id, None)?;
@@ -504,10 +612,11 @@ pub fn show(c: &Connection, w: &Written, today: &str, fresh: bool) -> Result<Vec
             let mut v = vec![
                 line("标题", Some(super::super::data::article_title(&a.title))),
                 line("标签", (!a.tags.is_empty()).then(|| a.tags.iter().map(|t| format!("#{t}")).collect::<Vec<_>>().join(" "))),
+                line("置顶",yes(a.pinned)), line("归档",yes(a.archived)), line("废纸篓",yes(a.trashed_at.is_some())),
                 line("字数", Some(format!("{words} 字"))),
             ];
             if fresh {
-                v.push(Line { label: "内容", value: Some(a.content), long: true });
+                v.push(Line { label: "内容".into(), value: Some(a.content), long: true });
             }
             v
         }
@@ -517,6 +626,12 @@ pub fn show(c: &Connection, w: &Written, today: &str, fresh: bool) -> Result<Vec
 
 /// The lines that name a record (kept on an edit even when unchanged).
 const IDENTITY: &[(&str, &[&str])] = &[
+    ("day", &["名称","日期"]),
+    ("bookmark", &["名称","网址"]),
+    ("fixed", &["名称"]),
+    ("list_item", &["模块","名称"]),
+    ("progress_course", &["模块","课程"]),
+    ("progress_lesson", &["模块","课程","标题"]),
     ("entry", &["日期", "备注", "金额"]),
     ("account", &["账户"]),
     ("task", &["任务"]),
@@ -538,8 +653,11 @@ pub fn name_of(kind: &str, lines: &[Line]) -> String {
     let s = match kind {
         "entry" => {
             let day = v("日期").map(|d| d.get(5..).unwrap_or(d).to_string());
-            [day.as_deref(), v("备注").or(v("分类")), v("金额")].into_iter().flatten().collect::<Vec<_>>().join(" ")
+            [day.as_deref(), v("备注").or(v("分类")), v("金额"), v("原支出")].into_iter().flatten().collect::<Vec<_>>().join(" ")
         }
+        "list_item" | "progress_course" | "progress_lesson" => [v("模块"),v("课程"),v("名称").or(v("标题"))].into_iter().flatten().collect::<Vec<_>>().join(" · "),
+        "day" => [v("名称"),v("日期")].into_iter().flatten().collect::<Vec<_>>().join(" · "),
+        "bookmark" => v("名称").filter(|n| !n.is_empty()).or(v("网址")).unwrap_or_default().into(),
         "account" => v("账户").unwrap_or_default().to_string(),
         "task" => v("任务").unwrap_or_default().to_string(),
         "job" => [v("公司"), v("岗位")].into_iter().flatten().collect::<Vec<_>>().join(" · "),
@@ -557,18 +675,18 @@ const EMPTY: &str = "（空）";
 /// The card's fields: everything filled in (new), or what changes plus what names it (edit).
 pub fn fields(kind: &str, before: Option<&[Line]>, after: &[Line]) -> Vec<Field> {
     let Some(before) = before else {
-        return after.iter().filter_map(|l| l.value.clone().map(|v| Field { label: l.label.into(), before: None, after: v, long: l.long })).collect();
+        return after.iter().filter_map(|l| l.value.clone().map(|v| Field { label: l.label.clone(), before: None, after: v, long: l.long })).collect();
     };
     let names = IDENTITY.iter().find(|(k, _)| *k == kind).map_or(&[][..], |(_, n)| *n);
     after
         .iter()
         .filter_map(|l| {
-            let b = value(before, l.label);
+            let b = value(before, &l.label);
             let a = l.value.as_deref();
             if b != a {
-                Some(Field { label: l.label.into(), before: Some(b.unwrap_or(EMPTY).into()), after: a.unwrap_or(EMPTY).into(), long: l.long })
+                Some(Field { label: l.label.clone(), before: Some(b.unwrap_or(EMPTY).into()), after: a.unwrap_or(EMPTY).into(), long: l.long })
             } else {
-                a.filter(|_| names.contains(&l.label)).map(|a| Field { label: l.label.into(), before: None, after: a.into(), long: l.long })
+                a.filter(|_| names.contains(&l.label.as_str())).map(|a| Field { label: l.label.clone(), before: None, after: a.into(), long: l.long })
             }
         })
         .collect()
