@@ -92,6 +92,10 @@ pub fn aliased(tool: &str, args: Value) -> Value {
         TASK => {
             renamed(&mut o, "task", "find");
             renamed(&mut o, "title", "name");
+            // an edit can't take it: left empty, it says nothing
+            if !add && o.get("parent").is_some_and(|p| p == "") {
+                o.remove("parent");
+            }
             // 「done: true」 on a task's edit: what the list's circle does; `amount`: a log
             if !on_task(&o) {
                 return Value::Object(o);
