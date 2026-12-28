@@ -1,11 +1,11 @@
 // Transcript.tsx's card under a reply that proposed writes (youzi/act): ticks, picks, changes marked, 取消 / 确认.
 import { Fragment, useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Pencil } from "@/shared/icons";
+import { ChevronDown, Pencil } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
 import { Tip } from "@/shared/handParts";
 import { Button } from "@/shared/ui";
-import { youziApi, type Card, type CardField, type QueryRecord } from "./api";
+import { youziApi, type Card, type CardDoomed, type CardField, type QueryRecord } from "./api";
 import { DiffView } from "./DiffView";
 import { SideItemDialog } from "./SideSetup";
 
@@ -34,7 +34,62 @@ function CardFields(props: { fields: CardField[] }) {
   );
 }
 
-/** Under a reply that proposed writes: one tick per item (several records fit: pick one), then 取消 / 确认. */
+/** Records of a delete shown before 展开. */
+const FEW = 8;
+
+/** A delete: every record with its own tick (none when there is one: the item's does), then what else changes. */
+function DoomedList(props: { doomed: CardDoomed; pending: boolean; busy: boolean; keeps: (i: number) => boolean; onToggle: (i: number) => void }) {
+  const { items, notes } = props.doomed;
+  const [open, setOpen] = useState(false);
+  const many = items.length > FEW;
+  const rows = (
+    <ul className="flex flex-col gap-1 text-xs">
+      {(many && !open ? items.slice(0, FEW) : items).map((r, i) => {
+        const text = (
+          <span className="min-w-0 flex-1 break-words">
+            <span className={props.pending && props.keeps(i) ? "text-muted-foreground" : ""}>{r.title}</span>
+            {r.along && <span className="ml-1.5 text-muted-foreground">{r.along}</span>}
+            {r.why && <span className="block text-muted-foreground">{r.why}</span>}
+          </span>
+        );
+        return (
+          <li key={`${r.kind}:${r.id}`}>
+            {props.pending && items.length > 1 ? (
+              <label className="flex items-start gap-1.5">
+                <input type="checkbox" checked={!props.keeps(i)} disabled={props.busy} onChange={() => props.onToggle(i)} className="mt-0.5 size-3 shrink-0 accent-[var(--primary)]" />
+                {text}
+              </label>
+            ) : (
+              <div className="flex">{text}</div>
+            )}
+          </li>
+        );
+      })}
+    </ul>
+  );
+  return (
+    <div className="mt-1">
+      {many && open ? <div className="max-h-72 overflow-y-auto py-0.5 pr-3">{rows}</div> : rows}
+      {many && (
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className="mt-1 inline-flex items-center gap-1 rounded-control text-xs text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+          <ChevronDown size={12} className={open ? "rotate-180" : undefined} />
+          {open ? "收起" : `全部 ${items.length} 条`}
+        </button>
+      )}
+      {notes.length > 0 && (
+        <ul className="mt-1.5 list-disc pl-4 text-xs text-muted-foreground">
+          {notes.map((n) => (
+            <li key={n} className="break-words">
+              {n}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Under a reply that proposed writes: one tick per item (several records fit: pick one; a delete: one per record too), then 取消 / 确认 (only deletes: 删除). */
 export function ProposalCard(props: { card: Card; streaming: boolean; onOpen: (r: QueryRecord) => void }) {
   // 开子对话: changed on the card (Rust answers with the card as it is now)
   const [edited, setEdited] = useState<Card | null>(null);
@@ -45,14 +100,20 @@ export function ProposalCard(props: { card: Card; streaming: boolean; onOpen: (r
   const toast = useToast();
   const [off, setOff] = useState<Set<number>>(() => new Set());
   const [chosen, setChosen] = useState<Map<number, number>>(() => new Map());
+  // a delete's records to keep, "position:index"
+  const [kept, setKept] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
   const pending = card.state === "pending";
-  const ticked = card.items.filter((i) => !off.has(i.position));
+  const skipOf = (i: Card["items"][number]) => (i.doomed?.items ?? []).flatMap((_, k) => (kept.has(`${i.position}:${k}`) ? [k] : []));
+  const isOn = (i: Card["items"][number]) => !off.has(i.position) && !(i.doomed && skipOf(i).length === i.doomed.items.length);
+  const ticked = card.items.filter(isOn);
+  const deletes = ticked.some((i) => i.doomed);
+  const onlyDeletes = (ticked.length ? ticked : card.items).every((i) => i.doomed);
   const unpicked = ticked.some((i) => i.options && !chosen.has(i.position));
   const decide = async (confirm: boolean) => {
     setBusy(true);
     try {
-      setEdited(await (confirm ? youziApi.confirmCard(card.runId, ticked.map((i) => ({ position: i.position, option: chosen.get(i.position) ?? null }))) : youziApi.cancelCard(card.runId)));
+      setEdited(await (confirm ? youziApi.confirmCard(card.runId, ticked.map((i) => ({ position: i.position, option: chosen.get(i.position) ?? null, skip: skipOf(i) }))) : youziApi.cancelCard(card.runId)));
       await qc.invalidateQueries(); // the records show in their modules too
     } catch (err) {
       toast(errorText(err), "error");
@@ -60,7 +121,21 @@ export function ProposalCard(props: { card: Card; streaming: boolean; onOpen: (r
       setBusy(false);
     }
   };
-  const toggle = (p: number) => setOff((s) => (s.has(p) ? new Set([...s].filter((x) => x !== p)) : new Set(s).add(p)));
+  const toggle = (i: Card["items"][number]) => {
+    const p = i.position;
+    const on = isOn(i);
+    setOff((s) => (on ? new Set(s).add(p) : new Set([...s].filter((x) => x !== p))));
+    // ticked again with every record kept: all of them
+    if (!on && skipOf(i).length === i.doomed?.items.length) setKept((s) => new Set([...s].filter((x) => !x.startsWith(`${p}:`))));
+  };
+  const toggleOne = (i: Card["items"][number], k: number) => {
+    const key = `${i.position}:${k}`;
+    // the item is off: ticking one record deletes only that one
+    if (off.has(i.position)) {
+      setOff((s) => new Set([...s].filter((x) => x !== i.position)));
+      setKept((s) => new Set([...s].filter((x) => x !== key).concat(i.doomed!.items.flatMap((_, n) => (n === k ? [] : [`${i.position}:${n}`])))));
+    } else setKept((s) => (s.has(key) ? new Set([...s].filter((x) => x !== key)) : new Set(s).add(key)));
+  };
   return (
     <div data-find-skip className="mt-2 max-w-md rounded-card border bg-card text-sm">
       <ul className="divide-y">
@@ -73,15 +148,17 @@ export function ProposalCard(props: { card: Card; streaming: boolean; onOpen: (r
             <li key={it.position} className={`flex items-start gap-2 px-3 py-2 ${!pending && !w ? "text-muted-foreground" : ""}`}>
               <input
                 type="checkbox"
-                checked={pending ? !off.has(it.position) : it.checked}
+                checked={pending ? isOn(it) : it.checked}
                 disabled={!pending || busy}
-                onChange={() => toggle(it.position)}
+                onChange={() => toggle(it)}
                 aria-label={`${it.label}：${it.title}`}
                 className="mt-1 size-3.5 shrink-0 accent-[var(--primary)]"
               />
               <div className="min-w-0 flex-1">
                 <p className="flex items-center gap-1 font-bold">
                   {it.label}
+                  {it.doomed && it.doomed.items.length > 1 && <span className="min-w-0 truncate font-normal text-muted-foreground">{it.title}</span>}
+                  {it.doomed?.judged && <span className="shrink-0 rounded-control bg-accent px-1.5 text-xs font-normal text-accent-foreground">柚子判断的</span>}
                   {pending && it.side && (
                     <button type="button" aria-label="改" disabled={busy || props.streaming} onClick={() => setEditing(it.position)} className="pm-tip-host rounded-control p-0.5 font-normal text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
                       <Pencil size={12} />
@@ -108,11 +185,14 @@ export function ProposalCard(props: { card: Card; streaming: boolean; onOpen: (r
                   </div>
                 )}
                 {!pending && it.options && !w && <p className="mt-0.5 text-xs">{it.title}</p>}
+                {it.doomed && <DoomedList doomed={it.doomed} pending={pending} busy={busy} keeps={(k) => off.has(it.position) || kept.has(`${it.position}:${k}`)} onToggle={(k) => toggleOne(it, k)} />}
                 {fields.length > 0 && <CardFields fields={fields} />}
               </div>
               {w &&
                 (w.gone ? (
                   <span className="shrink-0 text-xs text-muted-foreground">已撤销</span>
+                ) : it.doomed ? (
+                  <span className="shrink-0 text-xs text-muted-foreground">已删除</span>
                 ) : (
                   <button
                     type="button"
@@ -132,8 +212,8 @@ export function ProposalCard(props: { card: Card; streaming: boolean; onOpen: (r
             <Button disabled={busy || props.streaming} onClick={() => void decide(false)}>
               取消
             </Button>
-            <Button variant="primary" disabled={busy || props.streaming || !ticked.length || unpicked} onClick={() => void decide(true)}>
-              确认
+            <Button variant={deletes ? "danger" : "primary"} disabled={busy || props.streaming || !ticked.length || unpicked} onClick={() => void decide(true)}>
+              {onlyDeletes ? "删除" : "确认"}
             </Button>
           </>
         ) : (

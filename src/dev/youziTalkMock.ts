@@ -6,7 +6,7 @@ import type { RaterRecord, RaterReview } from "@/modules/youzi/assistants/raterA
 import { janitorCards, janitorReply, janitorChat } from "./janitorMock";
 import { pKbAttach, pKbLibs, pkb, pKbOwn, pKbScope, pKbView, pKbBuilt } from "./youziKbMock";
 import { seekerMock, seekerHandlers } from "./seekerMock";
-import { type PQuery, type PCard, pSideFields, pCardOut, type PField, pActCalls, pWriteOperation, pActModule, pSends, pPartLabel, pPropose, pMockCalls, pLookup, pPage, type PPage, P_MODULES, type PChoice, pActLabel, actTarget, pPrint, pApply, type PWritten, type PSideItem, pDataCloud, pMcpInfo, pMcp, pRules } from "./youziDataMock";
+import { type PQuery, type PCard, pSideFields, pCardOut, type PField, pActCalls, pWriteOperation, pActModule, pSends, pPartLabel, pPropose, pMockCalls, pLookup, pPage, type PPage, P_MODULES, type PChoice, pActLabel, actTarget, pPrint, pApply, type PWritten, type PSideItem, pDoomNotes, pDataCloud, pMcpInfo, pMcp, pRules } from "./youziDataMock";
 import { ownCall, type OwnCall, mockTime, ruleText, OPEN_PAGES } from "./ownMock";
 import { pSearch } from "./youziAssistantsMock";
 import { pSchedules } from "./youziScheduleMock";
@@ -103,7 +103,7 @@ export const pTalk = {
 const P_MOODS = ["success", "wink", "surprised", "worried", "idle"];
 /** prompts.rs PERSONA / FLOOR */
 export const P_PERSONA = "# 柚子\n\n你是柚子，住在 Pomelo 里，是 Elen 的老朋友\n\n## 说话\n- 像老朋友聊天，轻松随意，能开玩笑，偶尔用个表情\n- 说得短，先说结论，再说为什么\n  - 细节等 Elen 问了再讲\n- 称呼就叫 Elen\n- 不说套话，不为自己辩解\n- 真有要紧的风险才提，一句话说清楚\n- 回答正常使用标点\n\n## 做事\n- 有自己的看法，不同意就直说为什么，最后听 Elen 的\n- 说了做就做到\n- 不确定就说不确定，不编\n- 能直接做的先做，要 Elen 定的一次问清楚";
-export const P_FLOOR = ["写 Pomelo 的数据只出卡片，Elen 点了才写", "不删 Pomelo 的数据，不碰芝麻开门", "不能发给云端的模块不读", "花钱的事先问", "缺了必填的先问，不猜", "没列出的工具在 pomelo_tools 的目录里，用前先加载"];
+export const P_FLOOR = ["写 Pomelo 的数据只出卡片，Elen 点了才写", "删 Pomelo 的数据也只出卡片，不碰芝麻开门", "不能发给云端的模块不读", "花钱的事先问", "缺了必填的先问，不猜", "没列出的工具在 pomelo_tools 的目录里，用前先加载"];
 type PRecalled = { segmentId: number | null; messageId: number | null; day: string; topic: string; text: string };
 /** Made-up earlier days of the main conversation (days ago, topic, question, reply), for the calendar and 想起了. */
 const P_EARLIER: [number, string, string, string][] = [
@@ -1179,13 +1179,19 @@ export const talkHandlers: Record<string, (a: Args) => unknown> = {
     const c = pky.cards.get(a.runId as number);
     if (!c) throw "找不到这张卡片";
     if (c.state !== "pending") throw "这张卡片已经处理过了";
-    const picks = a.picks as { position: number; option: number | null }[];
+    const picks = a.picks as { position: number; option: number | null; skip?: number[] }[];
     if (!picks.length) throw "至少勾上一条";
     const hidden = (ipc.settings.get("ui.module_hidden") as string[] | undefined) ?? [];
     const todo = picks.map((p) => {
       const it = c.items.find((i) => i.position === p.position);
       if (!it) throw "卡片里没有这一条";
       if (hidden.includes(it.module)) throw `${P_MODULES.find((m) => m[0] === it.module)![1]}已在模块坞里隐藏，不能记`;
+      if (it.op.op === "delete") {
+        const items = (it.op.items as Parameters<typeof pDoomNotes>[0]).filter((_, i) => !p.skip?.includes(i));
+        if (!items.length) throw "至少勾上一条";
+        if (items.some((x) => !pPrint(x.kind, x.id))) throw "有改动，重新让柚子提一次";
+        return { it, op: { ...it.op, items, notes: pDoomNotes(items) }, choice: null as PChoice | null, k: null as number | null };
+      }
       if (!it.options) return { it, op: it.op, choice: null as PChoice | null, k: null as number | null };
       if (p.option == null) throw `第 ${p.position + 1} 条还没选是哪一条`;
       const choice = it.options[p.option];
@@ -1202,8 +1208,8 @@ export const talkHandlers: Record<string, (a: Args) => unknown> = {
     )({}) as PWritten[];
     c.state = "confirmed";
     for (const i of c.items) Object.assign(i, { checked: false, written: null });
-    todo.forEach(({ it, choice, k }, n) => {
-      Object.assign(it, { checked: true, written: written[n] });
+    todo.forEach(({ it, op, choice, k }, n) => {
+      Object.assign(it, { checked: true, written: written[n], ...(op.op === "delete" ? { op } : {}) });
       if (choice) Object.assign(it, { chosen: k, title: choice.title, fields: choice.fields });
     });
     return pCardOut(c);
