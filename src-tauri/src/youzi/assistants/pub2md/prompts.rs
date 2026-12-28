@@ -218,6 +218,7 @@ pub fn terms_system(rules: &str, from: &str, to: &str, wishes: &str, web: bool) 
     format!(
         "{TERMS}{}
 - {web}
+
 {wishes}
 
 ## 只输出一个 JSON，每条一行，不缩进

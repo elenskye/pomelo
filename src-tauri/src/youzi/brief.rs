@@ -208,7 +208,7 @@ pub fn set_prompt(conn: &Connection, prompt: Option<&str>) -> Result<(), String>
 
 /// The prompt as sent: `part` (mine or `DEFAULT_PROMPT`) and the mood line's rule, unless it asks for that already.
 pub fn with_mood(part: &str) -> String {
-    if part.contains("心情：轻松") { part.to_string() } else { format!("{}\n{MOOD_RULE}", part.trim_end()) }
+    if part.contains("心情：轻松") { part.to_string() } else { format!("{}\n\n{MOOD_RULE}", part.trim_end()) }
 }
 
 /// The request: the prompt (and 柚子's persona, for the tone), then the day and what was read.

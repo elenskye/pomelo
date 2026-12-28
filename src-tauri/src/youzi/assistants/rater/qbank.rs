@@ -339,8 +339,8 @@ pub fn prompt_with(parts: &dyn Fn(&str) -> String, w: &Workspace, bank: &Bank, a
         "只输出 JSON\n{\"advice\":\"改了什么（中文，一两句）\",\"answer\":\"新的答案全文\"}".to_string()
     } else {
         let extra = match category {
-            "简历题" => "，\"material\":\"它问的素材编号\"",
-            "突击题" => "，\"from\":\"改写自哪道题的编号（不是改写就不写）\"",
+            "简历题" => ",\"material\":\"它问的素材编号\"",
+            "突击题" => ",\"from\":\"改写自哪道题的编号（不是改写就不写）\"",
             _ => "",
         };
         format!("只输出 JSON\n{{\"advice\":\"这次出了什么、还缺什么（中文，一两句）\",\"questions\":[{{\"question\":\"问题\",\"answer\":\"口述稿\"{extra},\"tags\":[\"标签（可不写）\"]}}]}}")
