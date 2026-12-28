@@ -10,7 +10,7 @@
 //!   written stay in youzi.db (card.rs), so reopening and exporting show them; a record that is gone or
 //!   (an edit) back to how it was shows as 已撤销.
 //! - Same rules as reading: hidden modules are refused; for a cloud model, modules not allowed there
-//!   (钱来钱往 by default) are refused with the sentence the reply starts with. Nothing deletes;
+//!   (钱来钱往 by default) are refused with the sentence the reply starts with. Deletes need confirmation.
 //!   芝麻开门, starting / stopping models, import / export and backups have no tools.
 //! - Tool definitions carry no user data; the names to pick from and the calendar go in the system
 //!   message (`instructions`), only for modules this model may write.
@@ -33,6 +33,7 @@ mod read;
 
 pub use card::{add, card_of, mark_gone, Card};
 pub use ops::Op;
+pub(crate) use ops::writable_article;
 
 use super::data::{self, Access, Answer};
 use crate::modules::common::Tx;
@@ -253,15 +254,17 @@ fn names(c: &Connection, module: &str, today: &str) -> Result<String, String> {
 /// The part of the system message about writing: what may be proposed, the calendar and the names
 /// of the modules this model may write (empty when none).
 pub fn instructions(conn: &Connection, access: &Access, today: &str) -> Result<String, String> {
-    let writable: Vec<&Act> = ACTS.iter().filter(|a| access.allows(cloud_key(a.tool, a.module)) || (is_work(a.tool) && access.allows("films"))).collect();
+    let writable: Vec<&Act> = ACTS.iter().filter(|a| (a.tool == delete::TOOL && delete::definition(access).is_some()) || access.allows(cloud_key(a.tool, a.module)) || (is_work(a.tool) && access.allows("films"))).collect();
     if writable.is_empty() {
         return Ok(String::new());
     }
     let mut s = format!(
-        "【记数据】你可以在柚儿园里新建、修改记录：{}\n\
+        "【记数据】你可以在柚儿园里提议：{}\n\
          - 用对应的工具提议，柚儿园检查后放进回复下面的确认卡片，点「确认」才会写进去\n\
          - 提议后说明已经放进卡片、请确认，不说已经记好、改好\n\
-         - 记数据的工具只能新建、修改记录，不能删除\n\
+         - 明确要删才用 pomelo_delete，按 kind 和范围 in 分批，一批一条卡片项\n  \
+           - 优先写 where 条件让柚儿园查，不抄编号；范围内全删才写 all:true\n  \
+           - 只有需要你判断时才先查，再用 items 逐条写〔task 12〕里的编号和理由 why，说明是你判断的\n\
          \n\
          ## 什么时候提议\n\
          - 明确要记、要改时才提议，「午饭 35」「想读《三体》」「甲公司进面试了」「交房租做完了」都是要记\n\
@@ -340,6 +343,11 @@ pub struct Proposal {
 
 /// One candidate tried in a rolled-back transaction: its lines before and after.
 fn trial(c: &Connection, op: &Op, extra: Vec<Field>, today: &str) -> Result<(Choice, String), String> {
+    if let Op::Delete(d) = op {
+        let tx = Tx::begin(c)?;
+        let w = ops::apply(&tx, op, today)?;
+        return Ok((Choice { title: d.title(), fields: extra, op: op.clone() }, w.module));
+    }
     let target = op.before(c)?;
     let before = match &target {
         Some(w) => Some(ops::show(c, w, today, false)?),
@@ -411,6 +419,7 @@ pub fn answer(tool: &str, result: Result<(&str, usize, &Proposal), String>, repl
             let place = if replaced { format!("已把卡片里编号 {r} 那一条换成") } else { format!("已放进确认卡片（第 {n} 条，编号 {r}）") };
             let text = match p.choices.as_slice() {
                 // the card's own lines, so the reply says what will really be written
+                [one] if tool == delete::TOOL => format!("{place}，等 Elen 确认：删除{}{}", one.title, note),
                 [one] => format!("{place}，等 Elen 确认：{} · {}（{}）{note}", p.label, one.title, one.fields.iter().map(card::field_text).collect::<Vec<_>>().join("；")),
                 many => format!(
                     "{place}，等 Elen 在卡片里选是哪一条再确认：找到 {} 条可能是的{}：{}{note}",
@@ -419,28 +428,36 @@ pub fn answer(tool: &str, result: Result<(&str, usize, &Proposal), String>, repl
                     many.iter().map(|c| c.title.as_str()).collect::<Vec<_>>().join("；")
                 ),
             };
-            Answer { module: a.map(|_| cloud_key(tool, static_module(&p.module)).to_string()), label: format!("提议{} · {}", p.label, p.choices[0].title), state: "ok", text, records: vec![] }
+            Answer { module: a.map(|_| match &p.choices[0].op {
+                Op::Delete(d) => data::cloud_key(&p.module, &d.items[0].kind),
+                _ => cloud_key(tool, &p.module),
+            }.to_string()), label: format!("提议{} · {}", p.label, p.choices[0].title), state: "ok", text, records: vec![] }
         }
         Err(e) => Answer { module: a.map(|a| cloud_key(tool, a.module).to_string()), label: format!("提议{} · 没成", a.map_or("", |a| a.label)), state: "failed", text: format!("没放进卡片：{e}"), records: vec![] },
     }
 }
 
-fn static_module(m: &str) -> &'static str {
-    data::MODULES.iter().find(|x| x.key == m).map_or("", |x| x.key)
-}
-
 /// Hidden / cloud rules for a write call: None = allowed, else the answer that refuses.
 pub fn refused(access: &Access, tool: &str, arguments: &str) -> Option<Answer> {
     let args: Value = serde_json::from_str(arguments).unwrap_or_default();
-    let module = module_for(tool, &args)?;
-    let m = data::MODULES.iter().find(|m| m.key == module)?;
+    let module = if tool == delete::TOOL {
+        match delete::module_for(access, &args) {
+            Ok(m) => m,
+            Err(text) => return Some(Answer { module: None, label: "提议删除 · 没成".into(), state: "failed", text, records: vec![] }),
+        }
+    } else { module_for(tool, &args)? };
+    let name = match data::MODULES.iter().find(|m| m.key == module) {
+        Some(m) => m.label,
+        None if tool == delete::TOOL => "这个模块",
+        None => return None,
+    };
     let label = label_of(tool, module, None);
     if access.hidden.iter().any(|h| h == module) {
-        return Some(Answer { module: Some(m.key.into()), label: format!("提议{label} · 已隐藏"), state: "blocked", text: format!("没有提议：{}在模块坞里隐藏了，柚子不改它的数据。", m.label), records: vec![] });
+        return Some(Answer { module: Some(module.into()), label: format!("提议{label} · 已隐藏"), state: "blocked", text: format!("没有提议：{}在模块坞里隐藏了，柚子不改它的数据。", name), records: vec![] });
     }
-    let key = cloud_key(tool, module);
+    let key = if tool == delete::TOOL { data::cloud_key(module, args["kind"].as_str()?) } else { cloud_key(tool, module) };
     if !access.allows(key) {
-        let what = data::part_label(key).unwrap_or(m.label);
+        let what = data::part_label(key).unwrap_or(name);
         return Some(Answer {
             module: Some(key.into()),
             label: format!("提议{label} · 不发给云端"),

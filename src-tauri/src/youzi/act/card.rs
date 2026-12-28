@@ -13,7 +13,7 @@
 //! - 往知识库加 (kb.rs) is an item too: confirming adds it to youzi.db in its own undo step, after Rater's.
 //! - So is 开子对话 (side.rs): changeable on the card before confirming; made in its own undo step, last.
 
-use super::{kb, side};
+use super::{delete, kb, side};
 use super::ops::{self, Op, Written};
 use super::{act, label_of, Field, Proposal};
 use crate::modules::common::{err, Tx};
@@ -58,6 +58,8 @@ pub struct CardItem {
     /// Ticked when confirmed (pending: true).
     pub checked: bool,
     pub written: Option<Written>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub doomed: Option<delete::Doom>,
     /// 开子对话: what it will make, to change on the card before confirming.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub side: Option<side::Item>,
@@ -79,6 +81,8 @@ pub struct Pick {
     pub position: i64,
     #[serde(default)]
     pub option: Option<i64>,
+    #[serde(default)]
+    pub skip: Vec<i64>,
 }
 
 /// A proposal as an item's columns: title, fields, input, options.
@@ -223,7 +227,7 @@ pub fn pending_text(conn: &Connection, runs: &[i64], allows: impl Fn(&str) -> bo
     let mut lines = vec![];
     for &run in runs {
         let Some(card) = card_of(conn, run)?.filter(|c| c.state == "pending") else { continue };
-        for it in card.items.iter().filter(|it| it.module == kb::MODULE || it.module == side::MODULE || allows(super::cloud_key(&it.tool, &it.module))) {
+        for it in card.items.iter().filter(|it| it.module == kb::MODULE || it.module == side::MODULE || allows(match it.doomed.as_ref().and_then(|d| d.items.first()) { Some(one) => data::cloud_key(&it.module, &one.kind), None => super::cloud_key(&it.tool, &it.module) })) {
             let what = match &it.options {
                 Some(o) => format!("找到 {} 条，等 Elen 在卡片里选", o.len()),
                 None => it.fields.iter().map(field_text).collect::<Vec<_>>().join("；"),
@@ -313,6 +317,7 @@ pub fn card_of(conn: &Connection, run_id: i64) -> Result<Option<Card>, String> {
                 (Some(kind), Some(id)) => Some(Written { module: module.clone(), kind, id, parent, day, gone: false, before }),
                 _ => None,
             };
+            let op = serde_json::from_str::<Op>(&input).ok();
             let label = if qbank::is_tool(&tool) {
                 rater_label(&input)
             } else if tool == kb::TOOL {
@@ -320,14 +325,22 @@ pub fn card_of(conn: &Connection, run_id: i64) -> Result<Option<Card>, String> {
             } else if tool == side::TOOL {
                 side::LABEL.to_string()
             } else {
-                label_of(&tool, &module, serde_json::from_str::<Op>(&input).ok().as_ref())
+                label_of(&tool, &module, op.as_ref())
             };
             let options = options.and_then(|o| serde_json::from_str::<Vec<Stored>>(&o).ok()).map(|v| v.into_iter().map(|s| CardOption { title: s.title, fields: s.fields }).collect());
             let side = (tool == side::TOOL).then(|| serde_json::from_str(&input).ok()).flatten().map(|mut x: side::Item| {
                 x.setup.tools = crate::youzi::tools::ticks(&x.setup.tools);
                 x
             });
-            CardItem { position, label, tool, module, title, fields: serde_json::from_str(&fields).unwrap_or_default(), options, chosen, checked, written, side }
+            let doomed = match op {
+                Some(Op::Delete(mut d)) => {
+                    d.print.clear();
+                    d.module.clear();
+                    Some(d)
+                }
+                _ => None,
+            };
+            CardItem { position, label, doomed, tool, module, title, fields: serde_json::from_str(&fields).unwrap_or_default(), options, chosen, checked, written, side }
         })
         .collect();
     Ok(Some(Card { run_id, state, items }))
@@ -340,6 +353,10 @@ pub const RATER_KIND: &str = "rater";
 /// questions are worked out in `card_of`).
 pub fn mark_gone(pomelo: &Connection, card: &mut Card) {
     for w in card.items.iter_mut().filter_map(|it| it.written.as_mut()).filter(|w| w.kind != RATER_KIND && w.kind != kb::KIND && w.kind != side::KIND) {
+        if w.kind == "deleted" {
+            w.gone = w.before.as_deref().and_then(|s| serde_json::from_str(s).ok()).is_some_and(|one| crate::records::doom::restored(pomelo, &one));
+            continue;
+        }
         let now = ops::fingerprint(pomelo, &w.kind, w.id);
         w.gone = now.is_none() || (w.before.is_some() && now == w.before);
     }
@@ -405,7 +422,12 @@ pub fn confirm(st: &AppState, run_id: i64, picks: &[Pick]) -> Result<Card, Strin
         let today = todo::today(c)?;
         let tx = Tx::begin(c)?;
         let mut out = vec![];
-        for (_, op, _) in &todo_list {
+        for (pos, op, _) in &mut todo_list {
+            if let Op::Delete(d) = op {
+                let pick = picks.iter().find(|p| p.position == *pos).ok_or("找不到勾选项")?;
+                out.push(d.write(&tx, &pick.skip)?);
+                continue;
+            }
             let before = op.target().and_then(|(k, id)| ops::fingerprint(&tx, k, id));
             let mut w = ops::apply(&tx, op, &today)?;
             w.before = before;
@@ -464,7 +486,10 @@ pub fn confirm(st: &AppState, run_id: i64, picks: &[Pick]) -> Result<Card, Strin
         let tx = Tx::begin(c)?;
         tx.execute(&format!("UPDATE cards SET state = 'confirmed', decided_at = {} WHERE run_id = ?1", crate::youzi::store::NOW), [run_id]).map_err(err)?;
         tx.execute("UPDATE card_items SET checked = 0 WHERE run_id = ?1", [run_id]).map_err(err)?;
-        for ((pos, _, chosen), w) in todo_list.iter().zip(&written) {
+        for ((pos, op, chosen), w) in todo_list.iter().zip(&written) {
+            if let Op::Delete(d) = op {
+                tx.execute("UPDATE card_items SET input=?3, title=?4 WHERE run_id=?1 AND position=?2", params![run_id, pos, json(op)?, d.title()]).map_err(err)?;
+            }
             tx.execute(
                 "UPDATE card_items SET checked = 1, record_kind = ?3, record_id = ?4, record_parent = ?5, record_day = ?6, record_before = ?7 WHERE run_id = ?1 AND position = ?2",
                 params![run_id, pos, w.kind, w.id, w.parent, w.day, w.before],

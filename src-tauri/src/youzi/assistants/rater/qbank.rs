@@ -770,7 +770,7 @@ mod tests {
         // the old one is found for `replace` as today's tool, and its answer rewritten in place keeps it a 题库 item
         assert_eq!(st.youzi.with_db(|c| crate::youzi::act::card::find_ref(c, &[], 1, "1")).unwrap(), (1, 0, tool.to_string()));
         st.youzi.with_db(|c| crate::youzi::act::card::replace_rater(c, 1, 0, "pomelo_qbank_general", &p.questions[0].question, &[field("类别", "通用题")], &p.questions[0])).unwrap();
-        let picks: Vec<_> = [0, 2, 3].map(|position| crate::youzi::act::card::Pick { position, option: None }).into();
+        let picks: Vec<_> = [0, 2, 3].map(|position| crate::youzi::act::card::Pick { position, option: None, skip: vec![] }).into();
         let card = crate::youzi::act::card::confirm(&st, 1, &picks).unwrap();
         assert_eq!(card.items.iter().map(|i| (i.checked, i.written.as_ref().map(|w| (w.kind.as_str(), w.gone)))).collect::<Vec<_>>(), [(true, Some(("rater", false))), (false, None), (true, Some(("rater", false))), (true, Some(("rater", false)))]);
         let bank = st.youzi.with_db(|c| read(c)).unwrap();

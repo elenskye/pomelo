@@ -409,7 +409,7 @@ fn the_switches_govern_writing() {
     let list = tools["result"]["tools"].as_array().unwrap();
     assert!(!list.iter().any(|t| t["name"] == TODO));
     assert_eq!(list.iter().find(|t| t["name"] == MEDIA).unwrap()["inputSchema"]["properties"]["kind"]["enum"], json!(["game"]));
-    assert_eq!(list.iter().find(|t| t["name"] == DELETE).unwrap()["inputSchema"]["properties"]["items"]["items"]["properties"]["kind"]["enum"], json!(["game"]));
+    assert_eq!(list.iter().find(|t| t["name"] == DELETE).unwrap()["inputSchema"]["properties"]["kind"]["enum"], json!(["game", "bookmark"]));
 
     // the switch off: nothing, and the codes are gone when it is on again
     r.app.with_db(|c| crate::settings::set(c, data::HIDDEN_KEY, &json!([]))).unwrap();

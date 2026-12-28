@@ -199,7 +199,7 @@ fn module_of(kind: &str) -> &'static str {
 }
 
 /// 柚子 never writes a locked article or one in the trash (nor reads them: data.rs `readable_articles`).
-fn writable_article(c: &Connection, id: i64) -> Result<(), String> {
+pub(crate) fn writable_article(c: &Connection, id: i64) -> Result<(), String> {
     let s = articles::list(c, &articles::Filter { view: Some("any".into()), id: Some(id), ..Default::default() })?.pop().ok_or("找不到这篇文章，可能已经被删除了")?;
     if s.locked {
         return Err("这篇加密了：柚子不看也不改加密的文章".into());

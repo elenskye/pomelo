@@ -223,7 +223,7 @@ fn confirming_writes_the_ticked_items_in_one_undo_step() {
     let n = |t: &str| st.with_db(|c| c.query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get::<_, i64>(0)).map_err(crate::modules::common::err)).unwrap();
     let done = || st.with_db(|c| Ok(todo::task(c, 1)?.done)).unwrap();
     assert!(confirm(&st, 1, &[]).is_err());
-    let picks = [Pick { position: 0, option: None }, Pick { position: 1, option: None }]; // the third unticked
+    let picks = [Pick { position: 0, option: None, skip: vec![] }, Pick { position: 1, option: None, skip: vec![] }]; // the third unticked
     let card = confirm(&st, 1, &picks).unwrap();
     assert_eq!(card.state, "confirmed");
     assert_eq!(card.items.iter().map(|i| (i.checked, i.written.is_some())).collect::<Vec<_>>(), [(true, true), (true, true), (false, false)]);
@@ -254,8 +254,8 @@ fn an_edit_with_several_fits_waits_for_a_pick() {
     assert!(p.choices[0].title.contains("午饭 ¥35：金额 ¥35 → ¥40"), "{}", p.choices[0].title); // newest first
     assert!(answer(EDIT_ENTRY, Ok(("1-1", 1, &p)), false).text.contains("找到 2 条可能是的"));
     st.youzi.with_db(|c| add(c, 1, &p)).unwrap();
-    assert!(confirm(&st, 1, &[Pick { position: 0, option: None }]).unwrap_err().contains("还没选"));
-    let card = confirm(&st, 1, &[Pick { position: 0, option: Some(1) }]).unwrap();
+    assert!(confirm(&st, 1, &[Pick { position: 0, option: None, skip: vec![] }]).unwrap_err().contains("还没选"));
+    let card = confirm(&st, 1, &[Pick { position: 0, option: Some(1), skip: vec![] }]).unwrap();
     assert_eq!(card.items[0].chosen, Some(1));
     assert!(card.items[0].title.contains("¥30 → ¥40"), "{}", card.items[0].title);
     let amounts: Vec<i64> = st.with_db(|c| Ok(c.prepare("SELECT amount FROM fin_entries ORDER BY day DESC").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect())).unwrap();
@@ -403,7 +403,7 @@ fn articles_are_polished_and_continued_in_one_undo_step() {
     assert!(propose_on(json!({ "find": "东京的第三天", "old": "没有这句", "new": "y" })).unwrap_err().contains("read"));
     // both on the card, confirmed: the second on the first's text, one ⌘Z for both
     st.youzi.with_db(|c| add(c, 1, &p).and_then(|_| add(c, 1, &q))).unwrap();
-    let card = confirm(&st, 1, &[Pick { position: 0, option: None }, Pick { position: 1, option: None }]).unwrap();
+    let card = confirm(&st, 1, &[Pick { position: 0, option: None, skip: vec![] }, Pick { position: 1, option: None, skip: vec![] }]).unwrap();
     assert_eq!(card.items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["润色文章", "续写文章"]);
     assert_eq!(text(), "# 东京的第三天\n#旅行 天没亮就醒了。\n\n去了筑地市场。\n\n下午去了浅草寺。");
     assert_eq!(crate::undo::step_back(&st, false).unwrap().label.as_deref(), Some("柚子：卡片里的 2 条"));
@@ -497,7 +497,7 @@ fn a_folder_or_page_goes_into_the_knowledge_base_only_when_confirmed() {
     let card = st.youzi.with_db(|c| card_of(c, 1)).unwrap().unwrap();
     assert_eq!(card.items.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), [kb::LABEL, kb::LABEL]);
     // a nested folder in the same library: refused when proposed (the card's isn't added yet, so only at confirming)
-    let card = confirm(&st, 1, &[Pick { position: 0, option: None }, Pick { position: 1, option: None }]).unwrap();
+    let card = confirm(&st, 1, &[Pick { position: 0, option: None, skip: vec![] }, Pick { position: 1, option: None, skip: vec![] }]).unwrap();
     assert_eq!(sources(), 2);
     assert!(card.items.iter().all(|i| i.written.as_ref().is_some_and(|w| w.kind == kb::KIND && !w.gone)));
     assert!(prep(json!({ "folder": src.join("子").to_string_lossy(), "library": "工作" }), None).unwrap_err().contains("重叠"));
@@ -562,7 +562,7 @@ fn a_side_conversation_is_made_only_when_confirmed() {
     let card = st.youzi.with_db(|c| card_of(c, run)).unwrap().unwrap();
     assert_eq!(card.items[0].side.as_ref().unwrap().setup.tools, ["records", "ask"]); // only tickable groups, in order
     // confirmed: made as on the card; one ⌘Z takes it back and the card shows it gone
-    let card = confirm(&st, run, &[Pick { position: 0, option: None }]).unwrap();
+    let card = confirm(&st, run, &[Pick { position: 0, option: None, skip: vec![] }]).unwrap();
     let made = sides();
     assert_eq!((made.len(), made[0].title.as_str(), made[0].setup.memo_read, made[0].prompt.as_str()), (1, "雅思 口语考官", true, "你是考官"));
     assert_eq!(card.items[0].written.as_ref().map(|w| (w.kind.as_str(), w.id, w.gone)), Some((side::KIND, made[0].id, false)));
@@ -622,7 +622,7 @@ fn entry_edits_across_dates_share_one_card_and_undo() {
     st.youzi.with_db(|c| add(c, 1, &p).and_then(|_| add(c, 1, &q))).unwrap();
     let remarks = || st.with_db(|c| Ok((1..=3).map(|id| finance::entry(c, id).unwrap().note.unwrap()).collect::<Vec<_>>())).unwrap();
     assert_eq!(remarks(), ["水果", "点心", "点心"]);
-    confirm(&st, 1, &[Pick { position: 0, option: None }, Pick { position: 1, option: Some(0) }]).unwrap();
+    confirm(&st, 1, &[Pick { position: 0, option: None, skip: vec![] }, Pick { position: 1, option: Some(0), skip: vec![] }]).unwrap();
     assert_eq!(remarks(), ["妈妈", "妈妈", "点心"]);
     crate::undo::step_back(&st, false).unwrap();
     assert_eq!(remarks(), ["水果", "点心", "点心"]);
