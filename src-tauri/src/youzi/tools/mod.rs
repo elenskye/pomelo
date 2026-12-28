@@ -395,6 +395,10 @@ const F_FINISH_LESSON: &[Field] = &[may("course", "课程"), may("lesson", "哪�
 const F_WRITE_TRIP: &[Field] = &[need(ACTION, "做什么", ""), need("name", "去哪、几天", "").on("add"), may("name", "新名称").on("edit"), may("depart_on", "出发日期").on("add|edit"), may("template", "模板").on("add"), need("add|pack|name|depart_on", "改什么", "").on("edit"), may("trip", "哪次出行").on("edit")];
 const F_WRITE_NOTE: &[Field] = &[need(ACTION, "做什么", ""), need("content", "内容", "").on("add"), need("find", "哪条笔记", "").on("edit"), need("content|new", "改成什么", "").on("edit"), may("old", "原文").on("edit")];
 const F_WRITE_ARTICLE: &[Field] = &[need(ACTION, "做什么", ""), need("content", "全文", "").on("add"), need("id|find", "哪篇", "").on("edit"), need("content|new|append", "改什么", "").on("edit"), may("old", "原文").on("edit"), may("after", "接在哪段后").on("edit")];
+const F_WRITE_BOOKMARK: &[Field] = &[need(ACTION, "做什么", "")];
+const F_WRITE_DAY: &[Field] = &[need(ACTION, "做什么", "")];
+const F_WRITE_ITEM: &[Field] = &[need(ACTION, "做什么", "")];
+const F_DELETE: &[Field] = &[need("kind", "删哪一种", "")];
 const F_REVIEW: &[Field] = &[need("items", "问了什么", ""), may("form", "形式"), may("result", "结果"), may("feedback", "反馈"), may("thoughts", "自己的判断")];
 const F_TRASH: &[Field] = &[need("items", "移哪些", "")];
 const F_COMMAND: &[Field] = &[need("command", "命令", ""), need("what", "做什么", ""), need("deletes", "会删掉什么", ""), need("recoverable", "能不能恢复", "")];
@@ -488,6 +492,10 @@ pub const SPECS: &[Spec] = &[
     spec("pomelo_write_trip", "新 / 改出行", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, "pomelo_write_trip")).gate("出门走走").fields(F_WRITE_TRIP).selector(ACTION),
     spec("pomelo_write_note", "记 / 改笔记", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, "pomelo_write_note")).gate("念念不忘").fields(F_WRITE_NOTE).selector(ACTION),
     spec("pomelo_write_article", "写 / 改文章", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, "pomelo_write_article")).gate("见字如面").fields(F_WRITE_ARTICLE).selector(ACTION),
+    spec(act::bookmarks::TOOL, "收 / 改网址", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::bookmarks::TOOL)).gate("一网打尽").fields(F_WRITE_BOOKMARK).selector(ACTION),
+    spec(act::days::TOOL, "记 / 改日子", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::days::TOOL)).gate("来日方长").fields(F_WRITE_DAY).selector(ACTION),
+    spec(act::made::TOOL, "记 / 改条目", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::made::TOOL)).gate("五花八门 · 循序渐进").fields(F_WRITE_ITEM).selector(ACTION),
+    spec(act::delete::TOOL, "删除", Group::Write, Effect::Propose, WRITES, Handler::Act, |o| act_of(o, act::delete::TOOL)).gate("各模块").fields(F_DELETE),
     // DevJanitor's results: not when hidden, to the cloud only when allowed
     spec(janitor::INFO, "DevJanitor 的扫描结果", Group::Data, Effect::Read, READS, Handler::JanitorInfo, |o| {
         let a = o.access;

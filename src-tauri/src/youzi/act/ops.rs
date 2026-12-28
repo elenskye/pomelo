@@ -46,6 +46,12 @@ pub enum Op {
     AddArticle { patch: Value },
     /// The change itself, applied to the text as it is when written (a card's two items on one article follow each other).
     EditArticle { id: i64, edit: Rewrite },
+    /// bookmarks.rs, days.rs, made.rs: `id` None = a new one; the patch is that file's.
+    Bookmark { id: Option<i64>, patch: Value },
+    Day { id: Option<i64>, patch: Value },
+    /// `module`: list/编号 or progress/编号.
+    Item { module: String, id: Option<i64>, patch: Value },
+    Delete(super::delete::Doom),
 }
 
 /// How an article's text changes: the whole new text, or 润色 (`old` → `new`, once), and / or 续写 (`append`
@@ -158,6 +164,9 @@ impl Op {
             Op::EditTrip { id, .. } => ("trip", *id),
             Op::EditNote { id, .. } => ("note", *id),
             Op::EditArticle { id, .. } => ("article", *id),
+            Op::Bookmark { id: Some(id), .. } => ("bookmark", *id),
+            Op::Day { id: Some(id), .. } => ("day", *id),
+            Op::Item { module, id: Some(id), .. } => (if module.starts_with("list/") { "list_item" } else { "progress_lesson" }, *id),
             _ => return None,
         })
     }
@@ -204,6 +213,10 @@ fn writable_article(c: &Connection, id: i64) -> Result<(), String> {
 /// Writes one item with the module's own functions; the record it wrote.
 pub fn apply(c: &Connection, op: &Op, today: &str) -> Result<Written, String> {
     Ok(match op {
+        Op::Bookmark { .. } => super::bookmarks::apply(c, op, today)?,
+        Op::Day { .. } => super::days::apply(c, op, today)?,
+        Op::Item { .. } => super::made::apply(c, op, today)?,
+        Op::Delete(_) => super::delete::apply(c, op, today)?,
         Op::AddEntry { patch: p } => {
             let e = finance::create_entry(c, patch(p)?)?;
             rec("finance", "entry", e.id, None, Some(e.day))

@@ -29,9 +29,10 @@ use std::sync::Arc;
 
 pub mod http;
 pub mod oauth;
-mod records;
 pub mod remote;
 pub mod write;
+
+use crate::records;
 
 /// youzi.db pref: the switch (Agents on this Mac).
 pub const ENABLED: &str = "mcp.enabled";

@@ -17,6 +17,7 @@ pub mod mcp;
 mod modules;
 mod native_editor;
 mod notify;
+mod records;
 mod paths;
 mod print;
 mod youzi;

@@ -116,6 +116,10 @@ pub fn plan(c: &Connection, tool: &str, a: &Value, question: &str, today: &str) 
         EDIT_NOTE => edit_note(c, a),
         ADD_ARTICLE => add_article(a),
         EDIT_ARTICLE => edit_article(c, a),
+        bookmarks::TOOL => bookmarks::plan(c, a, question, today),
+        days::TOOL => days::plan(c, a, question, today),
+        made::TOOL => made::plan(c, a, question, today),
+        delete::TOOL => delete::plan(c, a, question, today),
         _ => Err("没有这个工具".into()),
     }
 }

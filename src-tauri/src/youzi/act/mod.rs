@@ -20,7 +20,11 @@
 //! - 见字如面: a new article, or 润色 (a passage swapped) / 续写 (text added) / the whole text of one 柚子 may
 //!   read (never a locked one or the trash); the card shows only the part that changes.
 
+pub mod bookmarks;
 pub mod card;
+pub mod days;
+pub mod delete;
+pub mod made;
 pub mod kb;
 pub mod side;
 mod make;
@@ -79,6 +83,11 @@ const ACTS: &[Act] = &[
     Act { tool: EDIT_NOTE, module: "notes", label: "改笔记" },
     Act { tool: ADD_ARTICLE, module: "articles", label: "写一篇文章" },
     Act { tool: EDIT_ARTICLE, module: "articles", label: "改文章" },
+    Act { tool: bookmarks::TOOL, module: "bookmarks", label: "收网址" },
+    Act { tool: days::TOOL, module: "days", label: "记日子" },
+    // (their module is in the call: made.rs, delete.rs)
+    Act { tool: made::TOOL, module: "", label: "记条目" },
+    Act { tool: delete::TOOL, module: "", label: "删除" },
 ];
 
 fn act(tool: &str) -> Option<&'static Act> {
@@ -131,6 +140,13 @@ pub fn tools(access: &Access) -> Vec<Value> {
 
 /// One write tool's definition, when this answer is offered its module (None: not offered).
 pub fn definition(tool: &str, access: &Access) -> Option<Value> {
+    match tool {
+        bookmarks::TOOL => return bookmarks::definition(access),
+        days::TOOL => return days::definition(access),
+        made::TOOL => return made::definition(access),
+        delete::TOOL => return delete::definition(access),
+        _ => {}
+    }
     let offered: Vec<&str> = access.offered().iter().map(|m| m.key).collect();
     let s = |d: &str| json!({ "type": "string", "description": d });
     let n = |d: &str| json!({ "type": "number", "description": d });

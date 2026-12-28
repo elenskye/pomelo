@@ -18,7 +18,7 @@
 //!   writer takes the database's lock only; what runs inside reads youzi.db through this call's own read-only connection
 //!   (never `youzi.with_db`), and the codes' lock is never held across a write.
 
-use super::records::{self, Kind};
+use crate::records::{self, Kind};
 use super::{access, oauth, switch, REMOTE, REMOTE_OFF};
 use crate::modules::common::Tx;
 use crate::modules::{books, films, games, todo};
@@ -250,7 +250,7 @@ pub fn tools(access: &Access) -> Vec<Value> {
             false,
         );
     }
-    let all = kinds_of(access, &Kind::ALL);
+    let all = kinds_of(access, &Kind::MCP);
     if !all.is_empty() {
         add(
             DELETE,
@@ -295,7 +295,7 @@ pub fn extend_reads(tools: &mut [Value], access: &Access) {
                 props["goal"] = json!({ "type": "string", "description": "tree：目标的名称或编号" });
             }
             crate::youzi::cite::READ => {
-                let kinds = kinds_of(access, &Kind::ALL);
+                let kinds = kinds_of(access, &Kind::MCP);
                 if kinds.is_empty() {
                     continue;
                 }
