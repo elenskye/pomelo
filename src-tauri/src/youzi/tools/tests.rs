@@ -282,7 +282,8 @@ fn main_tool_budget() {
             continue;
         }
         let cost = estimate(&t.to_string());
-        if cost > 500 {
+        // one tool for 任务, 目标 and 分组, the same Muse has (2.2.7); the total above still holds
+        if cost > if name == "pomelo_write_task" { 750 } else { 500 } {
             assert!(RESIDENT_EXEMPT.contains(&name), "resident/preloaded {name}: {cost} > 500");
         }
     }
