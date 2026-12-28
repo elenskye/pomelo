@@ -119,11 +119,11 @@ pub fn fill(c: &Connection, session: i64, args: &str) -> Result<(Draft, String),
     d.fills += 1;
     put(c, &d)?;
     let empty: Vec<&str> = [("形式", d.review.form.is_empty()), ("问了什么", d.review.items.is_empty()), ("面试官的反馈", d.review.feedback.is_empty()), ("我的判断", d.review.thoughts.is_empty())].into_iter().filter(|(_, e)| *e).map(|(k, _)| k).collect();
-    let mut out = format!("{FILLED}：{} 个问题。{TABLE}{}", d.review.items.len(), table_json(&d.review));
+    let mut out = format!("{FILLED}：{} 个问题\n{TABLE}{}", d.review.items.len(), table_json(&d.review));
     if !empty.is_empty() {
-        out.push_str(&format!("\n还空着：{}。", empty.join("、")));
+        out.push_str(&format!("\n还空着：{}", empty.join("、")));
     }
-    out.push_str(if d.ready { "\n已标为填好，用户会看一遍再保存。" } else { "\n用户确认填齐了再把 ready 设成 true。" });
+    out.push_str(if d.ready { "\n已填好，等用户核对后保存" } else { "\n等用户确认填齐后才设 ready 为 true" });
     Ok((d, out))
 }
 
@@ -192,7 +192,7 @@ pub fn system_with(part: &str, w: &Workspace, all: &Interviews, d: &Draft, job: 
         sources.push(format!("这个岗位以前记过的复盘（问了什么）：\n{}", earlier.join("\n")));
     }
     format!(
-        "{part}\n\n任务：照规则里的「复盘记录」，通过对话把这张复盘表填好。每听到新内容就调用 {TOOL} 写进整张表（已记的照抄，items 写全部问题）；用户确认表填齐了，再调用一次并把 ready 写成 true。表里只写用户说过或确认过的。\n\n这场面试：{} · {} · {}（日期和第几轮用户已经选好了）\n{TABLE}{}\n\n资料：\n{}\n\n规则：\n{}",
+        "{part}\n\n## 按「复盘记录」边聊边填表\n1. 每有新内容就调用 {TOOL} 写入整张表，只记用户说过或确认过的内容\n  - 已记内容照抄，items 列全所有问题\n2. 用户确认填齐后才再调用一次，把 ready 设为 true\n\n## 这场面试\n{} · {} · {}\n日期和轮次已由用户选定\n{TABLE}{}\n\n## 资料\n{}\n\n## 规则\n{}",
         r.job.label,
         r.date,
         r.round,

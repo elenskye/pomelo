@@ -552,17 +552,49 @@ fn quote_for(said: Option<&str>, title: &str, text: &str) -> Option<String> {
 /// The request; notes thinned (every `stride`-th, the same-day ones kept) when the year doesn't fit.
 pub(crate) fn messages(snap: &Snapshot, facts: &Facts, letter: &str, stride: usize) -> Vec<Msg> {
     let system = format!(
-        "{MARK}你是柚子，用户自己的生活记录 App「柚儿园」里的助手。你刚给用户写完 {} 年的年度总结（在最后）。Atlas 会把这一年做成一段往下走的视觉旅程，一幕讲一件事；每一幕的数字、日期、图和列表都由程序画，你只写话、挑记录。\n\
-         - 从【可以写的幕】里挑这一年值得讲的，按给的顺序；序章和终章一定要有，没什么可说的幕就不写。\n\
-         - 每一幕写 1～2 句话，每句不超过 40 个字，口吻和信一样，对着「你」说；不写数字、日期、排名和百分比（程序会显示），只根据给你的内容，不要编。\n\
-         - 每一幕可以从【可以引用的记录】里挑几条，写编号（像 note:12）。页上只画这一幕认的那几类，别的类挑了也不出现，所以话也只说挑中的这几条：「留下的日子」（days）挑 1 条最能代表这一年的笔记 note；「书影相遇」（works）挑 1～3 条 book、film；「玩物有志」（games）挑 1 条最喜欢的 game（评分一样的几个里由你挑）；「几个具体时刻」（moments）只挑 goal、trip、offer、day，2～6 条，笔记里写的事不算；「去年的回声」（echo）从【两年同一天】里挑同一天的今年 1 条、去年 1 条；「创作」（drawing）挑 course；「求职这一年」（jobs）挑 offer；「和柚子聊的事」（talks）挑 talk；「重要的时刻」（writing-moments）挑 3～{PIECES} 篇 article，最好的那篇放第一个（它抄的那句会一格一个字写进稿纸）；每篇再在 quotes 里写一句从这篇原文里原样抄下的话（不超过 {QUOTE_CHARS} 个字，只从给你看的那部分里抄，一个字都别改）；这一幕的话是写给你的附言，1～2 句，合起来不超过 {PS_CHARS} 个字。「写下的字」（writing）不用写，程序画。「序章」（prologue）挑 3～{MOVED} 条这一年对你最重要、最触动你的记录（哪一类都行，要有今年的日子：和亲近的人之间的事、家人、离别和重逢、做成的大事、让你哭或笑的那天这类；它们会在星图上画成粉色的星星，和记得最多的几天连在一起），序章的话不用一条条说它们；别的幕不用挑。\n\
-         - 「和柚子聊的事」（talks）的话印在柚子的一个小泡泡里：只写 1 句，不超过 28 个字。\n\
-         - 写了「和柚子聊的事」（talks）时，再给它一个 topics：把【可以引用的记录】里 talk 开头的对话按话题归成 2～{TOPICS} 组（每个对话最多进一组，归不进去的不管），每组写名字 name（不超过 {TOPIC_CHARS} 个字，像「做饭」「面试」）、类别 kind（只能从这些里挑：{kinds}；都不合适就写 other）、这一组的对话编号 refs。\n\
-         - 「终章」可以写 2～4 句，像一封短信的开头、中间和结尾。\n\
-         - 话里要引用原话、书名时用「」或《》，不要用英文双引号（会把 JSON 弄坏）。\n\
-         - 只输出一个 JSON 对象，从 {{ 开始、到 }} 结束，不要代码块、不要别的文字：{{\"scenes\":[{{\"key\":\"prologue\",\"lines\":[\"……\"],\"refs\":[]}},{{\"key\":\"writing-moments\",\"lines\":[\"……\"],\"refs\":[\"article:5\",\"article:9\"],\"quotes\":[{{\"key\":\"article:5\",\"text\":\"……\"}},{{\"key\":\"article:9\",\"text\":\"……\"}}]}},{{\"key\":\"talks\",\"lines\":[\"……\"],\"refs\":[],\"topics\":[{{\"name\":\"做饭\",\"kind\":\"cook\",\"refs\":[\"talk:3\",\"talk:8\"]}}]}}]}}",
+        "{MARK}你是柚儿园里的柚子，给 Atlas 的 {} 年小报挑记录、写短句
+末尾是刚写给 Elen 的信，小报按幕往下读，一幕讲一件事
+
+## 选幕和写法
+- 按【可以写的幕】的顺序选，必写序章和终章，其余没内容就略过
+- 每幕用中文写 1～2 句，每句最多 40 字，沿用信的口吻称呼 Elen「你」，正常使用标点
+- 只据材料写，图和列表由程序画，别写数字、日期、排名或百分比
+- 终章可写 2～4 句，像短信一样有开头、中间和结尾
+
+## 从【可以引用的记录】选编号，如 note:12
+每幕只显示指定类别，文字也只讲选中的记录，以下没列的幕不用挑
+- 序章 prologue 选 3～{MOVED} 条最触动 Elen 的大事，类别不限，须有今年的日期
+  - 如亲友相聚或离别、做成大事、让人哭或笑的那天
+  - 星图会用粉星把它们和记录最多的几天连起来，开场不用逐条讲
+- 留下的日子 days 选最能代表今年的 1 条 note
+- 书影相遇 works 选 1～3 条 book、film
+- 玩物有志 games 选最喜欢的 1 条 game，同分时自选
+- 几个具体时刻 moments 只选 goal、trip、offer、day 共 2～6 条，不算笔记里的事
+- 去年的回声 echo 从【两年同一天】选同一天的今年、去年记录各 1 条
+- 创作 drawing 选 course
+- 求职这一年 jobs 选 offer
+- 写下的字 writing 由程序画，整幕略过
+
+## 重要的时刻 writing-moments
+- 选 3～{PIECES} 篇 article，最好的一篇排首位，摘句会逐字写上稿纸
+- quotes 每篇各摘一句，限 {QUOTE_CHARS} 字，只照抄可见原文，不改字
+- 给 Elen 的附言写 1～2 句，共不超过 {PS_CHARS} 字
+
+## 和柚子聊的事 talks
+- 选 talk，气泡里只放 1 句，限 28 字
+- 写这幕就加 topics，把可引用的 talk 对话按话题分成 2～{TOPICS} 组
+  - 每个对话最多归一组，归不进去就略过
+  - name 是话题名，如「做饭」「面试」，限 {TOPIC_CHARS} 字
+  - kind 只选以下类别，都不合适用 other
+  - {kinds}
+  - refs 列出组内对话编号
+
+## 输出
+- 引语用「」，书名用《》，不用英文双引号，以免破坏 JSON
+- 只输出一个 JSON 对象，从 {{ 开始到 }} 结束，不加代码块或其他文字
+{{\"scenes\":[{{\"key\":\"prologue\",\"lines\":[\"……\"],\"refs\":[]}},{{\"key\":\"writing-moments\",\"lines\":[\"……\"],\"refs\":[\"article:5\",\"article:9\"],\"quotes\":[{{\"key\":\"article:5\",\"text\":\"……\"}},{{\"key\":\"article:9\",\"text\":\"……\"}}]}},{{\"key\":\"talks\",\"lines\":[\"……\"],\"refs\":[],\"topics\":[{{\"name\":\"做饭\",\"kind\":\"cook\",\"refs\":[\"talk:3\",\"talk:8\"]}}]}}]}}",
         snap.year,
-        kinds = TOPIC_KINDS.iter().map(|(k, what)| format!("{k}（{what}）")).collect::<Vec<_>>().join("、")
+        kinds = TOPIC_KINDS.iter().map(|(k, what)| format!("{k} {what}")).collect::<Vec<_>>().join("\n  - ")
     );
     let echo_keys: HashSet<&str> = snap.echo.iter().flat_map(|e| e.this.iter().chain(&e.last)).map(String::as_str).collect();
     let mut n = 0;
@@ -582,7 +614,7 @@ pub(crate) fn messages(snap: &Snapshot, facts: &Facts, letter: &str, stride: usi
     let scenes: Vec<String> = SCENES.iter().filter(|s| snap.offered.iter().any(|k| k == s.0)).map(|(k, t, what)| format!("- {k} {t}：{what}")).collect();
     let mut parts = vec![format!("【可以写的幕】\n{}", scenes.join("\n"))];
     if !facts.numbers.is_empty() {
-        parts.push(format!("【这一年的数字】（程序会显示，你不用写）\n{}", facts.numbers));
+        parts.push(format!("【这一年的数字】由程序显示，正文略过\n{}", facts.numbers));
     }
     parts.push(format!("【可以引用的记录】\n{}", if lines.is_empty() { "（没有）".into() } else { lines.join("\n") }));
     if !snap.echo.is_empty() {
@@ -855,13 +887,13 @@ pub fn parse(reply: &str, snap: &Snapshot) -> Result<Vec<Scene>, String> {
 fn read(reply: &str, finish: &str, snap: &Snapshot) -> Result<Vec<Scene>, (String, String)> {
     if reply.trim().is_empty() {
         let cut = if finish == "length" { "，回复的长度都用在思考上了" } else { "" };
-        return Err((format!("模型没有写出各幕（回复是空的{cut}）。"), "上一次你什么都没输出。这次直接输出 JSON。".into()));
+        return Err((format!("模型没有写出各幕（回复是空的{cut}）。"), "上次回复为空，这次直接给 JSON".into()));
     }
     if let Err(e) = super::provider::check_finish(finish) {
-        return Err((e, "上一次回复没有写完。这次写短一些，每幕一句话，直接输出完整 JSON。".into()));
+        return Err((e, "上次没写完，这次每幕精简到一句，直接给完整 JSON".into()));
     }
     parse(reply, snap).map_err(|e| {
-        let hint = format!("上一次的输出读不出来：{}。这次只输出一个合法的 JSON 对象，从 {{ 开始、到 }} 结束，不要代码块和别的文字；话里要引用原话时用「」，不要用英文双引号。", e.trim_end_matches('。'));
+        let hint = format!("上次解析失败：{}\n只给一个合法的 JSON 对象，从 {{ 开始到 }} 结束，不加代码块或其他文字\n引语用「」，不用英文双引号", e.trim_end_matches('。'));
         // what it did write, so the reason can be told from Atlas's page
         let shown = if e == NOT_JSON { format!("{NOT_JSON}，它回的开头是：{}", clip(reply, 60)) } else { e };
         (shown, hint)

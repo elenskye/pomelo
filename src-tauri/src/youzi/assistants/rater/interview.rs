@@ -453,9 +453,9 @@ pub fn prep_prompt_with(part: &str, w: &Workspace, bank: &Bank, ask: &PrepAsk, j
     }
     let english = lang == LANGS[1];
     let system = format!(
-        "{part}\n\n任务：为这场面试做准备（面试语言：{lang}；形式：{}），照规则里的「速查卡」写出 questions（挑的题）、follows（可能的追问）和 sheet（速查卡）。{}\n仅输出 JSON：{{\"advice\":\"这次准备的重点、还缺什么（中文，一两句）\",\"questions\":[\"题目编号\"],\"follows\":[{{\"about\":\"…\",\"category\":\"简历题\",\"question\":\"…\",\"answer\":\"…\"}}],\"sheet\":\"Markdown\"}}\n\n规则：\n{}{employer}",
+        "{part}\n\n## 面试准备\n面试语言：{lang}\n形式：{}\n按「速查卡」规则选题填 questions，预测追问填 follows，速查卡写入 sheet{}\n\n## 只输出 JSON\n{{\"advice\":\"这次准备的重点、还缺什么（中文，一两句）\",\"questions\":[\"题目编号\"],\"follows\":[{{\"about\":\"…\",\"category\":\"简历题\",\"question\":\"…\",\"answer\":\"…\"}}],\"sheet\":\"Markdown\"}}\n\n## 规则\n{}{employer}",
         if ask.form.trim().is_empty() { "没说" } else { ask.form.trim() },
-        if english { "\n面试语言是英文：自我介绍、答案要点和追问的应对用英文，标题和提醒用中文。" } else { "" },
+        if english { "\n面试语言是英文，自我介绍、答案要点和追问应对用英文，标题和提醒用中文" } else { "" },
         qbank::rules_of(w, &PREP_READS, true)
     );
     let user = format!("用户本次要求：{}\n\n资料：\n{}", if ask.request.trim().is_empty() { "（没有）" } else { ask.request.trim() }, sources.join("\n\n"));
@@ -533,7 +533,7 @@ pub fn summary_prompt_with(part: &str, w: &Workspace, bank: &Bank, reviews: &[&R
     }
     user.extend(qbank::experiences(w));
     let many = if reviews.len() > 1 { "这几场面试（问的序号接着往下数）" } else { "这场面试" };
-    let system = format!("{part}\n\n任务：对照面试前的准备总结{many}，照规则里的「复盘卡」写出 summary、hits、misses、questions 和 rules。asked 写「问」的序号。\n仅输出 JSON：{{\"summary\":\"…\",\"hits\":[{{\"asked\":1,\"text\":\"…\"}}],\"misses\":[{{\"asked\":2,\"text\":\"…\"}}],\"questions\":[{{\"category\":\"简历题\",\"question\":\"…\",\"answer\":\"…\"}}],\"rules\":[{{\"use\":\"{}\",\"title\":\"…\",\"text\":\"…\",\"why\":\"…\"}}]}}\n\n规则：\n{}", RULE_USES[0], qbank::rules_of(w, &SUMMARY_READS, true));
+    let system = format!("{part}\n\n## 复盘\n对照面试准备总结{many}\n按「复盘卡」规则填写 summary、hits、misses、questions 和 rules\nasked 填「问」的序号\n\n## 只输出 JSON\n{{\"summary\":\"…\",\"hits\":[{{\"asked\":1,\"text\":\"…\"}}],\"misses\":[{{\"asked\":2,\"text\":\"…\"}}],\"questions\":[{{\"category\":\"简历题\",\"question\":\"…\",\"answer\":\"…\"}}],\"rules\":[{{\"use\":\"{}\",\"title\":\"…\",\"text\":\"…\",\"why\":\"…\"}}]}}\n\n## 规则\n{}", RULE_USES[0], qbank::rules_of(w, &SUMMARY_READS, true));
     (system, user.join("\n\n"))
 }
 

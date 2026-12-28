@@ -676,7 +676,7 @@ pub fn view(j: &Janitor, s: &Settings, runs: &[RunRow]) -> PikPakView {
 /// The page's lines about PikPak for the Agent (look.rs).
 pub fn situation(j: &Janitor, s: &Settings) -> String {
     if s.pikpak.account.is_none() {
-        return "PikPak 还没登录。\n".into();
+        return "PikPak 未登录\n".into();
     }
     let v = view(j, s, &[]);
     let now = if v.running {
@@ -687,7 +687,7 @@ pub fn situation(j: &Janitor, s: &Settings) -> String {
         let todo: Vec<String> = v.folders.iter().filter_map(|f| f.diff.as_ref().map(|d| (f, d))).filter(|(_, d)| d.new.count + d.changed.count + d.moved.count + d.extra.count > 0).map(|(f, d)| format!("{} 要传 {} 个、在 PikPak 上挪 {} 个、挪进 ARCHIVE {} 个", f.name, d.new.count + d.changed.count, d.moved.count, d.extra.count)).collect();
         v.error.clone().or(v.waiting.clone()).unwrap_or_else(|| if todo.is_empty() { "勾了的都和硬盘上一样".into() } else { todo.join("；") })
     };
-    format!("PikPak：硬盘上清单里勾了的文件夹，用户点「开始同步」才同步到 PikPak 的「{}」（和硬盘一样；PikPak 上多的、被换掉的旧的挪进那里的 ARCHIVE，不删）；现在：{now}。\n", v.folder)
+    format!("## PikPak\n- 用户点「开始同步」后才把硬盘勾选的文件夹同步到「{}」，以硬盘为准\n- 云端多出的内容和被替换的旧版本移入该目录的 ARCHIVE，不删除\n- 当前进度：{now}\n", v.folder)
 }
 
 // ---- commands ----

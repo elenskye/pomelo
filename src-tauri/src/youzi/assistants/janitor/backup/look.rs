@@ -101,10 +101,10 @@ fn counts_kept(d: &Diff) -> String {
 
 /// The backup part of the Agent's 现在的情况.
 pub fn situation(j: &Janitor, s: &Settings) -> String {
-    let Some(d) = &s.drive else { return "还没选移动硬盘（用户在「备份」页选）。\n".into() };
-    let Some(v) = drive_of(j, s) else { return format!("移动硬盘「{}」没插上。{}\n", d.name, if s.tasks.is_empty() { "清单里还没勾 Downloads 里的文件夹。".to_string() } else { format!("勾了 {} 个 Downloads 里的文件夹。", s.tasks.len()) }) };
-    let mut out = format!("移动硬盘「{}」插着（{}，共 {}，还剩 {}）。硬盘上的路径都相对它的根目录写；「{}」是用户放归档和被覆盖的旧版本的地方，不在备份里，不提议动它。\n", v.name, v.fs, gb(v.total), gb(v.free), super::copy::OLD);
-    out.push_str("备份清单（硬盘最上一层和 Downloads 里的文件夹，用户勾上的才备份；只有用户能勾）：Downloads 里勾上的文件夹备份到硬盘上同名的文件夹；只在硬盘上、勾上的留在备份里（PikPak 传）；没勾的不备份，不对比、不提议。只在硬盘上的（整个文件夹，或勾了的文件夹里只在硬盘上的文件）都是归档：留着，不提议，也不用说。\n");
+    let Some(d) = &s.drive else { return "尚未选盘，请用户在「备份」页选择移动硬盘\n".into() };
+    let Some(v) = drive_of(j, s) else { return format!("移动硬盘「{}」未连接\nDownloads 已勾选 {} 个文件夹\n", d.name, s.tasks.len()) };
+    let mut out = format!("已连接移动硬盘「{}」，{}，共 {}，剩余 {}\n路径相对硬盘根目录写\n「{}」存用户归档和被覆盖的旧版本，不在备份内，不提议改动\n", v.name, v.fs, gb(v.total), gb(v.free), super::copy::OLD);
+    out.push_str("## 备份清单\n- 只有用户能勾选硬盘顶层和 Downloads 的文件夹，未勾选的不备份、不对比、不提议\n- Downloads 勾选项备份到硬盘同名文件夹\n- 仅在硬盘上的文件和文件夹都是归档，留着，不提议也不提及\n  - 其中勾选的文件夹仍在备份内，PikPak 会传\n");
     let (tops, mac) = (super::top_folders(&v), super::mac_folders(j));
     let only_drive: Vec<&String> = tops.iter().filter(|t| super::is_picked(s, t) && !mac.iter().any(|m| diff::nfc(m) == diff::nfc(t))).collect();
     let not: Vec<String> = tops.iter().chain(mac.iter().filter(|m| !tops.iter().any(|t| diff::nfc(t) == diff::nfc(m)))).filter(|t| !super::is_picked(s, t)).cloned().collect();
@@ -116,9 +116,9 @@ pub fn situation(j: &Janitor, s: &Settings) -> String {
     }
     let snap = super::fresh_snapshot(j, s);
     if s.tasks.is_empty() {
-        out.push_str("清单里还没勾 Downloads 里的文件夹。\n");
+        out.push_str("Downloads 尚未勾选文件夹\n");
     } else {
-        out.push_str("勾了的 Downloads 文件夹（→ 硬盘上同名的文件夹；只在硬盘上的不算）：\n");
+        out.push_str("已勾选的 Downloads 文件夹，不含硬盘独有项\n");
         for t in &s.tasks {
             let state = match snap.as_ref().and_then(|sn| sn.diffs.get(&t.id)) {
                 Some(Ok(d)) => counts_kept(d),
@@ -132,10 +132,10 @@ pub fn situation(j: &Janitor, s: &Settings) -> String {
         Some(h) => {
             let text = h.text(&j.home, gb);
             if !text.is_empty() {
-                out.push_str(&format!("程序按名字、大小、修改时间对出来的线索（没看文件内容；「{}」后面是可以提议的做法，要不要提你来判断）：\n{text}", super::hints::CAN));
+                out.push_str(&format!("## 比对线索\n只比名字、大小和修改时间，未读内容\n「{}」后是可选做法，由你判断是否提议\n{text}", super::hints::CAN));
             }
         }
-        None if snap.is_none() => out.push_str("正在对比，线索等对完才有。\n"),
+        None if snap.is_none() => out.push_str("比对完成后才有线索\n"),
         None => {}
     }
     out.push_str(&super::pikpak::situation(j, s));
@@ -270,7 +270,7 @@ fn fingerprint(sn: &super::Snapshot) -> String {
 }
 
 pub fn question(drive: &str) -> String {
-    format!("{MARK}移动硬盘「{drive}」插上了，两边对完了一遍。照「现在的情况」里备份的部分看一眼差异：该在硬盘上改名或挪的（包括让硬盘上的名字和 Downloads 里的一样）提议卡片；Downloads 里没在清单里勾的说一句，要备份叫用户去清单里勾；只在硬盘上的都是归档，不用提；拿不准的写出来让用户定。回答简短。")
+    format!("{MARK}移动硬盘「{drive}」已连接并完成比对，简述「现在的情况」里的备份差异\n- 需要在硬盘上改名或移动的用卡片提议，包括与 Downloads 名称对齐\n- Downloads 没勾的提醒一句，要备份请用户去清单勾选\n- 仅在硬盘上的视为归档，不提\n- 存疑处列出让用户决定")
 }
 
 /// Asks the Agent to look (when the clues changed since the last look, or `force`). Ok(false): nothing asked.

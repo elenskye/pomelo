@@ -282,24 +282,24 @@ impl Hints {
     /// The clues as the Agent reads them (empty: nothing to say).
     pub fn text(&self, home: &str, gb: impl Fn(u64) -> String) -> String {
         let mut out = String::new();
-        let can = |s: &Option<Suggest>| s.as_ref().map(|s| format!("；{CAN}{}", s.line())).unwrap_or_default();
+        let can = |s: &Option<Suggest>| s.as_ref().map(|s| format!("，{CAN}{}", s.line())).unwrap_or_default();
         if !self.folders.is_empty() {
-            out.push_str("- Downloads 里的文件夹（清单里勾了的备份到硬盘上同名的文件夹；硬盘上哪里有一样的文件：同样的名字、大小、修改时间，在同样的相对位置）：\n");
+            out.push_str("- Downloads 勾选项备份到硬盘同名文件夹\n- 下列匹配项的相对位置、名字、大小和修改时间都相同\n");
             for f in &self.folders {
                 let ticked = if f.task.is_some() { "勾了" } else { "清单里没勾（不备份）" };
                 let found = if f.found.is_empty() { "硬盘上哪儿都没有一样的".to_string() } else { format!("硬盘上 {}", f.found.iter().map(|x| format!("{} 里对得上 {} 个（{}）", x.drive, x.files, gb(x.bytes))).collect::<Vec<_>>().join("，")) };
-                let note = f.note.as_ref().map(|n| format!("；{n}")).unwrap_or_default();
-                out.push_str(&format!("  - {}（{} 个文件，{}）：{ticked}；{found}{note}{}\n", tilde(home, &f.mac), f.files, gb(f.bytes), can(&f.suggest)));
+                let note = f.note.as_ref().map(|n| format!("，{n}")).unwrap_or_default();
+                out.push_str(&format!("  - {}（{} 个文件，{}）：{ticked}，{found}{note}{}\n", tilde(home, &f.mac), f.files, gb(f.bytes), can(&f.suggest)));
             }
         }
         if !self.renames.is_empty() {
-            out.push_str("- 勾了的文件夹里整个子文件夹改了名（硬盘上那个文件夹的文件全都挪到了电脑上的新名字下）：\n");
+            out.push_str("- 勾选目录下整组改名，硬盘子目录里的文件全部出现在电脑新目录下\n");
             for r in &self.renames {
                 out.push_str(&format!("  - 硬盘上的 {} 在电脑上叫 {}（{} 个，{}）{}\n", r.from, r.to, r.files, gb(r.bytes), can(&Some(Suggest::Rename { from: r.from.clone(), to: r.to.clone() }))));
             }
         }
         if !self.skipped.is_empty() {
-            out.push_str(&format!("- 硬盘上清单里没勾的文件夹（不备份：不对比、不进 PikPak，什么卡片都不提，留着）：{}\n", self.skipped.join("、")));
+            out.push_str(&format!("- 硬盘上清单里没勾的文件夹，保留，不备份、不对比、不进 PikPak、不提卡片：{}\n", self.skipped.join("、")));
         }
         out
     }

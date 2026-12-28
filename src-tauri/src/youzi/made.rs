@@ -307,34 +307,40 @@ pub fn default_plan(y: &YearMade) -> Plan {
 
 // ---------- 柚子 lays them out ----------
 
-pub const SKILL: &str = "# 年度小报 · 自建模块的一幕
+pub const SKILL: &str = "## 年度小报 · 自建模块的一幕
+- 为 Elen 今年有数据的每个模块选一种排法，没亮点就回 skip
+- lines 用中文写最有意思的事，称呼「你」，正常使用标点
+  - 1～2 句，每句最多 40 字
+- 条目不编造，名称和字段名照抄，数字由程序算，话里不写
 
-用户在柚儿园里自己建的模块（五花八门是清单，循序渐进是一门门课），这一年有数据的每个都给你。每个模块回一份排法，觉得没意思的回 skip。
+## layout 和 slots
+每个位置最多放一个零件，可以留空
+- hero 突出主角，H 宽块、S 横条、Q 纸条
+- pair 左右并排，用 A、B、S、Q
+- list 适合少而精彩的条目，用 H 高块、A、B
 
-## 排法
-- layout：hero（一个主角：H 宽的大块、S 一条、Q 一张纸条）、pair（左右两半：A、B、S、Q）、list（条目少、每条都值得看：H 高的一大块、A、B）
-- slots：每个位置放一个零件，用不着的位置可以空着
-- lines：1～2 句话，每句不超过 40 个字，说这一年这个模块里最有意思的事，对着「你」说；不写数字（页上有）
+## H、A、B 通用零件
+- big 全年条数，填数字字段 field 则显示合计
+- compare 和去年比，去年有数才用
+- stars 评分最高的几条，field 填评分字段
+- dist 分布，field 填单选或多选字段
+- chips 每个词一张圆贴纸，field 填多选字段
+- sum 合计小票，field 填数字字段
 
-## 零件（括号里是能放的位置和要写的东西）
-- big 一年几条（H A B）；写 field（数字字段）就是那个字段的合计
-- compare 和去年比（H A B；去年有数才用）
-- stars 评分最高的几条（H A B；field 写评分字段）
-- dist 单选、多选字段的分布（H A B；field）
-- chips 多选字段的词，一个词一张圆贴纸（H A B；field）
-- sum 数字字段的合计，打成小票（H A B；field）
-- courses 循序渐进：这一年学的几门（H A）
-- months 十二个月一排小条（只放 S）
-- cards 几条条目贴在纸上（Q H；五花八门）
-- quote 一句原话（只放 Q；ref 写能引用的话的编号，像 q1）
-big、compare、sum、months 可以加 label（不超过 10 个字，像「这一年新去了」）和 unit（不超过 3 个字，像「家」「公里」），说得像这个模块；不加用默认的。
+## 限定位置
+- courses 今年学的几门课，用 H 或 A，仅循序渐进
+- months 十二个月排成一行小条，只用 S
+- cards 纸上贴几条记录，用 Q 或 H，仅五花八门
+- quote 一句原话，只用 Q，ref 填能引用的话的编号，如 q1
 
 ## 怎么挑
-1. 循序渐进先用 courses；清单有评分字段先想 stars。
-2. 条目少于 4 条用 list 排法，H 放 cards。
-3. 有数字字段且加起来有意思（公里、页数、花的钱）用 sum。
-4. 有能引用的话就挑一句最打动人的放 Q；没有就不放 quote，Q 换成 cards。
-5. 不写数字，不编条目：数字程序算，名字照数据里的写。字段名照给的写。";
+- 循序渐进优先 courses
+- 五花八门清单有评分就优先考虑 stars，少于 4 条用 list，H 放 cards
+- 公里、页数、花费等值得相加的数字用 sum
+- 有 Q 就用 quote 放最动人的一句，无原话时清单改用 cards
+- big、compare、sum、months 可按模块改 label 和 unit，省略则用默认值
+  - label 最多 10 字，如「这一年新去了」
+  - unit 最多 3 字，如「家」「公里」";
 
 fn field_line(y: &YearMade, f: &MadeField) -> String {
     let more = match f.kind.as_str() {
@@ -358,7 +364,7 @@ fn module_text(y: &YearMade) -> String {
     let unit = if list { "条" } else { y.lesson_word.as_str() };
     let mut out = vec![
         format!("## {} {}（{}）", y.key, y.name, if list { "五花八门" } else { "循序渐进" }),
-        format!("这一年 {} {unit}，去年 {} {unit}；每个月：{}", y.n, y.last, y.months.iter().map(i64::to_string).collect::<Vec<_>>().join(" ")),
+        format!("这一年 {} {unit}，去年 {} {unit}\n每个月：{}", y.n, y.last, y.months.iter().map(i64::to_string).collect::<Vec<_>>().join(" ")),
     ];
     if list {
         if !y.fields.is_empty() {
@@ -388,7 +394,7 @@ fn module_text(y: &YearMade) -> String {
 
 pub(crate) fn messages(made: &[&MadeYear], letter: &str) -> Vec<Msg> {
     let system = format!(
-        "{MARK}你是柚子，用户自己的生活记录 App「柚儿园」里的助手。你刚写完这一年的年度总结（在最后），Atlas 把它做成一本年度小报，自建模块一个模块一页。照下面的 SKILL 给每个模块排这一页。\n\n{SKILL}\n\n只输出一个 JSON 对象，从 {{ 开始、到 }} 结束，不要代码块、不要别的文字；话里引用原话用「」，不要用英文双引号：{{\"modules\":[{{\"key\":\"list/3\",\"layout\":\"pair\",\"slots\":{{\"A\":{{\"part\":\"big\",\"label\":\"这一年新去了\",\"unit\":\"家\"}},\"B\":{{\"part\":\"dist\",\"field\":\"区域\"}},\"S\":{{\"part\":\"months\"}},\"Q\":{{\"part\":\"quote\",\"ref\":\"q2\"}}}},\"lines\":[\"……\"]}},{{\"key\":\"progress/2\",\"skip\":true}}]}}"
+        "{MARK}你是柚儿园里的柚子，按下面的 SKILL 为 Atlas 年度小报排版，每个自建模块一页\n末尾是刚写给 Elen 的年度总结\n\n{SKILL}\n\n## 输出\n只给一个 JSON 对象，从 {{ 开始到 }} 结束，不加代码块或其他文字\n引语用「」，不用英文双引号\n{{\"modules\":[{{\"key\":\"list/3\",\"layout\":\"pair\",\"slots\":{{\"A\":{{\"part\":\"big\",\"label\":\"这一年新去了\",\"unit\":\"家\"}},\"B\":{{\"part\":\"dist\",\"field\":\"区域\"}},\"S\":{{\"part\":\"months\"}},\"Q\":{{\"part\":\"quote\",\"ref\":\"q2\"}}}},\"lines\":[\"……\"]}},{{\"key\":\"progress/2\",\"skip\":true}}]}}"
     );
     let user = format!("【自建模块】\n\n{}\n\n【刚写的信】\n{letter}", made.iter().map(|m| module_text(&m.year)).collect::<Vec<_>>().join("\n\n"));
     vec![Msg::new("system", &system), Msg::new("user", &user)]

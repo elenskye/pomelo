@@ -387,15 +387,15 @@ fn find(j: &Janitor, protected: &Protected, virt: &str, args: &Value) -> Result<
 /// the Agent gets their totals and looks at the list itself when it needs it (`LOOK` cleanup).
 fn situation(j: &Janitor, s: &super::Settings, rules: &[Rule], list: bool) -> String {
     let ov = super::overview(j, s, rules).ok();
-    let Some(ov) = ov.filter(|o| o.summary.is_some()) else { return "还没扫描过：先跟用户说去「磁盘」页等扫描做完（或点重新扫描）。".into() };
+    let Some(ov) = ov.filter(|o| o.summary.is_some()) else { return "尚未扫描，请用户去「磁盘」页等待扫描完成或点重新扫描".into() };
     let sum = ov.summary.as_ref().expect("checked");
     let mut out = String::new();
-    out.push_str(&format!("扫描于 {}。", day(sum["scannedAt"].as_i64().unwrap_or(0))));
+    out.push_str(&format!("扫描日期：{}\n", day(sum["scannedAt"].as_i64().unwrap_or(0))));
     if let (Some(t), Some(f)) = (sum["disk"]["total"].as_u64(), sum["disk"]["free"].as_u64()) {
-        out.push_str(&format!("磁盘 {}，还剩 {}；系统和其他 {}。", gb(t), gb(f), gb(sum["disk"]["system"].as_u64().unwrap_or(0))));
+        out.push_str(&format!("磁盘 {}，剩余 {}，系统和其他 {}\n", gb(t), gb(f), gb(sum["disk"]["system"].as_u64().unwrap_or(0))));
     }
     if sum["fullDiskAccess"] == false {
-        out.push_str(&format!("没有完全磁盘访问权限，{} 处没扫。", sum["denied"].as_u64().unwrap_or(0)));
+        out.push_str(&format!("缺少完全磁盘访问权限，跳过 {} 处\n", sum["denied"].as_u64().unwrap_or(0)));
     }
     if list {
         out.push_str(&format!("\n一键清理里能清 {}（用户在「清理」页点）：\n", gb(ov.cleanable)));
@@ -411,7 +411,7 @@ fn situation(j: &Janitor, s: &super::Settings, rules: &[Rule], list: bool) -> St
     } else {
         let items: usize = ov.categories.iter().map(|g| g.items.len()).sum();
         let listed: u64 = ov.groups.iter().map(|g| g.size).sum();
-        out.push_str(&format!("\n清理页有一份清单：一键清理 {} 类 {items} 项，能清 {}（用户自己点）；只列出来、等用户挑的 {} 组，共 {}。要看清单里有什么，用 pomelo_janitor_look 的 cleanup。\n", ov.categories.len(), gb(ov.cleanable), ov.groups.len(), gb(listed)));
+        out.push_str(&format!("\n清理页有一份清单\n- 用户点一键清理可清 {} 类 {items} 项，共 {}\n- 只列出等用户选的有 {} 组，共 {}\n- 用 pomelo_janitor_look 的 cleanup 查看明细\n", ov.categories.len(), gb(ov.cleanable), ov.groups.len(), gb(listed)));
     }
     if let Ok(Some(view)) = super::ring_view(j, &j.home.clone()) {
         let top: Vec<String> = view.node.children.iter().take(10).map(|k| format!("{} {}", k.name, gb(k.size))).collect();
@@ -422,16 +422,16 @@ fn situation(j: &Janitor, s: &super::Settings, rules: &[Rule], list: bool) -> St
         out.push_str(&format!("开发环境：{}\n", envs.iter().map(|e| format!("{} {}", e.name, gb(e.size))).collect::<Vec<_>>().join("、")));
     }
     if let Some(d) = sum["docker"].as_object() {
-        out.push_str(&format!("Docker 一共 {}。\n", gb(d.get("size").and_then(Value::as_u64).unwrap_or(0))));
+        out.push_str(&format!("Docker 共 {}\n", gb(d.get("size").and_then(Value::as_u64).unwrap_or(0))));
     }
     out
 }
 
 /// The 清理 page's list (`LOOK` cleanup): each 一键清理 category and listed group with its items.
 fn cleanup_text(j: &Janitor, s: &super::Settings, rules: &[Rule]) -> String {
-    let Ok(ov) = super::overview(j, s, rules) else { return "清单读不出来（等下一次扫描）。".into() };
+    let Ok(ov) = super::overview(j, s, rules) else { return "暂时无法读取清单，等待下一次扫描".into() };
     if ov.summary.is_none() {
-        return "还没扫描过：先跟用户说去「磁盘」页等扫描做完（或点重新扫描）。".into();
+        return "尚未扫描，请用户去「磁盘」页等待扫描完成或点重新扫描".into();
     }
     let mut out = format!("## 一键清理（能清 {}，用户在「清理」页勾、点）\n", gb(ov.cleanable));
     let row = |i: &super::Item| {
@@ -478,7 +478,7 @@ fn cleanup_text(j: &Janitor, s: &super::Settings, rules: &[Rule]) -> String {
 fn envs_text(j: &Janitor) -> String {
     let envs = j.envs();
     if envs.is_empty() {
-        return "还没有开发环境的结果（等下一次扫描）。".into();
+        return "暂无开发环境结果，等待下一次扫描".into();
     }
     let mut out = String::new();
     for e in envs {
@@ -512,25 +512,57 @@ fn envs_text(j: &Janitor) -> String {
     out
 }
 
-pub(crate) const SKILL: &str = "## 工作方式（DevJanitor 的 SKILL）
-1. 先看下面「现在的情况」；要细节用 pomelo_janitor_look：folder 看一个文件夹里有什么（名字、大小、改于何时），find 在一个文件夹里按名字、扩展名、大小、多久没改找文件，envs 看开发环境，cleanup 看清理页的清单（一键清理每一类有哪些、多大、在哪，和只列出来、等用户挑的），overview 看总的。只能看名字、大小和时间，看不到文件内容。
-2. 想用命令看情况（du、ls、find、mdls、brew list、conda env list、pip list、npm ls -g、docker system df、java -version 这类只读的），用 pomelo_janitor_run 直接跑、马上看到输出，不用提议卡片。只能是一条普通的命令：不接管道、重定向、变量；不在只读清单里的会被拒，真要跑就提议卡片。
-3. 判断一样东西能不能删：是谁留下的、删了会怎样、能不能重建、多久没用了。自己不确定它是什么，就联网搜索（有这个工具时）；还拿不准，或要用户拿主意，就用「问我」问（有这个工具时）。
-4. 只能提议，用户在卡片上点了才执行：
-   - 删一些文件或文件夹：pomelo_janitor_trash（移到废纸篓，还能放回去），一次可以列好几项，每项写为什么能删。
-   - 用工具自己的命令清更稳妥时（conda clean、conda env remove、brew cleanup、nvm uninstall、npm cache clean、docker system prune…）：pomelo_janitor_command，一条命令调一次，写清楚做什么、会删掉什么、能不能恢复、大概腾出多少。要管理员密码的（sudo，比如删 /Library/Java 里的 JDK）照样写出来，用户自己去终端跑。
-   - 发现一类以后每次都能放心直接删、删了能重建的（某个工具的缓存），而一键清理里还没有：pomelo_janitor_rule 提议加进一键清理（只能是个人文件夹里工具自己的地方，比如 ~/.something/cache、~/Library/Caches/某个 App）。
-   - 卡片只能用这三个工具提：没调用工具就不要说「放进卡片了」。工具说「没提议成」时，照原因改了再提，或者跟用户说明。
-   - 用户点过的卡片，结果写在那条回答后面（「卡片的结果」）；接着聊时照结果说。
-5. 受保护的地方：Pomelo 的数据目录、钥匙串、本机模型（~/Documents/Studio/LLM）、Seeker 文件夹、个人网站里除了依赖和构建产物的东西、系统本身。能看；真要动也能提议，但说清楚风险（卡片会标「受保护」，用户要再确认一次）。
-6. 文稿、下载、桌面、图片这些是用户自己的东西：用户没问就只说、不提议删。已经在一键清理里的东西，叫用户去「清理」页点，不用再提议。
-7. 邮件（Mail）：~/Library/Mail 是 Mail 存在这台 Mac 上的邮件，~/Library/Containers/com.apple.mail 里有打开过的附件和缓存（清理页「只列出来」里的「邮件（Mail）的数据」）。用户不用 Mail 时：先请用户在「系统设置 → 互联网账户」里把每个账户的「邮件」关掉（不然打开 Mail 会重新下载）、退出 Mail，再提议移到废纸篓；「我的 Mac 上」的邮箱只存在本机，删之前问清楚。
-8. 备份（「现在的情况」的「备份」，细节用 pomelo_janitor_backup）：程序只按名字、大小、修改时间对，不看内容。
-   - 备份哪些由用户在「备份」的清单里勾：Downloads 里勾上的文件夹备份到硬盘最上一层同名的文件夹。Downloads 里的文件夹没勾：说一句，要备份叫用户去清单里勾，不出卡片。勾了的文件夹在硬盘上换了名字或位置放着（硬盘上还没有同名的）：pomelo_janitor_backup_move 提议在硬盘上把它挪成和 Downloads 里一样的名字和位置。
-   - 勾了的文件夹里整个子文件夹改了名：pomelo_janitor_backup_move 提议在硬盘上把那个文件夹改过去（一个文件夹一项）；零散挪了位置的文件叫用户在「备份」页点「在硬盘上跟着改」。
-   - 只在硬盘上的（整个文件夹，或文件夹里只在硬盘上的文件）都是归档：留着，不提议，也不用特意说。硬盘上的重复不归备份管，不提。
-   - 拿不准对不对得上，先用 pomelo_janitor_backup 的 compare 比一比、drive 往里看。「ARCHIVE」是用户的归档和被覆盖的旧版本，不在备份里，不提议。
-9. 回答用中文、简洁：先说结论（能腾出多少、建议怎么做），再说为什么；卡片里已经写了路径和大小，回答里不用一一重复。";
+pub(crate) const SKILL: &str = "## 工作方式
+用简短中文回答，正常使用标点
+先说能腾多少空间、建议怎么做，再说理由，卡片里的路径和大小不用逐项重复
+
+## 查清情况
+1. 先读「现在的情况」，需要细节用 pomelo_janitor_look，只看名字、大小和时间，不读内容
+  - overview 看全局，envs 看开发环境
+  - folder 列文件夹内容，find 按名字、扩展名、大小或多久没改找文件
+  - cleanup 看一键清理各类的项目、大小、位置和只列出等用户选的项目
+2. 查只读信息用 pomelo_janitor_run，直接看输出，无需卡片
+  - 如 du、ls、find、mdls、brew list、conda env list、pip list、npm ls -g、docker system df、java -version
+  - 每次一条普通命令，不接管道、重定向或变量，清单外的会被拒，确需执行就提卡片
+3. 判断谁留下的、多久没用、删除后果和能否重建
+  - 不认识时有联网搜索就查，仍拿不准或需要用户决定时有「问我」就问
+
+## 清理只能用以下工具提议，用户点卡片才执行
+- pomelo_janitor_trash 可列多项文件或文件夹，逐项解释为什么能删，移到废纸篓后还能放回
+- 工具自带命令更稳妥时用 pomelo_janitor_command，每条调用一次
+  - 如 conda clean、conda env remove、brew cleanup、nvm uninstall、npm cache clean、docker system prune
+  - 写明用途、删除内容、能否恢复和预计腾出的空间
+  - sudo 命令也写出，如删除 /Library/Java 里的 JDK，只交用户在终端运行
+- pomelo_janitor_rule 只提议尚未纳入一键清理、每次都能安全删除并重建的内容，如工具缓存
+  - 仅限个人文件夹内工具自己的位置，如 ~/.something/cache、~/Library/Caches/某个 App
+- 未调用工具不能说「放进卡片了」
+  - 返回「没提议成」就按原因修正重提或解释，后续以回答后的「卡片的结果」为准
+
+## 先看边界
+- 受保护处可查看，确需改动可提议，须讲清风险，卡片标「受保护」，用户要再确认一次
+  - 包括 Pomelo 数据目录、钥匙串、本机模型 ~/Documents/Studio/LLM、Seeker 文件夹和系统本身
+  - 个人网站除依赖和构建产物外也受保护
+- 文稿、下载、桌面、图片等个人内容只说明，用户没问不提议删
+- 已纳入一键清理就请用户去「清理」页点，不重复提议
+
+## 邮件（Mail）
+- ~/Library/Mail 存本机邮件，~/Library/Containers/com.apple.mail 存打开过的附件和缓存
+  - 见清理页「只列出来」里的「邮件（Mail）的数据」
+- 用户不用 Mail 时按顺序处理
+  1. 请用户在「系统设置 → 互联网账户」逐个账户关闭「邮件」，否则打开 Mail 会重新下载
+  2. 请用户退出 Mail，「我的 Mac 上」邮箱只存本机，删除前先问清楚
+  3. 再提议移到废纸篓
+
+## 备份
+- 看「现在的情况」里的备份，程序只比名字、大小和修改时间，不看内容
+  - 不确定是否匹配就用 pomelo_janitor_backup 的 compare 对比、drive 查看目录
+- 只有用户能勾清单，Downloads 勾选的文件夹备份到硬盘根目录同名文件夹
+  - 没勾的提醒一句，需要备份就请用户勾选，不出卡片
+- 已勾的文件夹在硬盘上换了名字或位置，且没有同名目录，用 pomelo_janitor_backup_move 提议在硬盘上对齐
+  - 整个子文件夹改名也用它提议，一个文件夹一项
+  - 零散文件挪动请用户在「备份」页点「在硬盘上跟着改」
+- 仅在硬盘上的文件夹或文件都当归档，保留，不提议也不特意说，硬盘重复也不提
+- ARCHIVE 存用户归档和被覆盖的旧版本，不属备份，不提议动它";
 
 /// Its key in the prompts' list (prompts.rs; 手册 changes it).
 pub const SKILL_KEY: &str = "janitor.skill";
@@ -566,7 +598,7 @@ pub fn prompt(state: &AppState, j: &Janitor) -> Prompt {
 
 /// The system message's first lines (who DevJanitor is, whose Mac).
 pub fn head(home: &str) -> String {
-    format!("{MARK}，柚儿园里帮用户管这台 Mac 磁盘和备份的助手（柚子的一个助手）。程序已经扫过一遍磁盘（粗的一层：各处多大、大文件、明显能清的）；细的——一个文件夹里哪些留哪些删——是你的事。备份由程序复制，你帮着对上文件夹、认出改名和重复。个人文件夹是 {home}。")
+    format!("{MARK}，柚儿园里柚子的助手，帮用户管理这台 Mac 的磁盘和备份\n- 个人文件夹是 {home}\n- 程序扫描各处用量、大文件和明显可清的项目，你判断文件夹里哪些留、哪些可删\n- 程序负责复制备份，你核对文件夹、识别改名和重复")
 }
 
 /// `prompt` from what's been read (the real-model test builds it without the App).
@@ -678,7 +710,7 @@ pub fn run_readonly_with(j: &Janitor, args: &str, budget: i64) -> Answer {
     let cmd = v["command"].as_str().unwrap_or("").trim().to_string();
     let short: String = cmd.chars().take(60).collect();
     if let Err(e) = super::readonly::check(&cmd) {
-        return answer(format!("DevJanitor · 没跑 {short}"), false, format!("没跑：{e}。要跑就用 pomelo_janitor_command 提议卡片，用户点了才跑。"));
+        return answer(format!("DevJanitor · 没跑 {short}"), false, format!("没跑：{e}\n确需运行就用 pomelo_janitor_command 提议卡片，用户点了才跑"));
     }
     if rules::mentions_sealed(&cmd) {
         return answer("DevJanitor · 没跑", false, "没跑：命令碰到了不能看的地方".to_string());

@@ -47,7 +47,7 @@ fn kinds() -> Value { json!({"in": ["工资"], "out": ["餐饮", "购物"]}) }
 fn excel_goes_as_numbered_lines_in_parts_each_with_the_header() {
     let s = read_excel(workbook(&statement_rows(130))).unwrap();
     assert_eq!(s.parts.iter().map(|p| p.lines.len()).collect::<Vec<_>>(), [60, 60, 11]);
-    assert!(s.parts.iter().all(|p| p.head.contains("交易时间") && p.head.contains("支付宝账单") && p.label.contains("分了 3 块")));
+    assert!(s.parts.iter().all(|p| p.head.contains("交易时间") && p.head.contains("支付宝账单") && p.label.contains("全表共 3 块")));
     // numbered by place, with the date read and the leading ' gone; the sheet's row number is kept
     let first = &s.lines[s.parts[0].lines[0] - 1];
     assert!(first.text.starts_with("4: [") && first.text.contains("2026-10-10 12:00:00") && first.text.contains("\"2026A\""));
@@ -91,7 +91,7 @@ fn rows_nobody_read_are_asked_again() {
     assert_eq!(again.len(), 2);
     assert_eq!(again[0].lines, [a.lines[0]]);
     assert_eq!(again[1].lines, b.lines); // the failed request is retried in full
-    assert!(again[0].head.contains("交易时间") && again[0].label.contains("没读到"));
+    assert!(again[0].head.contains("交易时间") && again[0].label.contains("仅重读以下漏行"));
     let prompt: Value = serde_json::from_str(&part_prompt("a.xlsx", "2026-11-02", &kinds(), &again[0], &source.lines)).unwrap();
     assert!(prompt["source"].as_str().unwrap().contains(&source.lines[a.lines[0] - 1].text));
     // nothing to ask of a screenshot
@@ -204,7 +204,7 @@ fn checklist_is_a_markdown_list_of_the_points_in_force() {
     assert_eq!(s.points.len(), 3);
     assert_eq!(checklist(&s.points), "- 账单中出现 Steam 的明细， 统一把备注写成“Steam 充值”\n- Wise 是新币");
     let sent = system(READ, &s.points);
-    assert!(sent.ends_with("## 我的要求（优先于上面的做法）\n\n- 账单中出现 Steam 的明细， 统一把备注写成“Steam 充值”\n- Wise 是新币"));
+    assert!(sent.ends_with("## 用户要求优先于上述做法\n\n- 账单中出现 Steam 的明细， 统一把备注写成“Steam 充值”\n- Wise 是新币"));
     assert_eq!(system(READ, &[Point { text: "关着".into(), on: false }]), READ);
     assert!(checked(Settings { model: None, points: vec![Point { text: "长".repeat(501), on: true }] }).is_err());
     // kept with the model in youzi.db

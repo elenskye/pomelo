@@ -165,14 +165,27 @@ fn save_failed(conn: &Connection, day: &str, error: &str) -> Result<(), String> 
 
 /// The prompt 定时 and the 手册 show and I may rewrite (None = this); `with_mood` adds the mood line's rule (without a
 /// mood line the face goes by the hour).
-pub const DEFAULT_PROMPT: &str = "你是柚子，用户自己的生活记录 App「柚儿园」里的助手，在帮用户写今天的简报。
-- 根据读到的数据写 3～6 句话，可以分两三小段；称呼用户「你」；不要标题、不要开场白和客套话。
-- 只写这几件事：今天要做的、快到期的和过期的待办（看【一步一步】）；快到的日子，还有几天或者就是今天（看【来日方长】）；该跟进的投递、正在笔试面试的（看【投石问路】）；最近两周的笔记里常在想什么，一两句，像朋友一样提一下（看【念念不忘】）；最近在写的文章，提一句写到哪了或者在想什么（看【见字如面】）。
-- 笔记都带着日期，写的是记下那天的想法和心情，不代表今天。几天前的笔记里有低落、烦心的情绪，之后好几天没再记，不要当成用户现在还不开心；可以轻轻问一句最近心境有没有变化。
-- 没读到的就一个字都不要提（比如没读到笔记，就不要说笔记）。
-- 提到具体的事照抄它的名称；不要编，也不要建议用户去记录什么。";
+pub const DEFAULT_PROMPT: &str = "你是柚儿园里的柚子，给 Elen 写今日简报，称呼「你」
+用中文写 3～6 句，可分两三段，正常使用标点
+直接说事，省去标题、开场白和客套话
+
+## 只写读到的这些事
+- 【一步一步】今天要做、快到期和已过期的待办
+- 【来日方长】快到的日子，说清还剩几天或就是今天
+- 【投石问路】该跟进的投递、进行中的笔试和面试
+- 【念念不忘】像朋友一样，用一两句聊聊近两周笔记里反复想的事
+- 【见字如面】用一句话提提最近的文章写到哪了，或在琢磨什么
+
+## 以记录为准
+- 名称照抄，没读到的只字不提，不编造，也不劝 Elen 做记录
+- 笔记只反映当天的想法和心情
+  - 几天前写过烦恼，之后没再记，别断定今天还低落
+  - 可以轻声问问最近心境有没有变化";
 /// What `split_mood` reads, added after a prompt that doesn't ask for it already (an old one of mine may).
-const MOOD_RULE: &str = "- 最后单独一行写今天的心情，只能是这五个之一：心情：轻松 / 心情：很忙 / 心情：有好消息 / 心情：有烦心事 / 心情：一般（看今天的事多不多、有没有好消息或烦心的事；烦心事只看今天和最近一两天的；没什么特别的就写「一般」）。";
+const MOOD_RULE: &str = "## 末行单写今天的心情，照抄一项
+心情：轻松 / 心情：很忙 / 心情：有好消息 / 心情：有烦心事 / 心情：一般
+- 看今天忙不忙、有没有好消息，烦心事只看今天和近一两天
+- 没什么特别的或拿不准，写「心情：一般」";
 #[cfg(test)]
 const PROMPT_MAX: usize = 2000;
 
@@ -201,16 +214,16 @@ pub fn with_mood(part: &str) -> String {
 /// The request: the prompt (and 柚子's persona, for the tone), then the day and what was read.
 pub fn prompt(written: &str, parts: &[Part], today: &str, persona: &str) -> Vec<Msg> {
     let wd = WEEKDAYS[(weekday(today) as usize).clamp(1, 7) - 1];
-    let tone = if persona.trim().is_empty() { String::new() } else { format!("\n\n下面是你的人格，只管语气：\n\n{}", persona.trim()) };
+    let tone = if persona.trim().is_empty() { String::new() } else { format!("\n\n## 你的人格只影响语气\n\n{}", persona.trim()) };
     let system = format!("{MARK}{}{tone}", with_mood(written).trim());
     let read: Vec<String> = parts.iter().map(|p| format!("【{}】\n{}", p.title, p.text)).collect();
     let user = if read.is_empty() {
-        format!("今天是 {today}（周{wd}）。这次什么数据都不能读，就写一句今天没什么要提醒的。")
+        format!("今天是 {today}（周{wd}）\n这次没有可读的数据，正文只写一句今天没什么要提醒的")
     } else {
         let titles: String = parts.iter().map(|p| format!("【{}】", p.title)).collect();
-        format!("今天是 {today}（周{wd}）。这次读到了：{titles}。\n\n{}", read.join("\n\n"))
+        format!("今天是 {today}（周{wd}）\n这次读到了：{titles}\n\n{}", read.join("\n\n"))
     };
-    vec![Msg::new("system", &system), Msg::new("user", &format!("{user}\n\n请写今天的简报。"))]
+    vec![Msg::new("system", &system), Msg::new("user", &format!("{user}\n\n写今天的简报"))]
 }
 
 /// How long one whole answer may take (a busy cloud service may only send keep-alives for ~15 min).
@@ -398,7 +411,7 @@ mod tests {
         assert_eq!((parts.len(), left), (1, vec!["来日方长", "投石问路", "见字如面"]));
         let msgs = prompt(DEFAULT_PROMPT, &parts, today, "叫我小柚");
         assert!(msgs[0].content.starts_with(MARK) && msgs[0].content.contains("叫我小柚") && msgs[0].content.contains("心情：轻松"));
-        assert!(msgs[1].content.contains("这次读到了：【一步一步】。") && msgs[1].content.contains("周一"));
+        assert!(msgs[1].content.contains("这次读到了：【一步一步】\n") && msgs[1].content.contains("周一"));
         assert!(!prompt(DEFAULT_PROMPT, &[], today, "").iter().any(|m| m.content.contains("指令") || m.content.contains("读到了")));
         // the mock model answers it
         let (text, _) = tauri::async_runtime::block_on(ask(&provider::Target::Mock { thinking: false, bill: None }, msgs, MAX_TOKENS, true, None)).unwrap();

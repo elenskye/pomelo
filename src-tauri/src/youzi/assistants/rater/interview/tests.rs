@@ -51,7 +51,7 @@ fn a_prep_reads_the_resume_the_job_uses_its_jd_and_the_relevant_questions() {
     let txt = |p: &str| (p == "/x/a.docx").then(|| "林小柚\n柚子笔记 · 独立开发".to_string());
     let used = |w: &Workspace| resume(w, &job(), "中文", &|_| true, &txt);
     let (system, user) = prep_prompt(&w, &bank, &ask, &job(), used(&w).as_ref(), "").unwrap();
-    assert!(system.contains("面试语言：中文；形式：视频一面") && system.contains("# 面试\n\n## 复盘\n1. 事实和判断分开。") && system.contains("## 速查卡\n1. questions：") && system.contains("\"sheet\""), "{system}");
+    assert!(system.contains("面试语言：中文\n形式：视频一面") && system.contains("# 面试\n\n## 复盘\n1. 事实和判断分开。") && system.contains("## 速查卡\n1. questions：") && system.contains("\"sheet\""), "{system}");
     for part in ["用户本次要求：多准备 SQL", "岗位：柚子银行 · 数据分析师（上海）\nJD：\n负责信贷数据分析", "投递的简历（中文草稿）：", "橙子识别\n", "题目 g1【通用题】", "题目 o1【简历题】", "题目 j1【突击题】", "[个人事实] 到岗时间"] {
         assert!(user.contains(part), "{part}\n{user}");
     }

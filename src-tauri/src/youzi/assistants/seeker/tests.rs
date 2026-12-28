@@ -1172,8 +1172,8 @@ fn each_function_shows_the_groups_it_reads_and_its_system_message() {
     // the principles (what 共用准则 said) come first, then the task, then the rules by the names the page shows
     let system = &of("polish").system;
     let at = |s: &str| system.find(s).unwrap_or_else(|| panic!("{s}\n{system}"));
-    assert!(at("工作原则：\n1. 说明通俗、精简") < at("\n\n任务：只润色「待润色」") && at("\n\n任务：") < at("规则与事实：\n# 通用规则") && at("# 通用规则") < at("# 素材润色"), "{system}");
-    assert!(system.contains("6. 你只给建议") && !system.contains("共用准则"), "{system}");
+    assert!(at("## 工作原则\n- 说明简明易懂") < at("\n\n## 任务\n只润色「待润色」") && at("\n\n## 任务\n") < at("## 规则与事实\n# 通用规则") && at("# 通用规则") < at("# 素材润色"), "{system}");
+    assert!(system.contains("- 只给建议，用户看过并确认后才改") && !system.contains("共用准则"), "{system}");
     // no draft yet: a fresh one with a placeholder JD; English has the Summary too
     assert!(cn.iter().all(|p| !p.system.starts_with("（现在看不了")), "{cn:?}");
     assert_eq!(model::previews(&w, "en", &|_| model::principles_part()).len(), 5);
@@ -1185,7 +1185,7 @@ fn each_function_shows_the_groups_it_reads_and_its_system_message() {
     // 润色答案 and 挑卡 need a question in the bank: they say so
     assert!(rater.iter().all(|p| ["polish", "pick"].contains(&p.key.as_str()) == p.system.starts_with("（现在看不了")), "{rater:?}");
     assert_eq!(rater.iter().find(|p| p.key == "突击题").unwrap().groups, ["题库维护", "突击题"]);
-    assert!(rater.iter().filter(|p| !p.system.starts_with("（现在看不了")).all(|p| p.system.contains("工作原则：\n1. 说明通俗、精简")), "{rater:?}");
+    assert!(rater.iter().filter(|p| !p.system.starts_with("（现在看不了")).all(|p| p.system.contains("## 工作原则\n- 说明简明易懂")), "{rater:?}");
 }
 
 /// Refine R5: a rule is a title and points; older text (lists, tables, paragraphs) and 个人约定 are read

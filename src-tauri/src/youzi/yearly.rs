@@ -78,31 +78,44 @@ pub const COMPARE: &str = "〔和去年比〕";
 pub const MONTH_SLOT: &str = "〔月份〕";
 pub const WHAT_READ: &str = "〔下面的记录〕";
 /// The letter's 怎么写 (who it is and for which year stay the program's).
-pub const LETTER_PART: &str = "\
-         怎么写：\n\
-         - 称呼用户「你」。口吻温暖、具体、真诚，像朋友聊天；不要写成报告，不要堆形容词和空泛的鼓励，不要说教。\n\
-         - 用 Markdown，按这个顺序：\n\
-         \x20 1. 第一行：**这一年的关键词**：词 · 词 · 词（3～5 个，从这一年的内容里提炼）\n\
-         \x20 2. 一段总述：这一年整体是什么样的。\n\
-         \x20 3. 「## 这一年的数字」：从【这一年的数字】里挑有意义的，写成几行或一小段。数字照抄，不要自己加减、估算或换算。\n\
-         \x20 4. 按主题分几块，每块一个「## 小标题」：比如读书观影、创作、学业和工作、感情和家人、身体和习惯、钱、和柚子聊的事……只写这一年真有内容的主题，标题按内容起。每块写具体的事：书名、人名、地名、日期照原样写，说说它们在这一年里的分量和变化。\n\
-         \x20 5. 「## 你写下的话」：摘 3～5 句用户在笔记里写下的原话，照抄不改字（可以只截一句里的一段），每句一行，写成「> 原话（3 月 12 日）」。\n\
-         \x20 6. 「## 这一年之最」：几条，有依据的才写，比如写笔记最多的月份、最常出现的人和事、打卡坚持最久的、评分最高的书影。〔和去年比〕\n\
-         \x20 8. 最后「## 写给明年」：几句对明年的期待，或者留给明年的一两个问题。\n\
-         - 篇幅看这一年的内容：内容多就写长、写细，内容少就写短，不要硬凑。\n\
-         - 没有记录的月份、没有内容的事（比如这一年没画完课），一句带过（像「3～9 月几乎没有记录」），不要单独成块。\n\
-         - 只根据下面给你的内容写，不要编；拿不准的就不写。\n\
-         - 【来日方长】里是记着的纪念日、生日，可以提到那一天，但不是这一年做成的事；钱的数字照【钱来钱往】写，不要自己加总或换算。\n\
-         - 只写信本身：不要提你是怎么读的、读了什么没读什么、用了哪些要点或小结，结尾不要加说明或备注。\n\
-         - 用户的要求（最后一段）和上面冲突时，照用户的要求。";
-/// What a month reader keeps.
-pub const MONTH_PART: &str = "把它整理成这个月的要点，交给之后写全年的人：他看不到原始记录，所以尽量留下原样的信息。\n\
-         - 这个月做了什么、做成了什么、发生了什么、在想什么、心情怎样：一条一条写，带上日期；人名、地名、书名和事情的名称照原样写。\n\
-         - 原话：从笔记里摘 2～4 句最能代表这个月的原话，照抄不改字，写成「原话」（〔月份〕几日）这样。没有笔记就不摘。\n\
-         - 有和柚子的对话的，用一句话说聊了哪些话题。\n\
-         - 只根据〔下面的记录〕，不要编，不要评价；不要标题、开场白和总结语。不超过 800 字。";
-/// What a piece of a month keeps.
-pub const PIECE_PART: &str = "记下这一段的要点：做了什么、发生了什么、在想什么（带日期，名称照原样写），再摘 1～3 句原话（照抄不改字，带日期）。只根据记录，不要编；不超过 500 字。";
+pub const LETTER_PART: &str = "称呼 Elen「你」，像朋友聊天，温暖、具体、真诚
+用中文写信，正常使用标点，不写成报告，不堆形容词、不空喊加油、不说教
+
+## 用 Markdown 依次写
+1. 第一行写 **这一年的关键词**：词 · 词 · 词
+  - 从这一年提炼 3～5 个词
+2. 用一段话说说这一年整体是什么样
+3. 「## 这一年的数字」从【这一年的数字】挑有分量的写几行或一小段
+4. 按主题分节，每节用「## 小标题」，标题取自具体内容
+  - 只写有记录的主题，如书影、创作、学业和工作、感情和家人、身体和习惯、钱、和柚子聊的事
+  - 讲具体的事、分量和变化，书名、人名、地名、日期照原样写〔和去年比〕
+5. 「## 你写下的话」摘 3～5 句 Elen 的笔记原话，可截取片段，不改字
+  - 每句一行，写成「> 原话（3 月 12 日）」
+6. 「## 这一年之最」挑几条有依据的
+  - 如笔记最多的月份、常出现的人和事、坚持最久的打卡、评分最高的书影
+7. 「## 写给明年」用几句期待或一两个问题收尾
+
+## 只写有把握的事
+- 记录多就细写，少就短写，缺的内容和空白月份一句带过，不单独成节
+- 只用给出的材料，拿不准就略过，原话不够不凑数
+- 【来日方长】里的纪念日和生日可提日期，不算今年的成果
+- 数字照抄，金额以【钱来钱往】为准，不加减、估算或换算
+- 只输出信，不交代读了什么、怎么读的或用了哪些要点和小结，不附备注
+- 如有冲突，以最后一段 Elen 的要求为准";
+
+pub const MONTH_PART: &str = "用中文列出本月要点，限 800 字
+写年度信时看不到原始记录，尽量保留原貌
+
+## 保留的内容
+- 逐条带日期写行动、成果、经历、想法和心情，人名、地名、书名和事情名称照抄
+- 从笔记摘 2～4 句最能代表本月的原话，不改字，写成「原话」（〔月份〕几日）
+  - 没有笔记就不摘
+- 和柚子聊过就用一句话概括话题
+- 只依据〔下面的记录〕，不编造、不评价，省去标题、开场白和结语";
+
+pub const PIECE_PART: &str = "只据本段记录写中文要点，限 500 字
+- 带日期写行动、经历和想法，名称照抄
+- 有原话就摘 1～3 句，带日期，不改字、不编造";
 
 /// The three parts in use (mine or the program's), read once a run.
 #[derive(Clone)]
@@ -279,12 +292,12 @@ pub fn month_spans(months: &[String]) -> String {
 pub(crate) fn month_messages(part: &str, year: &str, month: &str, text: &str, pieces: bool) -> Vec<Msg> {
     let m = month_label(month);
     let part = prompts::fill(part, &[(MONTH_SLOT, &m), (WHAT_READ, if pieces { "下面分段读出来的要点" } else { "下面的记录" })]);
-    let system = format!("{MONTH_MARK}你在帮柚子准备用户 {year} 年的年度总结，现在读 {m} 的全部记录（来自用户自己的生活记录 App「柚儿园」）。{part}");
+    let system = format!("{MONTH_MARK}为柚子整理 Elen 在柚儿园的 {year} 年 {m} 全月材料，供年度总结用\n{part}");
     vec![Msg::new("system", &system), Msg::new("user", text)]
 }
 
 pub(crate) fn piece_messages(part: &str, year: &str, month: &str, i: usize, n: usize, text: &str) -> Vec<Msg> {
-    let system = format!("{PIECE_MARK}你在帮柚子准备用户 {year} 年的年度总结。{} 的记录太多，分 {n} 段读，这是第 {i} 段。{part}", month_label(month));
+    let system = format!("{PIECE_MARK}帮柚子准备 Elen 的 {year} 年度总结\n{} 的记录共 {n} 段，现在读第 {i} 段\n{part}", month_label(month));
     vec![Msg::new("system", &system), Msg::new("user", text)]
 }
 
@@ -316,13 +329,13 @@ pub enum Read<'a> {
 }
 
 fn year_system(part: &str, year: &str, facts: &Facts) -> String {
-    let until = facts.until.as_deref().map(|d| format!("这一年还没过完，写到 {}为止。", data::span(d, d))).unwrap_or_default();
+    let until = facts.until.as_deref().map(|d| format!("\n今年只写到 {}为止", data::span(d, d))).unwrap_or_default();
     let compare = if facts.compare.is_some() {
-        "\n  7. 和去年比：自然地写进相关的块里（「比去年多读了 4 本」「去年你在想……，今年……」），数字照【和去年比】写，不用单独成块。"
+        "\n  - 把变化写进对应主题，如「比去年多读了 4 本」「去年你在想……，今年……」，数字照【和去年比】写，不另起一节"
     } else {
         ""
     };
-    format!("{YEAR_MARK}你是柚子，用户自己的生活记录 App「柚儿园」里的助手。现在给用户写 {year} 年的年度总结：一封写给用户的信，像一个熟悉用户的朋友，陪用户回看这一年。{until}\n\n{}", part.replace(COMPARE, compare))
+    format!("{YEAR_MARK}你是柚儿园里的柚子，给 Elen 写一封 {year} 年的年度总结信，像老朋友一样陪 Elen 回看这一年{until}\n\n{}", part.replace(COMPARE, compare))
 }
 
 /// The request for the letter: the rules first, then everything read, the schedule's prompt last.
@@ -341,14 +354,14 @@ pub fn year_messages(part: &str, year: &str, system: &str, read: Read, facts: &F
     }
     let months = |m: &[(String, String)]| m.iter().map(|(m, s)| format!("### {}\n{s}", month_label(m))).collect::<Vec<_>>().join("\n\n");
     parts.push(match read {
-        Read::Whole([]) | Read::Notes([]) => "【每个月的记录】（这一年还没有可读的记录。）".into(),
+        Read::Whole([]) | Read::Notes([]) => "【每个月的记录】这一年暂无可读记录".into(),
         Read::Whole(m) => format!("【每个月的记录】\n{}", months(m)),
-        Read::Notes(m) => format!("【每个月的要点】（读完那个月全部记录后整理的，「」里是用户的原话）\n{}", months(m)),
+        Read::Notes(m) => format!("【每个月的要点】据全月记录整理，「」内是 Elen 的原话\n{}", months(m)),
     });
     if let Some(last) = &facts.last_letter {
-        parts.push(format!("【去年的年度总结】（只用来和去年比，不要照抄）\n{last}"));
+        parts.push(format!("【去年的年度总结】仅供对比，不照抄\n{last}"));
     }
-    parts.push(format!("用户的要求：{}", instruction.trim()));
+    parts.push(format!("Elen 的要求：\n{}", instruction.trim()));
     vec![Msg::new("system", &system), Msg::new("user", &parts.join("\n\n"))]
 }
 
@@ -449,7 +462,7 @@ fn facts(sink: &impl Sink, access: &Access, year: &str, today: &str, quiet: Vec<
     let (this, last) = (counts(&from, &to)?, counts(&prev_from, &prev_to)?);
     let extras = sink.with_pomelo(|c| data::year_extras(c, access, &from, &to))?;
     let counted = match &until {
-        Some(d) => format!("两年都算到 {}；书影只记了哪一年读完看完，按全年算", data::md(d)),
+        Some(d) => format!("两年都算到 {}，书影只记了哪一年读完看完，按全年算", data::md(d)),
         None => "两年都算全年".into(),
     };
     let last_letter = sink.with_youzi(|c| letter_of(c, &prev, false, false))?.map(|l| {
@@ -742,6 +755,17 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn letter_steps_stay_in_order_with_or_without_last_year() {
+        for compare in [None, Some((String::new(), String::new()))] {
+            let facts = Facts { compare, ..Default::default() };
+            let text = year_system(LETTER_PART, "2026", &facts);
+            let steps: Vec<_> = text.lines().filter_map(|l| l.split_once(". ")?.0.parse::<u8>().ok()).collect();
+            assert_eq!(steps, [1, 2, 3, 4, 5, 6, 7]);
+            assert_eq!(text.contains("【和去年比】"), facts.compare.is_some());
+        }
+    }
+
+    #[test]
     fn the_whole_year_in_one_go_when_it_fits() {
         let mut s = sink(seeded(), Target::Mock { thinking: false, bill: None });
         run_at(&mut s, 16384, "2026-03-31", true, Some("high"));
@@ -752,7 +776,7 @@ pub(crate) mod tests {
         let (system, user) = &s.request;
         assert!(system.contains(YEAR_MARK) && system.contains("写给明年") && system.contains("写到 2026 年 3 月 31 日为止"));
         assert!(user.contains("【这一年的数字】\n- 笔记：3 条") && user.contains("【每个月的记录】\n### 1 月") && user.contains("想换工作了"), "{user}");
-        assert!(user.contains("【没有任何记录的月份】2 月") && user.ends_with("用户的要求：写我这一年的年度总结"));
+        assert!(user.contains("【没有任何记录的月份】2 月") && user.ends_with("Elen 的要求：\n写我这一年的年度总结"));
         assert!(!user.contains("【和去年比】") || user.contains("（两年都算到 3 月 31 日"));
     }
 
@@ -824,7 +848,7 @@ pub(crate) mod tests {
         let mut s = sink(seeded(), Target::Mock { thinking: false, bill: None });
         let mid = letter(&s.youzi, "2025", "2025-10-01T02:00:00.000Z", "**这一年的关键词**：十月写的");
         run(&mut s, 16384, "2026-03-31");
-        assert!(s.request.1.contains("【去年的年度总结】（只用来和去年比，不要照抄）\n**这一年的关键词**：十月写的"));
+        assert!(s.request.1.contains("【去年的年度总结】仅供对比，不照抄\n**这一年的关键词**：十月写的"));
         // a 私密 one isn't read for the comparison
         let whole = letter(&s.youzi, "2025", "2025-12-31T13:00:00.000Z", "**这一年的关键词**：全年");
         crate::youzi::library::set_private(&s.youzi, whole, true).unwrap();

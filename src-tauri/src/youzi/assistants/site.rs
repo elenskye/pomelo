@@ -17,7 +17,9 @@ use tauri::{AppHandle, Manager};
 
 /// Added to the translation prompt: the body is the site's Markdown (its key in the prompts' list; mine to change).
 pub const NOTE_KEY: &str = "translate.site";
-pub const NOTE: &str = "原文是个人网站上一篇作品的 Markdown：标题行、列表、引用、表格和 {% … %} 这类标签保持原样；图片 ![描述](地址) 只翻译方括号里的描述，链接 [文字](地址) 只翻译文字，地址都不改。";
+pub const NOTE: &str = "保留用户个人网站作品的 Markdown 结构
+- 标题行、列表、引用、表格和 {% … %} 标签保持原样
+- 图片 ![描述](地址) 只译描述，链接 [文字](地址) 只译文字，地址都不改";
 
 #[derive(Default)]
 struct Inner {

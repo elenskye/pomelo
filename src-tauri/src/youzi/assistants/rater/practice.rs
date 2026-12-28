@@ -470,7 +470,7 @@ pub fn pick_prompt_with(part: &str, w: &Workspace, bank: &Bank, job: &JobSnapsho
     if rows.is_empty() {
         return Err("题库还是空的".into());
     }
-    let system = format!("{part}仅输出 JSON：{{\"advice\":\"为什么这么挑、题库还缺什么（中文，一两句）\",\"questions\":[\"题目编号\"]}}\n\n规则：\n{}", rules(w));
+    let system = format!("{part}\n\n## 只输出 JSON\n{{\"advice\":\"为什么这么挑、题库还缺什么（中文，一两句）\",\"questions\":[\"题目编号\"]}}\n\n## 规则\n{}", rules(w));
     Ok((system, format!("{}\n\n题库：\n{}", jd_block(job), rows.join("\n"))))
 }
 
@@ -534,7 +534,7 @@ pub fn follow_prompt_with(part: &str, w: &Workspace, bank: &Bank, r: &Round, car
         }
         _ => sources.extend(qbank::experiences(w)),
     }
-    let system = format!("{part}仅输出 JSON：{{\"question\":\"追问\",\"answer\":\"参考答案\"}}\n\n规则：\n{}", rules(w));
+    let system = format!("{part}\n\n## 只输出 JSON\n{{\"question\":\"追问\",\"answer\":\"参考答案\"}}\n\n## 规则\n{}", rules(w));
     let mut user = vec![format!("练到这里：\n{}", talk.join("\n\n"))];
     if let Some(j) = job {
         user.push(jd_block(j));
@@ -560,15 +560,15 @@ pub fn comment_prompt_with(part: &str, w: &Workspace, bank: &Bank, r: &Round, jo
         let Some(mark) = &c.mark else { continue };
         let head = if c.follow {
             let parent = r.cards[..i].iter().rposition(|p| !p.follow && p.question == c.question).map_or(String::new(), |p| format!(" · 接卡 {}", p + 1));
-            format!("卡 {}【追问{parent}】{} —— {mark}\n  柚子的参考答案：{}", i + 1, c.text, cut(&c.reference, 400))
+            format!("卡 {}【追问{parent}】{}\n  自评：{mark}\n  柚子的参考答案：{}", i + 1, c.text, cut(&c.reference, 400))
         } else {
             let answer = bank.questions.iter().find(|q| q.id == c.question).map(|q| q.answer.as_str()).unwrap_or("");
-            format!("卡 {}【{}】{}{} —— {mark}\n  题库里的口述稿：{}", i + 1, c.category, c.text, material(&c.question), if answer.trim().is_empty() { "（还没写）".into() } else { cut(answer, 400) })
+            format!("卡 {}【{}】{}{}\n  自评：{mark}\n  题库里的口述稿：{}", i + 1, c.category, c.text, material(&c.question), if answer.trim().is_empty() { "（还没写）".into() } else { cut(answer, 400) })
         };
         let typed = if c.typed.trim().is_empty() { "  （没打字）".to_string() } else { format!("  这次打的字：{}", c.typed.trim()) };
         lines.push(format!("{head}\n{typed}"));
     }
-    let system = format!("{part}仅输出 JSON：{{\"summary\":\"…\",\"good\":[\"…\"],\"gaps\":[\"…\"],\"notes\":[{{\"card\":1,\"text\":\"…\"}}]}}\n\n规则：\n{}", rules(w));
+    let system = format!("{part}\n\n## 只输出 JSON\n{{\"summary\":\"…\",\"good\":[\"…\"],\"gaps\":[\"…\"],\"notes\":[{{\"card\":1,\"text\":\"…\"}}]}}\n\n## 规则\n{}", rules(w));
     let mut user = vec![format!("这一轮（{}）：\n{}", r.mode, lines.join("\n\n"))];
     if let Some(j) = job {
         user.push(jd_block(j));

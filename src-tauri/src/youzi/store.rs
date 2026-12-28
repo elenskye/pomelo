@@ -69,6 +69,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 56, name: "engine_cards", sql: include_str!("../../migrations/youzi/0056_engine_cards.sql") },
     Migration { version: 57, name: "direct_edits", sql: include_str!("../../migrations/youzi/0057_direct_edits.sql") },
     Migration { version: 58, name: "no_local_models", sql: include_str!("../../migrations/youzi/0058_no_local_models.sql") },
+    Migration { version: 59, name: "ready_prompts", sql: include_str!("../../migrations/youzi/0059_ready_prompts.sql") },
 ];
 
 pub use crate::modules::common::NOW;
@@ -180,6 +181,30 @@ pub mod tests {
         assert_eq!((chosen(10).len(), chosen(12)), (2, vec![])); // 「on, none chosen」: all there were; 「off」: none
         let on: Vec<bool> = [10, 12].iter().map(|s| c.query_row("SELECT knowledge FROM sessions WHERE id = ?1", [s], |r| r.get(0)).unwrap()).collect();
         assert_eq!(on, [true, false]);
+    }
+
+    #[test]
+    fn ready_prompts_only_replace_untouched_defaults() {
+        for edited in [false, true] {
+            let mut c = Connection::open_in_memory().unwrap();
+            db::configure(&c).unwrap();
+            db::migrate_as(&mut c, &MIGRATIONS[..58], None, Store::Youzi).unwrap();
+            if edited {
+                assert_eq!(c.execute("UPDATE schedules SET prompt = prompt || ' ' WHERE builtin IS NOT NULL", []).unwrap(), 3);
+            }
+            let prompt = |c: &Connection, key: &str| c.query_row("SELECT prompt FROM schedules WHERE builtin = ?1", [key], |r| r.get::<_, String>(0)).unwrap();
+            let before = ["weekly", "monthly", "yearly"].map(|key| (key, prompt(&c, key)));
+            db::migrate_as(&mut c, &MIGRATIONS[..59], None, Store::Youzi).unwrap();
+            for (key, old) in before {
+                let new = prompt(&c, key);
+                if edited {
+                    assert_eq!(new, old);
+                } else {
+                    assert_ne!(new, old);
+                    assert!(new.contains("Elen"));
+                }
+            }
+        }
     }
 
     #[test]
