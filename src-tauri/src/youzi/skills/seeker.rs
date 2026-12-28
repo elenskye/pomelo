@@ -23,7 +23,7 @@ const ROUNDS: usize = 10;
 
 pub fn tool() -> Value {
     let s = |d: &str| json!({ "type": "string", "description": d });
-    json!({ "type": "function", "function": { "name": TOOL, "description": "读 Elen 的求职资料，只读\n含 Seeker 的简历和 Rater 的面试题库\n- materials：简历素材和基本信息，keyword 按字筛\n- resume：现在的简历草稿\n- exports：导出过的 Word 和用在哪个岗位，正文用 cv 读\n- questions：题库和练习记录，category 选类别，keyword 按字筛\n- practice：最近几轮卡片练习\n- interviews：面试准备和复盘\n- files：cv/ 的简历和 material/ 的文件名\n- cv：读 cv/ 里一份简历", "parameters": { "type": "object", "properties": {
+    json!({ "type": "function", "function": { "name": TOOL, "description": "读求职资料，只读\n含 Seeker 的简历和 Rater 的面试题库\n- materials：简历素材和基本信息，keyword 按字筛\n- resume：现在的简历草稿\n- exports：导出过的 Word 和用在哪个岗位，正文用 cv 读\n- questions：题库和练习记录，category 选类别，keyword 按字筛\n- practice：最近几轮卡片练习\n- interviews：面试准备和复盘\n- files：cv/ 的简历和 material/ 的文件名\n- cv：读 cv/ 里一份简历", "parameters": { "type": "object", "properties": {
         "view": { "type": "string", "enum": VIEWS },
         "lang": { "type": "string", "enum": ["cn", "en"], "description": "materials / resume / exports：cn 中文，en 英文，不填都看" },
         "keyword": s("materials / questions：要有的字，空格隔开的都要有，cv：文件名"),
@@ -229,13 +229,13 @@ fn prep_text(p: &interview::Prep) -> String {
 fn review_text(r: &interview::Review) -> String {
     let mut lines = vec![format!("【复盘 · {} · {}{}{}】", r.date, r.job.label, if r.round.is_empty() { String::new() } else { format!(" · {}", r.round) }, if r.result.is_empty() { String::new() } else { format!(" · {}", r.result) })];
     for a in &r.items {
-        lines.push(format!("- 问：{}{}{}", a.question, if a.answer.is_empty() { String::new() } else { format!("\n  我答：{}", a.answer) }, if a.feedback.is_empty() { String::new() } else { format!("\n  反应：{}", a.feedback) }));
+        lines.push(format!("- 问：{}{}{}", a.question, if a.answer.is_empty() { String::new() } else { format!("\n  Elen 当时的回答：{}", a.answer) }, if a.feedback.is_empty() { String::new() } else { format!("\n  反应：{}", a.feedback) }));
     }
     if !r.feedback.is_empty() {
         lines.push(format!("面试官的反馈：{}", r.feedback));
     }
     if !r.thoughts.is_empty() {
-        lines.push(format!("我的判断：{}", r.thoughts));
+        lines.push(format!("Elen 自己的判断：{}", r.thoughts));
     }
     if let Some(a) = &r.analysis {
         lines.push(format!("对照：{}", a.summary));

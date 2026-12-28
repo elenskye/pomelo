@@ -563,14 +563,16 @@ pub(crate) fn messages(snap: &Snapshot, facts: &Facts, letter: &str, stride: usi
 
 ## 从【可以引用的记录】选编号，如 note:12
 每幕只显示指定类别，文字也只讲选中的记录，以下没列的幕不用挑
+- 只选确实存在的编号，候选不足时有几条选几条，不重复、不凑数
 - 序章 prologue 选 3～{MOVED} 条最触动 Elen 的大事，类别不限，须有今年的日期
+  - 没有合适的记录也写开场，refs 写空数组
   - 如亲友相聚或离别、做成大事、让人哭或笑的那天
   - 星图会用粉星把它们和记录最多的几天连起来，开场不用逐条讲
 - 留下的日子 days 选最能代表今年的 1 条 note
 - 书影相遇 works 选 1～3 条 book、film
 - 玩物有志 games 选最喜欢的 1 条 game，同分时自选
 - 几个具体时刻 moments 只选 goal、trip、offer、day 共 2～6 条，不算笔记里的事
-- 去年的回声 echo 从【两年同一天】选同一天的今年、去年记录各 1 条
+- 去年的回声 echo 从【两年同一天】选同一天的今年、去年记录各 1 条，找不到就略过 echo
 - 创作 drawing 选 course
 - 求职这一年 jobs 选 offer
 - 写下的字 writing 由程序画，整幕略过
@@ -583,6 +585,7 @@ pub(crate) fn messages(snap: &Snapshot, facts: &Facts, letter: &str, stride: usi
 ## 和柚子聊的事 talks
 - 选 talk，气泡里只放 1 句，限 28 字
 - 写这幕就加 topics，把可引用的 talk 对话按话题分成 2～{TOPICS} 组
+  - 只能分成一个话题时就写一组
   - 每个对话最多归一组，归不进去就略过
   - name 是话题名，如「做饭」「面试」，限 {TOPIC_CHARS} 字
   - kind 只选以下类别，都不合适用 other
@@ -592,7 +595,7 @@ pub(crate) fn messages(snap: &Snapshot, facts: &Facts, letter: &str, stride: usi
 ## 输出
 - 引语用「」，书名用《》，不用英文双引号，以免破坏 JSON
 - 只输出一个 JSON 对象，从 {{ 开始到 }} 结束，不加代码块或其他文字
-{{\"scenes\":[{{\"key\":\"prologue\",\"lines\":[\"……\"],\"refs\":[]}},{{\"key\":\"writing-moments\",\"lines\":[\"……\"],\"refs\":[\"article:5\",\"article:9\"],\"quotes\":[{{\"key\":\"article:5\",\"text\":\"……\"}},{{\"key\":\"article:9\",\"text\":\"……\"}}]}},{{\"key\":\"talks\",\"lines\":[\"……\"],\"refs\":[],\"topics\":[{{\"name\":\"做饭\",\"kind\":\"cook\",\"refs\":[\"talk:3\",\"talk:8\"]}}]}}]}}",
+{{\"scenes\":[{{\"key\":\"prologue\",\"lines\":[\"……\"],\"refs\":[\"note:12\",\"goal:5\",\"trip:8\"]}},{{\"key\":\"writing-moments\",\"lines\":[\"……\"],\"refs\":[\"article:5\",\"article:9\",\"article:14\"],\"quotes\":[{{\"key\":\"article:5\",\"text\":\"……\"}},{{\"key\":\"article:9\",\"text\":\"……\"}},{{\"key\":\"article:14\",\"text\":\"……\"}}]}},{{\"key\":\"talks\",\"lines\":[\"……\"],\"refs\":[],\"topics\":[{{\"name\":\"做饭\",\"kind\":\"cook\",\"refs\":[\"talk:3\",\"talk:8\"]}},{{\"name\":\"面试\",\"kind\":\"work\",\"refs\":[\"talk:6\"]}}]}}]}}",
         snap.year,
         kinds = TOPIC_KINDS.iter().map(|(k, what)| format!("{k} {what}")).collect::<Vec<_>>().join("\n  - ")
     );

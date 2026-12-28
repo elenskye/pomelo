@@ -75,6 +75,9 @@ pub fn engine_note(tools: &[Value], engine: &str, files: &[Editable]) -> String 
 /// The question's files in the system message: what each toolbox may change, then `images` (files.rs `images_note`).
 pub fn files_note(tools: &[Value], files: &[Editable], images: &str) -> String {
     let notes = ["txt", "word", "excel", "ppt", "pdf"].map(|e| engine_note(tools, e, files));
+    let images = if tools.iter().any(|t| t["function"]["name"] == "pdf_read") && images.contains("（PDF，能按页看）") {
+        if images.contains(" 张图）") { "- 非 PDF 文档里的图片用 pomelo_file 的 view=images 列出，再用 view=look 看" } else { "" }
+    } else { images };
     let lines: Vec<&str> = notes.iter().map(String::as_str).chain([images]).filter(|n| !n.is_empty()).collect();
     if lines.is_empty() { String::new() } else { format!("【这次的文件】\n{}", lines.join("\n")) }
 }
@@ -177,6 +180,9 @@ mod tests {
         assert_eq!(engine_note(&tools, "excel", &all), "");
         assert_eq!(engine_note(&tools[..1], "pdf", &all), "");
         assert_eq!(files_note(&tools[..1], &all, ""), "");
+        let pdf = "- 能看图片的：《合同.pdf》（PDF，能按页看）\n  - 问到图、图表、扫描件时，用 pomelo_file 的 view=images 列出，再用 view=look 看";
+        assert_eq!(files_note(&tools[..1], &all, pdf), "");
+        assert!(files_note(&[], &all, pdf).contains("合同.pdf"));
         assert_eq!(files_note(&tools[4..5], &all, "- 图"), "【这次的文件】\n- 能改的 文字文件，file 写这里的名字：周报.md（附件）\n- 图");
     }
 }

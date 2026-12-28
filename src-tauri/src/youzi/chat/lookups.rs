@@ -8,9 +8,8 @@ pub(crate) struct Lookup {
     pub(super) today: String,
     /// The writing part of the system message (act/; empty: nothing may be written).
     pub(super) writing: String,
-    /// The skills part (skills/), and whether recommendations get checked.
+    /// The skills part (skills/).
     pub(super) skilled: String,
-    pub(super) verify: bool,
     pub(super) tools: Vec<serde_json::Value>,
     pub(super) deferred: Vec<serde_json::Value>,
     pub(super) preloaded: tools::load::Loaded,
@@ -20,17 +19,13 @@ pub(crate) struct Lookup {
     pub(super) reads_files: bool,
     /// DevJanitor's conversation: its own tools, no Pomelo data.
     pub(super) own: bool,
-    /// 搜索和回想 is offered: 查数据's part tells of pomelo_search.
-    pub(super) searches: bool,
 }
 
 impl Lookup {
     /// The lookup part of the system message.
     pub(crate) fn instructions(&self) -> String {
-        let mut data = if self.own { String::new() } else { data::instructions(&self.today, &self.access, self.verify) };
-        if !self.searches {
-            data = data.lines().filter(|l| !l.contains(super::super::cite::SEARCH)).collect::<Vec<_>>().join("\n");
-        }
+        let names: Vec<_> = self.tools.iter().chain(&self.deferred).map(tools::load::name).collect();
+        let data = if self.own { String::new() } else { data::instructions(&self.today, &self.access, &names) };
         [data, self.writing.clone(), self.skilled.clone()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n")
     }
     /// The tools offered (their names) and the tokens their definitions take.
@@ -67,8 +62,8 @@ pub(crate) async fn lookup_plan(app: &AppHandle, access: data::Access, today: St
     let mut plan = st.youzi.with_db(|y| Ok(tools::offer(y, st.youzi.env(), &access, scene, situation))).ok().flatten()?;
     let _ = st.with_db(|p| Ok(tools::with_writing(&mut plan, p, &access, &today, scene)));
     let cost = counter.count(&serde_json::to_string(&plan.tools).unwrap_or_default()).await + TOOLS_OVERHEAD;
-    let tools::Plan { tools, deferred, preloaded, writing, skilled, verify, reads_files, own, has } = plan;
-    Some(Lookup { access, today, writing, skilled, verify, tools, deferred, preloaded, cost, reads_files, own, searches: has.contains(&tools::Group::Search) })
+    let tools::Plan { tools, deferred, preloaded, writing, skilled, reads_files, own, .. } = plan;
+    Some(Lookup { access, today, writing, skilled, tools, deferred, preloaded, cost, reads_files, own })
 }
 
 /// A session's 技能 (a 子对话's ticks; None: whatever its scene gets) and the 记忆本's groups when it writes it

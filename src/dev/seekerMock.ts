@@ -69,7 +69,7 @@ const sample = (): SeekerCatalog => ({
     rec({ id: "r-en-scope", lang: "en", kind: "rule", category: "素材润色", title: "适用范围", text: "仅润色选中的英文素材，正文保持英文，说明用中文。" }),
     rec({ id: "r-en-review", lang: "en", kind: "rule", category: "整体审查", title: "产物、选材与事实", text: "| 检查项 | 要求 |\n|---|---|\n| Resume | 针对具体 JD，严格 1 页；通常选 1–2 个项目 |\n| CV | 2 页，必要时 3 页 |" }),
     rec({ id: "r-q-scope", kind: "rule", category: "题库维护", title: "适用范围", text: "用于用户指定范围内的题库补充或润色，目标是形成可直接口述的答案。" }),
-    rec({ id: "r-q-answer", kind: "rule", category: "题库维护", title: "答案要求", text: "- 一题一个问题，回答可在 60–90 秒内说完，过长则拆题\n- 使用短句、大白话" }),
+    rec({ id: "r-q-answer", kind: "rule", category: "题库维护", title: "答案要求", text: "- 一题一个问题，自我介绍按指定时长，其他回答在 90 秒内说完，过长则拆题\n- 使用短句、大白话" }),
     rec({ id: "r-i-prep", kind: "rule", category: "面试", title: "准备面试", text: "以实际投递的简历、对应题库、相关经历档案及公司／岗位资料为输入。" }),
     rec({ id: "r-i-review", kind: "rule", category: "面试", title: "面试复盘", text: "记录实际问题与本人实际回答、面试官明确反馈，再对照准备内容总结命中与遗漏。" }),
     rec({ id: "r-f1", kind: "fact", category: "个人事实", title: "到岗时间", text: "预计 2027 年 4 月之后可到岗，具体日期未定" }),
@@ -163,11 +163,11 @@ const seconds = (text: string) => Math.ceil((((text.match(/[\u3400-\u9fff\uf900-
 let raterOptions: RaterOptions = { model: null, features: {} };
 /** The rules the program brings (Rust rater/qbank.rs `builtins`), shortened. */
 const BUILTINS: RaterBuiltin[] = [
-  { category: "简历题", title: "工作流", points: ["面试官照着简历问，要有问必答：按每段经历各出几道。", "只用素材和经历档案里有的事实。"], whole: true },
-  { category: "通用题", title: "工作流", points: ["题型：自我介绍（1 分钟、3 分钟两版）、为什么投、优缺点、行为题、职业规划、反问。"], whole: true },
-  { category: "突击题", title: "工作流", points: ["每个岗位第一次出 8～10 道，再把已有的题按这家公司改写几道。"], whole: true },
-  { category: "面试", title: "速查卡", points: ["questions：从题库里挑最可能被问到的题，按面试的顺序，8～15 道，只写列出的题目编号。", "follows：补 5～10 个可能的追问。", "sheet：一页速查卡（Markdown，约 800～1200 字）：# 公司 · 岗位；## 岗位要点；## 自我介绍；## 经历速记；## 高频题；## 可能的追问；## 反问。"], whole: false },
-  { category: "复盘", title: "复盘记录", points: ["按面试里问的顺序一题一题记：问题、用户当时怎么答的、面试官当场的反应。", "一次只问一两件事；用户说得笼统时追问细节。", "都记齐了，把整张表念一遍给用户确认。"], whole: false },
+  { category: "简历题", title: "工作流", points: ["面试官照着简历问，每题只追一个重点，每题都答", "题数够时每段经历各出几题，不够时先核实本人贡献", "每个技术名词都问用户在哪段经历里用过、实际用到什么程度", "只用素材和经历档案里有的事实"], whole: true },
+  { category: "通用题", title: "工作流", points: ["按本次要求选题，自我介绍按指定时长写，没指定就准备 1 分钟和 3 分钟两版", "其他题型可选为什么投、优缺点、行为题、职业规划、反问"], whole: true },
+  { category: "突击题", title: "工作流", points: ["新题和改写题合起来算本次题数", "挑合适的简历题或通用题按公司改写，from 写原题编号，原题不动，没有合适的就出新题"], whole: true },
+  { category: "面试", title: "速查卡", points: ["questions：从题库里挑最可能被问到的题，按面试的顺序，8～15 道，只写列出的题目编号，不足 8 道只选已有的，没题就写空数组", "follows：补 5～10 个可能的追问。", "sheet：一页速查卡（Markdown，约 800～1200 字）：# 公司 · 岗位；## 岗位要点；## 自我介绍；## 经历速记；## 高频题；## 可能的追问；## 反问。"], whole: false },
+  { category: "复盘", title: "复盘记录", points: ["没记到第一道题先问面试官问了什么", "按面试顺序逐题记下问题、用户当时怎么答的、面试官当场的反应。", "一次只问一两件事；用户说得笼统时追问细节。", "都记齐了，把整张表念一遍给用户确认。"], whole: false },
   { category: "复盘", title: "复盘卡", points: ["summary：一两句总评，发生的事实和个人判断分开说。", "hits / misses：准备到了的和没准备到的，asked 写问的序号。", "questions：值得加进题库的题；rules：最多 2 条长期规则的提议。"], whole: false },
 ];
 const choice = (feature: string) => (raterOptions.features[feature]?.model ? raterOptions.features[feature] : { model: raterOptions.model });
@@ -238,7 +238,7 @@ const interviewHandlers: Record<string, (a: Args) => unknown> = {
     await wait(1200);
     const bank = seekerMock.rater.questions;
     const picks = [...bank.filter((q) => q.category === "通用题"), ...bank.filter((q) => q.category === "简历题"), ...bank.filter((q) => q.category === "突击题" && q.job?.label === job.label)];
-    const sheet = `# ${job.label} 速查卡（模拟）\n\n## 岗位要点\n- 高并发后台 → 柚子笔记的本地检索（待补：并发数据）\n- Go / C++ → （待补）\n\n## 自我介绍\n- 数据科学硕士在读；两个项目、一段实习\n\n## 经历速记\n- 柚子笔记｜本人负责全部代码｜命中率 54% → 81%｜测试集是自己攒的 120 条\n- 橙子识别｜调参和类别均衡｜0.91｜测试集只有 60 张\n\n## 高频题\n${picks.slice(0, 4).map((q) => `- ${q.question}`).join("\n")}\n\n## 可能的追问\n- 81% 是怎么算的？ → 前 5 条命中（待补：标注方法）\n\n## 反问\n- 团队现在最想解决的问题是什么？`;
+    const sheet = `# ${job.label} 速查卡（模拟）\n\n## 岗位要点\n- 高并发后台 → 柚子笔记的本地检索（待补：并发数据）\n- Go / C++ → （待补：实际使用经历）\n\n## 自我介绍\n- 数据科学硕士在读；两个项目、一段实习\n\n## 经历速记\n- 柚子笔记｜本人负责全部代码｜命中率 54% → 81%｜测试集是自己攒的 120 条\n- 橙子识别｜调参和类别均衡｜0.91｜测试集只有 60 张\n\n## 高频题\n${picks.slice(0, 4).map((q) => `- ${q.question}`).join("\n")}\n\n## 可能的追问\n- 81% 是怎么算的？ → 前 5 条命中（待补：标注方法）\n\n## 反问\n- 团队现在最想解决的问题是什么？`;
     return seekerMock.wrap("准备面试", () => {
       seekerMock.interviews.preps.push({ id: crypto.randomUUID(), job, resume: "中文草稿", lang: ask.lang, form: ask.form.trim(), request: ask.request.trim(), questions: picks.map((q) => q.id), follows: [{ about: "柚子笔记", category: "简历题", question: "（模拟追问）命中率是在什么数据上算的？", answer: "在我自己攒的 120 条测试问题上（待补：问题怎么来的）", saved: null }, { about: "JD：高并发", category: "突击题", question: "（模拟追问）你处理过多大的并发？", answer: "（待补：资料里没有并发的经历）", saved: null }], sheet, advice: "（模拟模型）先把自我介绍和柚子笔记背熟，JD 里的高并发缺证据。", model: "模拟模型", note: "", createdAt: new Date().toISOString() });
       return interviewsView();

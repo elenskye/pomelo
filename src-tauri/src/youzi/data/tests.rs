@@ -65,7 +65,7 @@ fn finance_goes_to_the_cloud_by_part() {
     let a = ask(&c, &flow, "pomelo_finance", json!({ "view": "assets" }));
     assert_eq!((a.state, a.label.as_str()), ("blocked", "钱来钱往 · 资产 · 不发给云端，没看"));
     assert!(a.text.contains("「钱来钱往 · 资产不发给云端，这部分没看」"));
-    let told = instructions(TODAY, &flow, false);
+    let told = instructions(TODAY, &flow, &[]);
     assert!(told.contains("钱来钱往 · 资产") && !told.contains("钱来钱往 · 收支") && !told.contains("钱来钱往、"), "{told}");
     // an earlier lookup goes by its part; one from before the split needs both
     let q = |m: &str| Query { module: Some(m.into()), label: String::new(), state: "ok".into(), result: String::new(), records: vec![] };
@@ -99,9 +99,9 @@ fn tools_follow_hidden_modules_and_cloud_rules() {
     let a = ask(&c, &cloud, "pomelo_finance", json!({ "view": "assets" }));
     assert_eq!((a.state, a.label.as_str()), ("blocked", "钱来钱往 · 不发给云端，没看"));
     assert!(a.text.contains("请在回答开头写明「钱来钱往不发给云端，这部分没看」"));
-    assert!(instructions(TODAY, &cloud, false).contains("「钱来钱往不发给云端，这部分没看」"));
-    assert!(instructions(TODAY, &cloud, false).contains("今天是 2026-10-12（周一）"));
-    assert!(!instructions(TODAY, &all(), false).contains("云端"));
+    assert!(instructions(TODAY, &cloud, &[]).contains("「钱来钱往不发给云端，这部分没看」"));
+    assert!(instructions(TODAY, &cloud, &[]).contains("今天是 2026-10-12（周一）"));
+    assert!(!instructions(TODAY, &all(), &[]).contains("云端"));
     assert_eq!(ask(&c, &cloud, "pomelo_jobs", json!({ "view": "stats" })).state, "ok");
     assert_eq!(ask(&c, &Access { cloud: false, ..cloud.clone() }, "pomelo_finance", json!({ "view": "assets" })).state, "ok");
 
@@ -434,7 +434,7 @@ fn made_lists_and_progress() {
     assert_eq!(r.state, "blocked");
     assert!(r.text.contains("「游戏不发给云端，这部分没看」"));
     assert_eq!(ask(&c, &cloud, PROGRESS_TOOL, json!({ "view": "overview" })).state, "ok");
-    assert!(instructions(TODAY, &cloud, false).contains("游戏"));
+    assert!(instructions(TODAY, &cloud, &[]).contains("游戏"));
     assert!(!cloud.allows("list/1") && cloud.allows("progress/2") && !cloud.allows("list"));
 
     // the page and a record in full
@@ -724,7 +724,7 @@ fn a_question_keeps_its_page_and_the_model_gets_what_it_may() {
 
 #[test]
 fn mock_model_looks_up_and_answers() {
-    let system = instructions(TODAY, &all(), false);
+    let system = instructions(TODAY, &all(), &[]);
     let offered: Vec<&str> = MODULES.iter().map(|m| m.tool).collect();
     let calls = mock_calls("这周该跟进哪些投递", &system, &offered);
     assert_eq!(calls.iter().map(|c| (c.name.as_str(), c.arguments.as_str())).collect::<Vec<_>>(), [("pomelo_jobs", r#"{"view":"follow_up"}"#)]);

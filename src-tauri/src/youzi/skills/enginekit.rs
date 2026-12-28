@@ -331,14 +331,12 @@ pub fn is_tool(name: &str) -> bool {
     known().has(name)
 }
 
-/// The PDF 工具箱's tools 读文件 and 查知识库 point at for a PDF, as far as this list has them. None: it can't read one
-/// (no pdf_read), so they read PDFs themselves, from the stored text.
+/// Only pdf_read is known to be offered here. The skill lists the rest.
 pub fn pdf_hint(cat: &Catalog) -> Option<String> {
     if !cat.has("pdf_read") {
         return None;
     }
-    let tools: Vec<&str> = [("pdf_read", "pdf_read 按页读"), ("pdf_find", "pdf_find 按字找"), ("pdf_outline", "pdf_outline 看目录"), ("pdf_render", "pdf_render 看某一页")].into_iter().filter(|(n, _)| cat.has(n)).map(|(_, t)| t).collect();
-    Some(format!("PDF 用 PDF 工具箱读：{}（file 写同一个文件名或路径）", tools.join("、")))
+    Some("PDF 用 pdf_read 按页读，file 写同一个文件名或路径".into())
 }
 
 /// Why the PDF 工具箱 has nothing to read with, in a few words (the 手册 shows it). None: it has, or the list wasn't
@@ -1151,8 +1149,8 @@ pub mod tests {
         let all = Catalog::from_manifest(None, &manifest_without(&[])).unwrap();
         assert_eq!(all.overrides["pdf_read"].defaults.as_ref().unwrap()["ocr"], true);
         assert_eq!(problem_of(&all), None);
-        assert_eq!(pdf_hint(&all).as_deref(), Some("PDF 用 PDF 工具箱读：pdf_read 按页读、pdf_find 按字找、pdf_outline 看目录、pdf_render 看某一页（file 写同一个文件名或路径）"));
-        assert_eq!(pdf_hint(&Catalog::from_manifest(None, &manifest_without(&["pdf_render", "pdf_outline"])).unwrap()).as_deref(), Some("PDF 用 PDF 工具箱读：pdf_read 按页读、pdf_find 按字找（file 写同一个文件名或路径）"));
+        assert_eq!(pdf_hint(&all).as_deref(), Some("PDF 用 pdf_read 按页读，file 写同一个文件名或路径"));
+        assert_eq!(pdf_hint(&Catalog::from_manifest(None, &manifest_without(&["pdf_find", "pdf_render", "pdf_outline"])).unwrap()).as_deref(), Some("PDF 用 pdf_read 按页读，file 写同一个文件名或路径"));
     }
 
     #[test]

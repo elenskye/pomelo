@@ -118,7 +118,7 @@ pub fn fill(c: &Connection, session: i64, args: &str) -> Result<(Draft, String),
     d.ready = v["ready"].as_bool().unwrap_or(false) && !d.review.items.is_empty();
     d.fills += 1;
     put(c, &d)?;
-    let empty: Vec<&str> = [("形式", d.review.form.is_empty()), ("问了什么", d.review.items.is_empty()), ("面试官的反馈", d.review.feedback.is_empty()), ("我的判断", d.review.thoughts.is_empty())].into_iter().filter(|(_, e)| *e).map(|(k, _)| k).collect();
+    let empty: Vec<&str> = [("形式", d.review.form.is_empty()), ("问了什么", d.review.items.is_empty()), ("面试官的反馈", d.review.feedback.is_empty()), ("用户自己的判断", d.review.thoughts.is_empty())].into_iter().filter(|(_, e)| *e).map(|(k, _)| k).collect();
     let mut out = format!("{FILLED}：{} 个问题\n{TABLE}{}", d.review.items.len(), table_json(&d.review));
     if !empty.is_empty() {
         out.push_str(&format!("\n还空着：{}", empty.join("、")));
@@ -192,7 +192,7 @@ pub fn system_with(part: &str, w: &Workspace, all: &Interviews, d: &Draft, job: 
         sources.push(format!("这个岗位以前记过的复盘（问了什么）：\n{}", earlier.join("\n")));
     }
     format!(
-        "{part}\n\n## 按「复盘记录」边聊边填表\n1. 每有新内容就调用 {TOOL} 写入整张表，只记用户说过或确认过的内容\n  - 已记内容照抄，items 列全所有问题\n2. 用户确认填齐后才再调用一次，把 ready 设为 true\n\n## 这场面试\n{} · {} · {}\n日期和轮次已由用户选定\n{TABLE}{}\n\n## 资料\n{}\n\n## 规则\n{}",
+        "{part}\n\n## 按「复盘记录」边聊边填表\n1. 还没记到第一道题时，先问面试官问了什么\n  - 先前说过的形式、结果和反馈留到第一道题一起填\n2. 有了第一道题后，每有新内容就调用 {TOOL} 写入整张表\n  - 已记内容照抄，items 列全所有问题\n  - 只记用户说过或确认过的内容\n3. 用户确认填齐后才再调用一次，把 ready 设为 true\n\n## 这场面试\n{} · {} · {}\n日期和轮次已由用户选定\n{TABLE}{}\n\n## 资料\n{}\n\n## 规则\n{}",
         r.job.label,
         r.date,
         r.round,
@@ -310,7 +310,7 @@ mod tests {
 
         // the model fills the whole table; a field it leaves out stays, an unknown result is 待定
         let (_, said) = fill(&c, d.session, &json!({ "form": " 视频 · 技术面 ", "result": "不知道", "items": [{ "question": "自我介绍", "answer": "我是林小柚。" }, { "question": " " }] }).to_string()).unwrap();
-        assert!(said.starts_with(FILLED) && said.contains("还空着：面试官的反馈、我的判断"));
+        assert!(said.starts_with(FILLED) && said.contains("还空着：面试官的反馈、用户自己的判断"));
         let (now, _) = fill(&c, d.session, &json!({ "feedback": "节奏不错", "ready": true }).to_string()).unwrap();
         assert_eq!((now.review.form.as_str(), now.review.result.as_str(), now.review.items.len(), now.ready, now.fills), ("视频 · 技术面", "待定", 1, true, 2));
         // the user's edits: kept, not ready any more

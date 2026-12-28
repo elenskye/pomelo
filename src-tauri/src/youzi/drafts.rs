@@ -76,11 +76,11 @@ pub const CARDED: &str = "改好了：这条回答结束时写进「〔名字〕
 /// A file held for a click (〔为什么〕: open, protected…).
 pub const CARDED_HELD: &str = "「〔名字〕」〔为什么〕，这次不直接改：改动放进确认卡片，Elen 确认后才写进文件\n- 回答里说明为什么要 Elen 确认，不说已经写进文件\n- 接着读、改「〔名字〕」都照卡片改完的样子，行号、段落编号、页码、图表编号也按改完的算";
 /// After a tool that makes a new file (〔文件夹〕 where it goes).
-pub const CARDED_NEW: &str = "新建好了：这条回答结束时存进〔文件夹〕，名字「〔名字〕」，Elen 能一键撤销\n- 那里有同名的就加序号\n- 接着改它时，file 写「〔名字〕」";
+pub const CARDED_NEW: &str = "新建好了：这条回答结束时存进〔文件夹〕，名字「〔名字〕」，Elen 能一键撤销\n- 保存「〔名字〕」时遇到重名就加序号\n- 文件名和保存位置以实际保存结果为准";
 /// A new file held for a click.
 pub const CARDED_NEW_HELD: &str = "新建的「〔名字〕」〔为什么〕，这次不直接存：放进确认卡片，Elen 确认后才存进〔文件夹〕\n- 回答里说等 Elen 确认，不说已经存好";
 /// A batch with something not done (Word's tools do the rest and say what wasn't): nothing kept.
-pub const NOT_CARDED: &str = "有没做成的，这一批整批没做，文件没动\n- 照上面的原因改好或去掉那几处，再整批交一次";
+pub const NOT_CARDED: &str = "这次调用里的改动都没做\n- 照上面的原因改好或去掉那几处，把这次的整批再交一次\n- 前面几次已经做成的还在，不用再交";
 
 /// Why a card is held, for the model (〔为什么〕).
 pub fn held_why(held: &str) -> &'static str {

@@ -165,7 +165,7 @@ pub fn apply(st: &AppState, a: &Value, message: i64) -> Answer {
                 get(c, id)
             });
             match made {
-                Ok(m) => done(format!("记下了：{}", m.content), format!("已记下（编号 {}，{}）。回复下面有一行，我能改、能撤。", m.id, m.group), &m),
+                Ok(m) => done(format!("记下了：{}", m.content), format!("已记下（编号 {}，{}）\n- 回复下面有一行，Elen 能改、能撤", m.id, m.group), &m),
                 Err(e) => Answer::failed("记忆 · 没记", format!("没记：{e}")),
             }
         }

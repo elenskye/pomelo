@@ -108,7 +108,7 @@ fn tools_instructions_and_the_mock() {
     assert!(text.contains("不带私人内容") && text.contains("题库（pomelo_qbank：category=resume 简历题、category=general 通用题、category=job 突击题）") && !text.contains("要求"), "{text}");
     assert!(instructions_with(&[], &|_| false, &|k| md::default(k).to_string()).is_empty());
     // the engine's tools are named only when the reply has them: all of them here (the built-in list)…
-    assert!(text.contains("PDF 不用它，用 pdf_*\n") && text.contains("知识库里的 PDF 要读整篇") && text.contains("pdf_read 按页读") && text.contains("用 pdf_mathpix\n  - 先用 pdf_mathpix_quote"), "{text}");
+    assert!(text.contains("PDF 不用它，用 pdf_read 按页读\n") && text.contains("知识库里的 PDF 用 pdf_read") && text.contains("pdf_read 按页读") && text.contains("可以用 pdf_mathpix\n  - 先用 pdf_mathpix_quote"), "{text}");
     // …no Mathpix (no keys, or the dev app), no page images…
     let some = instructions_with(&all, &|n| ["pdf_read", "pdf_find", "pdf_info"].contains(&n), &|k| md::default(k).to_string());
     assert!(some.contains("- 能用的\n  - pdf_read 按页读，扫描页在本机识别\n  - pdf_find 按字找，繁简、跨行都找得到\n  - pdf_info 看页数和信息\n- 页码") && !some.contains("pdf_render") && !some.contains("pdf_outline") && !some.contains("mathpix"), "{some}");
@@ -178,11 +178,11 @@ fn tools_instructions_and_the_mock() {
 fn changing_files_is_said_once() {
     let all: Vec<&Skill> = SKILLS.iter().collect();
     let text = instructions(&all);
-    for once in ["一键撤销", "受保护的地方", "只在回答里写", "新文件存到桌面", "check_only", "整批都不做", "列出的路径"] {
+    for once in ["一键撤销", "受保护的地方", "只在回答里写", "新文件默认存到桌面", "check_only", "这次调用里的改动都不做", "列出的路径"] {
         assert_eq!(text.matches(once).count(), 1, "{once}: {text}");
     }
     assert!(text.contains("pdf_redact 每次都这样"), "{text}");
-    let rules = |names: &[&str]| file_rules(&|n| names.contains(&n));
+    let rules = |names: &[&str]| file_rules(&|n| names.contains(&n), false);
     assert_eq!(rules(&["pdf_read", "excel_read", "image_ocr"]), "");
     // a file changed in place: nothing about new ones; no tool named that isn't here
     let edits = rules(&["txt_edit"]);

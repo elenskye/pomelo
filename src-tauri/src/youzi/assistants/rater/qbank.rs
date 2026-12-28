@@ -27,7 +27,7 @@ pub const MAX: usize = 12;
 
 /// The answer's shape, for every SKILL.
 pub const SKELETON: &str = "答案是用户自己的口述稿，用第一人称、短句和大白话，正常使用标点
-控制在 90 秒内，约 400 字
+自我介绍按指定时长写，其他答案控制在 90 秒内，约 400 字
 - 通常先用一句话下结论，再讲本人动作和技术或方法、结果数字和范围，最后说局限或重来会怎么做
 - 行为题按情境、任务、行动、结果讲
 - 假设题如「如果让你……」只说「我会怎么做」，不当作亲历，不写结果数字";
@@ -36,24 +36,24 @@ pub const SKELETON: &str = "答案是用户自己的口述稿，用第一人称�
 pub fn default_workflow(category: &str) -> &'static [&'static str] {
     match category {
         "简历题" => &[
-            "面试官照着简历问，每段经历各出几题，每题都答",
-            "问清【项目】中本人和队友的分工、最难的一步和解法、重做会改哪里",
-            "追问为什么选【技术】而非【另一种】、【指标】怎么算、用了哪些数据",
-            "简历中每个技术名词都要问含义、使用场景和掌握程度",
+            "面试官照着简历问，每题只追一个重点，每题都答",
+            "题数够时每段经历各出几题，题数不够时先核实本人贡献\n  - 「【项目】里你具体负责什么？哪些是队友做的？」\n  - 「最难的一步是什么？怎么解决的？」\n  - 「如果重做，你会改哪里？」",
+            "追问技术选择和指标依据\n  - 「为什么用【技术】而不是【另一种】？」\n  - 「【指标】怎么算的？用了哪些数据？」",
+            "简历中每个技术名词都要问是什么、用户在哪段经历里用过、实际用到什么程度",
             "只据素材和经历档案作答，分清本人和队友的贡献",
             "缺项写「（待补：缺什么）」，不编数字和细节",
-            "指标算法、数据来源和选择理由等未写明的做法标「（待补）」，不凭常理补全",
+            "指标算法、数据来源和选择理由等未写明的做法标「（待补：缺什么）」，不凭常理补全",
         ],
         "通用题" => &[
-            "题型：自我介绍要有 1 分钟和 3 分钟两版",
-            "问投岗位和公司的理由、优缺点、失败或冲突或带队经历、职业规划、到岗时间、期望薪资和最后的反问",
+            "按本次要求选题\n  - 出自我介绍时按用户指定的时长写，没指定就准备 1 分钟和 3 分钟两版",
+            "其他题型可选投岗位和公司的理由、优缺点、失败或冲突或带队经历、职业规划、到岗时间、期望薪资和最后的反问",
             "只据基本信息、已确认事实和经历一览作答",
-            "到岗时间、薪资只照已确认事实写，缺的标「（待补）」，不替用户定",
+            "到岗时间、薪资只照已确认事实写，缺的标「（待补：缺什么）」，不替用户定",
         ],
         _ => &[
-            "每个岗位首次出 8～10 道题",
-            "问哪些经历能证明符合 JD 的【要求】、怎么看公司的【业务 / 产品】、接手【这个岗位的日常工作】首月做什么",
-            "再挑几道已有简历题和通用题按公司改写，标明原题，保留原题不动",
+            "按本次指定的题数出题，新题和改写题合起来算",
+            "照岗位 JD 和公司业务问\n  - 「JD 里的【要求】，你有什么经历能证明？」\n  - 「你怎么看这家公司的【业务 / 产品】？」\n  - 「如果让你做【这个岗位的日常工作】，第一个月做什么？」",
+            "在本次题数里挑几道合适的简历题或通用题按这家公司改写\n  - from 写原题编号，原题不动\n  - 没有合适的就出新题",
             "公司资料仅用于判断岗位重点和回答方向，不能当作用户经历",
             "用户事实只取自已有题目和素材",
         ],
@@ -63,18 +63,18 @@ pub fn default_workflow(category: &str) -> &'static [&'static str] {
 /// 准备面试's framework (Rater 规则 · 面试, 「速查卡」): what the prep writes. The JSON shape stays in
 /// the program (interview.rs `prep_prompt`).
 pub const PREP: &[&str] = &[
-    "questions：从所列题目中挑最可能问的 8～15 道，只写编号\n  - 自我介绍打头，再简历题，最后该岗位突击题",
+    "questions：从所列题目中挑最可能问的 8～15 道，只写编号\n  - 不足 8 道时只选已有的，没题可选就把 questions 写成空数组\n  - 自我介绍打头，再简历题，最后该岗位突击题",
     "follows 补 5～10 个可能的追问\n  - 问简历名词的含义、使用场景和程度，数字的算法和数据，本人与队友分工或 JD 基础概念\n  - about 写对应题目或简历名词，category 选简历题 / 通用题 / 突击题\n  - 参考答案写成用户口述稿，只用明示事实，缺项标「（待补：缺什么）」",
     "sheet 用 Markdown 写成能印在一页 A4 上的速查卡，约 800～1200 字，依次写\n  - # 公司 · 岗位\n  - ## 岗位要点 从 JD 选 3～5 条，各配用户能给的证据\n  - ## 自我介绍 列要点\n  - ## 经历速记 每段一行，本人职责｜关键数据｜已知边界\n  - ## 高频题 写题目和答案要点，复用题库答案\n  - ## 可能的追问 按问题 → 应对要点写\n  - ## 反问 列 2～3 个",
     "速查卡和追问写题目原文和经历名称，不写题目或素材编号",
-    "只据资料写明本人职责、项目数据和已知边界，不编数字和细节，未写明的做法和过程标「（待补）」",
+    "只据资料写明本人职责、项目数据和已知边界，不编数字和细节，未写明的做法和过程标「（待补：缺什么）」",
     "公司资料只描述招聘方，不能当作用户经历",
     "准备稿不改动题库或简历",
 ];
 /// 记录复盘's framework (规则 · 复盘, 「复盘记录」): how the conversation fills the table (record.rs).
 pub const RECORD: &[&str] = &[
     "按面试顺序逐题记下问题、当时的回答和面试官的反应，如追问、点头或打断",
-    "「我答的」尽量照录用户原话，只理顺句子，不添内容",
+    "用户当时的回答尽量照录用户原话，只理顺句子，不添内容",
     "一次问一两件事，回答笼统就追问答到哪一步、面试官接着问了什么",
     "问清形式和结果，形式如「视频 · 技术面」，结果选待定 / 通过 / 没过，未知填待定",
     "把面试官的整体反馈作为事实，和用户个人判断分开记",
@@ -278,8 +278,8 @@ pub(super) fn material_block(w: &Workspace, r: &Record) -> String {
     lines.join("\n")
 }
 
-pub(super) fn question_line(q: &Question) -> String {
-    let answer: String = q.answer.chars().take(300).collect();
+fn question_line(q: &Question, full: bool) -> String {
+    let answer = if full { q.answer.clone() } else { q.answer.chars().take(300).collect() };
     format!("题目 {}【{}】{}\n答：{}", q.id, q.category, q.question, if answer.trim().is_empty() { "（还没写）".into() } else { answer })
 }
 
@@ -327,14 +327,14 @@ pub fn prompt_with(parts: &dyn Fn(&str) -> String, w: &Workspace, bank: &Bank, a
                 None => {}
             }
             sources.extend(experiences(w));
-            let base: Vec<String> = bank.questions.iter().filter(|q| q.category != "突击题").map(question_line).collect();
+            let base: Vec<String> = bank.questions.iter().filter(|q| q.category != "突击题").map(|q| question_line(q, false)).collect();
             if !base.is_empty() && !polish {
                 sources.push(format!("已有简历题和通用题，可按公司改写并注明原题\n{}", base.join("\n\n")));
             }
         }
     }
     let have: Vec<String> = bank.questions.iter().filter(in_scope).filter(|q| target.is_none_or(|t| t.id != q.id)).map(|q| format!("- {}", q.question)).collect();
-    let rules = rules(w, category);
+    let rules = if polish { rules_of(w, &[QBANK], true) } else { rules(w, category) };
     let shape = if polish {
         "只输出 JSON\n{\"advice\":\"改了什么（中文，一两句）\",\"answer\":\"新的答案全文\"}".to_string()
     } else {
@@ -349,7 +349,7 @@ pub fn prompt_with(parts: &dyn Fn(&str) -> String, w: &Workspace, bank: &Bank, a
     let system = format!("{head}\n\n{shape}\n\n## 规则\n{rules}{employer}");
     let mut user = vec![format!("用户本次要求：{}", if ask.request.trim().is_empty() { "（没有）" } else { ask.request.trim() })];
     if let Some(t) = target {
-        user.push(format!("要润色的题：\n{}", question_line(t)));
+        user.push(format!("要润色的题：\n{}", question_line(t, true)));
     }
     if !sources.is_empty() {
         user.push(format!("资料：\n{}", sources.join("\n\n")));
@@ -677,7 +677,7 @@ mod tests {
         assert!(prompt(&w, &bank, &ask("简历题"), None, "").unwrap().1.contains("示例证券"));
         // 通用题: the user's own workflow replaces the default; 基本信息, facts, the experiences
         let (system, user) = prompt(&w, &bank, &ask("通用题"), None, "").unwrap();
-        assert!(system.contains("# 工作流：通用题\n\n## 自己写的\n1. 只出自我介绍。") && !system.contains("1. 题型：自我介绍"), "{system}");
+        assert!(system.contains("# 工作流：通用题\n\n## 自己写的\n1. 只出自我介绍。") && !system.contains("1. 按本次要求选题"), "{system}");
         for part in ["基本信息：\n- 姓名：林小柚", "已确认事实：\n- [个人事实] 到岗时间：2027 年 4 月后", "经历（简历素材，", "【项目】柚子笔记｜独立开发\n  读书笔记整理工具\n  - 检索改进：按意思搜索"] {
             assert!(user.contains(part), "{part}\n{user}");
         }
@@ -687,9 +687,11 @@ mod tests {
         let (system, user) = prompt(&w, &bank, &ask("突击题"), Some(&bank_job()), "\n公司资料（柚子银行…）").unwrap();
         assert!(system.contains("出满 8 道新的突击题") && system.contains("公司资料（柚子银行…）") && system.contains("\"from\""), "{system}");
         assert!(user.contains("岗位：柚子银行 · 数据分析师（上海）\nJD：\n负责信贷数据分析") && user.contains("题目 q2【通用题】为什么投这个岗位？") && user.contains("【工作】示例证券") && !user.contains("本人负责全部代码"), "{user}");
-        // 润色: the question, no new ones
+        // 润色: the whole answer, no generation workflow
+        let mut bank = bank;
+        bank.questions.iter_mut().find(|q| q.id == "q1").unwrap().answer = "字".repeat(320) + "末尾事实";
         let (system, user) = prompt(&w, &bank, &Ask { question: Some("q1".into()), ..ask(POLISH) }, None, "").unwrap();
-        assert!(system.contains("把下面这道简历题的答案改写一版") && user.contains("要润色的题：\n题目 q1【简历题】") && user.contains("经历档案《"), "{user}");
+        assert!(system.contains("只改写下面这道简历题的答案") && !system.contains("# 工作流") && user.contains("末尾事实") && user.contains("要润色的题：\n题目 q1【简历题】") && user.contains("经历档案《"), "{user}");
         assert!(prompt(&w, &bank, &Ask { question: Some("gone".into()), ..ask(POLISH) }, None, "").is_err());
     }
 

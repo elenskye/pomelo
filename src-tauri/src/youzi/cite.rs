@@ -300,7 +300,7 @@ pub fn search_tool(access: &Access) -> Value {
     let modules = searchable(access);
     json!({ "type": "function", "function": {
         "name": SEARCH,
-        "description": "按字和按意思一起，跨模块搜 Elen 在柚儿园里的记录\n内容分散在各处时用，如「有没有提到过某某」\n- 范围：待办、书影、绘画、出行、记账、投递、笔记、文章\n  - 重要的日子、收藏的网址、自建的清单 list 和进度 progress\n- 以前聊过的话用 pomelo_recall\n- 结果带编号 [n]，回答里用到时在那句话后面标出\n- 看某条的全部内容用 pomelo_read",
+        "description": "按字和按意思一起，跨模块搜柚儿园里的记录\n内容分散在各处时用，如「有没有提到过某某」\n- 范围：待办、书影、绘画、出行、记账、投递、笔记、文章\n  - 重要的日子、收藏的网址、自建的清单 list 和进度 progress\n- 结果带编号 [n]，回答里用到时在那句话后面标出",
         "parameters": { "type": "object", "properties": {
             "query": { "type": "string", "description": "要找的事，用自然的说法，如「租房」「找工作时的焦虑」" },
             "modules": { "type": "array", "items": { "type": "string", "enum": modules }, "description": "只在这些模块里找，不填就是全部" },
@@ -318,10 +318,10 @@ pub fn read_tool() -> Value {
 }
 
 /// The part of the system message about searching and citing.
-/// (chat/lookups.rs drops the lines naming pomelo_search when it isn't offered.)
 pub const INSTRUCTIONS: &str = "## 搜索和出处
 - 找分散在各处的内容用 pomelo_search，按意思也能找到，比如「关于某件事记过什么」「有没有提到过」
   - 要看 pomelo_search 某条结果的全部内容，用 pomelo_read
+- 只据能看到的内容回答，说明哪些细节没法核对
 - 回答里用到搜到的记录、检索到的资料段落时，在那句话后面标出它的编号，比如 [2]
   - 只标真的用到的，编号照结果里的写";
 

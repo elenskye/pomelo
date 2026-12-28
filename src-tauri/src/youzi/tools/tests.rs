@@ -97,7 +97,14 @@ fn render(case: &Case, pomelo: &Connection, youzi: &Connection) -> String {
     let access = access(pomelo, case.cloud, case.hidden);
     let Some(mut plan) = offer(youzi, env, &access, case.scene, &case.situation) else { return "(nothing offered)\n".into() };
     with_writing(&mut plan, pomelo, &access, TODAY, case.scene);
-    let data_part = if plan.own { String::new() } else { data::instructions(TODAY, &access, plan.verify) };
+    let names: Vec<_> = plan.tools.iter().chain(&plan.deferred).map(load::name).collect();
+    let data_part = if plan.own { String::new() } else { data::instructions(TODAY, &access, &names) };
+    match case.name {
+        "real_no_keys" | "worker" => assert!(!plan.skilled.contains("pdf_mathpix")),
+        "side_bare" => assert!(plan.skilled.contains("PDF 也用 pomelo_kb") && !plan.skilled.contains("pdf_")),
+        "chat_all_hidden" => assert!(!data_part.contains(cite::SEARCH) && !data_part.contains(cite::READ) && !plan.tools.iter().any(|t| t["function"]["description"].as_str().is_some_and(|d| d.contains(cite::READ)))),
+        _ => {}
+    }
     let dir_defs: Vec<Value> = plan.deferred.iter().filter(|d| !matches!(load::name(d), skills::KB_TOOL | skills::files::TOOL | mine::TOOL)).cloned().collect();
     let dir_part = if dir_defs.is_empty() { String::new() } else { format!("== 目录\n{}\n", load::directory(&dir_defs)) };
     format!(
@@ -107,7 +114,7 @@ fn render(case: &Case, pomelo: &Connection, youzi: &Connection) -> String {
         plan.writing,
         plan.skilled,
         plan.reads_files,
-        plan.verify,
+        names.contains(&skills::WORKS_TOOL),
         plan.own
     )
 }
@@ -167,7 +174,7 @@ fn the_chat_tool_set_fits_the_mock_window() {
         with_writing(&mut plan, &pomelo, &access, TODAY, case.scene);
         let kept = estimate(&serde_json::to_string(&plan.tools).unwrap()) + 64 + reserve(MOCK_WINDOW);
         let left = MOCK_WINDOW - kept;
-        let base = estimate(&[data::instructions(TODAY, &access, plan.verify), plan.writing.clone(), plan.skilled.clone()].concat()) + 1000;
+        let base = estimate(&[data::instructions(TODAY, &access, &plan.tools.iter().chain(&plan.deferred).map(load::name).collect::<Vec<_>>()), plan.writing.clone(), plan.skilled.clone()].concat()) + 1000;
         assert!(base + reserve(left) <= left, "{}：工具 {kept}，说明 {base}，放不进 {MOCK_WINDOW}", case.name);
         // the recent text's budget keeps room for them (context.rs `raw_budget`)
         let tools_and_rules = kept - reserve(MOCK_WINDOW) + base - 1000;
@@ -575,6 +582,10 @@ fn a_ticked_tool_brings_only_itself() {
     let id = mine::save(&c, None, "---\nname: proof\ndescription: 校对\n---\n\n读完再说。", &["word_read".into()]).unwrap();
     let keys = KeyStore::memory();
     let env = Env { mode: crate::youzi::Mode::Real, keys: &keys };
+    let ppt = mine::save(&c, None, "---\nname: edit-deck\ndescription: 改幻灯片\n---\n\n改文字", &["ppt_edit".into()]).unwrap();
+    let s = Situation { ticked: Some(Ticked { groups: vec![], mine: vec![ppt] }), ctx: skills::Ctx { slides: true, ..Default::default() }, attachment_engines: vec!["ppt".into()], ..Default::default() };
+    let p = offer(&c, env, &data::Access { cloud: true, ..Default::default() }, Scene::Chat, &s).unwrap();
+    assert!(p.skilled.contains("ppt_edit 改文字") && !p.skilled.contains("ppt_chart") && !p.skilled.contains("ppt_object"), "{}", p.skilled);
     let names = |ticked: Ticked| {
         let s = Situation { ticked: Some(ticked), ctx: skills::Ctx { files: true, docs: true, ..Default::default() }, attachment_engines: vec!["word".into()], ..Default::default() };
         let p = offer(&c, env, &data::Access { cloud: true, ..Default::default() }, Scene::Chat, &s).unwrap();

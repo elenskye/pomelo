@@ -1026,7 +1026,7 @@ fn a_held_text_card_drops_an_unticked_change_and_a_failed_batch_makes_none() {
     let Some(mut b) = bench("txt-held", "周报.md", "# 周报\n\n这周做完了知识库。\n\n下周做 Work。\n".as_bytes()) else { return };
     // one not found: the whole batch fails, no card, file as it was
     let e = b.propose("txt_edit", json!({ "file": "周报.md", "edits": [{ "old": "知识库", "new": "搜索" }, { "old": "没有这句", "new": "x" }] }));
-    assert!(e.as_ref().is_err_and(|e| !e.is_empty()) || e.as_ref().is_ok_and(|(t, c)| !c && t.contains("整批没做")), "{e:?}");
+    assert!(e.as_ref().is_err_and(|e| !e.is_empty()) || e.as_ref().is_ok_and(|(t, c)| !c && t.contains("这次调用里的改动都没做")), "{e:?}");
     assert!(work::edit_of(&b.c, b.run).unwrap().is_none());
     let (_, carded) = b.propose("txt_edit", json!({ "file": "周报.md", "edits": [{ "old": "知识库", "new": "搜索" }, { "old": "Work", "new": "Excel" }] })).unwrap();
     assert!(carded && b.card().held.as_deref() == Some(fileundo::DEV));

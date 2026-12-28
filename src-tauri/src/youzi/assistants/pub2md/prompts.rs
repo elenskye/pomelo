@@ -254,7 +254,7 @@ pub fn translate_part() -> String {
 /// The Worker's rules for 翻译 (`md`: Markdown; `title_only`: 前置信息 with the authors kept).
 pub fn translate_system(rules: &str, from: &str, to: &str, md: bool, wishes: &str, title_only: bool) -> String {
     let format = if md { "Markdown" } else { "Mathpix Markdown（MMD）" };
-    let part = if title_only { "\n- 标题和作者块只翻译标题及摘要以外的说明文字，作者名、单位、邮箱照抄" } else { "" };
+    let part = if title_only { "\n- 这一块是标题和作者\n  - 翻译标题，也翻译摘要以外的说明文字\n  - 作者名、单位和邮箱照抄" } else { "" };
     format!(
         "{TRANSLATE}{}
 
@@ -310,22 +310,22 @@ pub const SCRIPT_PART: &str = "为〔地区〕读者把本块从〔原文字形�
 2. 按语境处理混用的字形、标点和一对多的字，不批量硬替换
   - 如着／著、干／乾／幹、发／髮、里／裏
 3. 保留事实、数字和日期写法、单位、公式、引用、否定和限定
-  - 换说法不改数值，如四・六兆美元 → 四・六万亿美元
+  - 换说法不改数值
 4. 统一用〔地区〕惯用词，人名、地名、机构名用〔地区〕通行译名
   - 例子：〔用词例子〕
-  - 对照原文纠正误换，如「高階主管」误转「高端主管」，应为「高管」
+  - 对照原文，按目标地区的用词纠正 OpenCC 误换的词
   - 书名、作品名、品牌和产品名只转字形
 5. 读通句子，保留原意
 6. 核齐标题、段落、表格每一格、图注、公式和参考文献
-  - 标点照原文，保留程序已转换的〔地区〕引号";
+  - 原文标点无误就保留，混用或误转的按语境改\n  - 保留程序已转换的〔地区〕引号";
 
 /// The Worker's rules for 简繁互转: OpenCC's draft looked over against the source, in the words of the
 /// region it's for (繁体: Taiwan's, 简体: the mainland's).
 pub fn script_system(rules: &str, to_traditional: bool, wishes: &str) -> String {
     let (from, to, region, examples) = if to_traditional {
-        ("简体中文", "繁体中文", "台湾", "软件→軟體、信息→資訊、网络→網路、质量→品質、通胀→通膨、国内生产总值→國內生產毛額、特朗普→川普、万亿→兆、可持续→永續、航天→航太")
+        ("简体中文", "繁体中文", "台湾", "软件→軟體、信息→資訊、网络→網路、质量→品質、通胀→通膨、国内生产总值→國內生產毛額、特朗普→川普、万亿→兆、可持续→永續、航天→航太、四・六万亿美元→四・六兆美元、高管→高階主管")
     } else {
-        ("繁体中文", "简体中文", "大陆", "軟體→软件、資訊→信息、網路→网络、品質→质量、通膨→通胀、國內生產毛額→国内生产总值、川普→特朗普、兆（一万亿）→万亿、永續→可持续、航太→航天")
+        ("繁体中文", "简体中文", "大陆", "軟體→软件、資訊→信息、網路→网络、品質→质量、通膨→通胀、國內生產毛額→国内生产总值、川普→特朗普、兆（一万亿）→万亿、永續→可持续、航太→航天、四・六兆美元→四・六万亿美元、高階主管→高管（不用「高端主管」）")
     };
     format!(
         "{SCRIPT}{}
@@ -698,7 +698,11 @@ mod tests {
         assert!(fix_message(1, 2, Part::Body, Some(&[3, 5]), "src", "out", "比原文短很多").contains("c3、c5"));
         assert!(!fix_message(1, 2, Part::Body, None, "src", "out", "x").contains("切的地方") && !fix_system(&Parts::default().fix, true, false).contains("split") && fix_system(&Parts::default().fix, false, false).contains("split"));
         let t = translate_system(&Parts::default().translate, "英文", "简体中文", false, &wishes("academic", &["cs".into()], "人名不译"), true);
-        assert!(t.starts_with(TRANSLATE) && t.contains("严谨的学术写法") && t.contains("计算机") && t.contains("人名不译") && t.contains("只翻译标题"));
+        assert!(t.starts_with(TRANSLATE) && t.contains("严谨的学术写法") && t.contains("计算机") && t.contains("人名不译") && t.contains("翻译标题，也翻译摘要以外的说明文字") && t.contains("作者名、单位和邮箱照抄"));
+        let tw = script_system(&Parts::default().script, true, "");
+        let cn = script_system(&Parts::default().script, false, "");
+        assert!(tw.contains("四・六万亿美元→四・六兆美元") && !tw.contains("四・六兆美元→四・六万亿美元"));
+        assert!(cn.contains("四・六兆美元→四・六万亿美元") && !cn.contains("四・六万亿美元→四・六兆美元"));
         // 领域: none is 通用; several make an interdisciplinary text, each field's rule kept
         assert_eq!(wishes("", &[], ""), "## 用户偏好\n- 领域：按上下文理解术语");
         assert!(wishes("general", &[], "").contains("- 领域：按上下文理解术语"));

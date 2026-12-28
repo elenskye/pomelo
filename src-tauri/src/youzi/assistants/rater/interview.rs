@@ -505,7 +505,7 @@ pub fn summary_prompt_with(part: &str, w: &Workspace, bank: &Bank, reviews: &[&R
         let mut lines = vec![format!("{}（{head}{}）：", if reviews.len() > 1 { format!("第 {} 场面试", k + 1) } else { "这场面试".into() }, if r.result.is_empty() { String::new() } else { format!(" · 结果：{}", r.result) })];
         for a in &r.items {
             n += 1;
-            lines.push(format!("问 {n}：{}\n  我答：{}\n  面试官当场的反应：{}", a.question, if a.answer.trim().is_empty() { "（没记）" } else { a.answer.trim() }, if a.feedback.trim().is_empty() { "（没记）" } else { a.feedback.trim() }));
+            lines.push(format!("问 {n}：{}\n  用户当时的回答：{}\n  面试官当场的反应：{}", a.question, if a.answer.trim().is_empty() { "（没记）" } else { a.answer.trim() }, if a.feedback.trim().is_empty() { "（没记）" } else { a.feedback.trim() }));
         }
         if !r.feedback.trim().is_empty() {
             lines.push(format!("面试官的整体反馈（发生的事实）：{}", r.feedback.trim()));
@@ -568,7 +568,7 @@ pub fn parse_summary(v: &Value, reviews: &[&Review], bank: &Bank) -> Result<Anal
 fn mock_prep(bank: &Bank, job: &JobSnapshot) -> Value {
     let of = |cat: &'static str| bank.questions.iter().filter(|q| q.category == cat && (cat != "突击题" || q.job.as_ref().is_some_and(|j| j.id == job.id))).map(|q| q.id.as_str()).collect::<Vec<_>>();
     let ids = [of("通用题"), of("简历题"), of("突击题")].concat();
-    let sheet = format!("# {} 速查卡（模拟）\n\n## 岗位要点\n- （模拟）JD 第一条 → 我的证据（待补）\n\n## 自我介绍\n- 一句话：我是谁、做过什么\n\n## 经历速记\n- 柚子笔记｜本人负责全部代码｜（待补：数据）\n\n## 高频题\n{}\n\n## 可能的追问\n- 指标怎么算的？ → （待补）\n\n## 反问\n- 团队现在最想解决的问题是什么？", jd_block(job).lines().next().unwrap_or(""), bank.questions.iter().filter(|q| ids.contains(&q.id.as_str())).take(4).map(|q| format!("- {}", q.question)).collect::<Vec<_>>().join("\n"));
+    let sheet = format!("# {} 速查卡（模拟）\n\n## 岗位要点\n- （模拟）JD 第一条 → 我的证据（待补：相关经历）\n\n## 自我介绍\n- 一句话：我是谁、做过什么\n\n## 经历速记\n- 柚子笔记｜本人负责全部代码｜（待补：数据）\n\n## 高频题\n{}\n\n## 可能的追问\n- 指标怎么算的？ → （待补：指标算法）\n\n## 反问\n- 团队现在最想解决的问题是什么？", jd_block(job).lines().next().unwrap_or(""), bank.questions.iter().filter(|q| ids.contains(&q.id.as_str())).take(4).map(|q| format!("- {}", q.question)).collect::<Vec<_>>().join("\n"));
     json!({ "advice": "（模拟模型）先把自我介绍和简历题背熟。", "questions": ids, "follows": [{ "about": "简历上的项目", "category": "简历题", "question": "（模拟追问）这个项目里哪一步是你本人做的？", "answer": "（模拟）我本人负责……（待补：具体步骤）" }], "sheet": sheet })
 }
 

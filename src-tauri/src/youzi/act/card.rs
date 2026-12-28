@@ -239,7 +239,7 @@ pub fn pending_text(conn: &Connection, runs: &[i64], allows: impl Fn(&str) -> bo
          要改其中一条时，用原来的工具重新调用，有 action 的也照旧\n\
          - 加上 replace 写那一条的编号，参数写全，没变的照抄\n\
          - 柚儿园检查后把卡片里那一条换掉，不多出一条\n\
-         - 题库的题写 replace 和 request，会按 request 重写那道题的答案\n\
+         - 重写题库答案用 pomelo_qbank，category 照原题写（简历题 resume、通用题 general、突击题 job）\n  - replace 写卡片编号，request 写 Elen 要改什么\n\
          - 编号只用来改卡片，回答里不提",
         lines.join("\n")
     ))

@@ -462,7 +462,7 @@ mod tests {
         assert!(!o.text.contains("Deposit"));
         let r = run(&c, &mats, &mut sources, r#"{"view":"read","file":"合同.pdf"}"#, 4000, true);
         assert_eq!(r.state, "failed");
-        assert!(r.text.contains("pdf_find"), "{}", r.text);
+        assert!(r.text.contains("pdf_read"), "{}", r.text);
         let f = run(&c, &mats, &mut sources, r#"{"view":"find","keyword":"Deposit"}"#, 4000, true);
         assert!(f.text.contains("是 PDF") && sources.0.is_empty(), "{}", f.text);
         // no pdf_read to send them to (`engine` missing, too old, stuck): 读文件 reads the PDF's stored text itself

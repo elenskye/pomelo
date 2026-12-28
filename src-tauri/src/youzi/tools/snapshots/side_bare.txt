@@ -64,12 +64,12 @@
 【技能】查到的结果带编号 [n]，回答里用到时标出来，查不到的不编
 
 ## general-knowledge-base（pomelo_kb）
-问到 Elen 自己的文件、文档里的内容时用
+问到个人文件、文档里的内容时用
 - 找内容先用 search，问有哪些文件时用 files
 - 要读完整的一份，先 outline 再 read
 - 用到的标出处
 - 问到图片时用 files 找到，再用 look 看
   - 文档里的图先用 images 列出，再用 look 看
 - 查不到就说没查到
-- 知识库里的 PDF 要读整篇、按字找、看某一页时用 pdf_*
+- PDF 也用 pomelo_kb 读，读不到就说明原因
 == reads_files false · verify false · own true

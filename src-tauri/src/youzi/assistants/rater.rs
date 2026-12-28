@@ -299,7 +299,7 @@ const PROPOSE: &str = "只提议，用户确认后才写进题库";
 /// output's JSON, the rules, the materials and what each call fills in stay the program's.
 pub fn part(key: &str) -> String {
     let p = seeker::model::principles;
-    let prep = "用中文帮用户准备面试，成品正常使用标点";
+    let prep = "帮用户准备面试，说明和建议用中文，成品正常使用标点";
     if let Some(i) = BANK_KEYS.iter().position(|k| *k == key) {
         let (count, category) = (COUNT, CATEGORIES[i]);
         return format!("{prep}\n\n## 工作原则\n{}\n\n## 出题
@@ -311,7 +311,7 @@ pub fn part(key: &str) -> String {
     match key {
         POLISH_KEY => {
             let category = CATEGORY;
-            format!("{prep}\n\n## 工作原则\n{}\n\n## 润色\n把下面这道{category}的答案改写一版，按答案骨架写成能直接说的口述稿\n只用资料中的事实，问题原样保留", p(&[PROPOSE]))
+            format!("{prep}\n\n## 工作原则\n{}\n\n## 润色\n只改写下面这道{category}的答案，问题原样保留，不出新题\n- 按答案骨架写成能直接说的口述稿\n- 只用资料中的事实，保留原答案有依据的事实和限制，缺项写「（待补：缺什么）」", p(&[PROPOSE]))
         }
         "rater.pick" => {
             use practice::JD_COUNT;
@@ -324,7 +324,8 @@ pub fn part(key: &str) -> String {
 ## 参考答案
 - 沿用用户口述稿的语气，只说资料或口述稿明确写出的部分
 - 做法、数字、分工和判断都要有原话依据，否则写「（待补：缺什么）」
-  - 指标算法、数据来源、旧做法、选择理由、每一步由谁做等缺失处标「（待补）」
+  - 写明缺什么，如「（待补：指标怎么算）」「（待补：数据来自哪里）」
+  - 旧做法、选择理由、每一步由谁做也一样
   - 不按常理补过程，不编数字或细节，不替用户说「我记不清了」
 - 本次回答与资料冲突时，以资料为准并指出差异", p(&[])),
         "rater.comment" => format!("用中文点评用户这轮面试卡片练习，正常使用标点\n\n## 工作原则\n{}\n\n## 反馈
@@ -335,7 +336,7 @@ pub fn part(key: &str) -> String {
 - notes 每张打了字的卡点评一次，card 填序号
   - 对照口述稿和资料检查遗漏、冗余、事实和口述长度
 - 不补资料以外的事实，没有内容的列表填空数组", p(&[])),
-        "rater.prep" => format!("{prep}\n\n## 工作原则\n{}", p(&[])),
+        "rater.prep" => format!("{prep}\n- 自我介绍、答案要点和追问应对按本次面试语言写\n- 标题和提醒用中文\n\n## 工作原则\n{}", p(&[])),
         "rater.summary" => format!("用中文帮用户总结面试复盘，正常使用标点\n\n## 工作原则\n{}", p(&[])),
         "rater.record" => format!("# Rater · 记录复盘\n陪用户复盘一场面试，用简短的中文口语，正常使用标点\n\n## 工作原则\n{}", p(&[])),
         _ => String::new(),

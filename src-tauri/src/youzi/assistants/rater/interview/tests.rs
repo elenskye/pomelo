@@ -138,7 +138,7 @@ fn reviews_save_summaries_turn_into_questions_and_rules_one_step_each() {
     let (w, bank) = (seeker::read(&c).unwrap(), read(&c).unwrap());
     let (system, user) = summary_prompt(&w, &bank, &[&r], Some(&prep), Some(&job()));
     assert!(system.contains("## 复盘卡") && system.contains("一次录取或拒绝不说明简历好坏") && system.contains("use 写 复盘 / 面试 / 卡片练习"), "{system}");
-    for part in ["这场面试（2026-10-28 · 一面 · 结果：待定）", "问 2：数据从哪来？\n  我答：（没记）\n  面试官当场的反应：追问了两次", "面试官的整体反馈（发生的事实）：基础扎实", "用户自己的判断（个人看法，不是事实）：感觉一般", "挑的题：\n- 【通用题】自我介绍（1 分钟）", "- 追问：SQL 怎么学的？", "## 高频题", "JD：\n负责信贷"] {
+    for part in ["这场面试（2026-10-28 · 一面 · 结果：待定）", "问 2：数据从哪来？\n  用户当时的回答：（没记）\n  面试官当场的反应：追问了两次", "面试官的整体反馈（发生的事实）：基础扎实", "用户自己的判断（个人看法，不是事实）：感觉一般", "挑的题：\n- 【通用题】自我介绍（1 分钟）", "- 追问：SQL 怎么学的？", "## 高频题", "JD：\n负责信贷"] {
         assert!(user.contains(part), "{part}\n{user}");
     }
     assert!(!user.contains("别家的题"));

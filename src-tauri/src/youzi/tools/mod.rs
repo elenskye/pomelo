@@ -831,9 +831,8 @@ pub struct Plan {
     pub preloaded: load::Loaded,
     /// The writing part of the system message (act/; empty: nothing may be written).
     pub writing: String,
-    /// The skills part (skills/), and whether recommendations get checked.
+    /// The skills part (skills/).
     pub skilled: String,
-    pub verify: bool,
     /// 读文件 is offered: long material goes as an outline and excerpts (skills/files.rs).
     pub reads_files: bool,
     /// No Pomelo data (DevJanitor's conversation, a 子对话 without 查数据, 查数据 switched off): no 查数据 part.
@@ -909,9 +908,39 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
         return None;
     }
     let names: Vec<&str> = tools.iter().filter_map(|t| t["function"]["name"].as_str()).collect();
-    let skilled = [skills::instructions_in(youzi, &skills_now, &names), mine::instructions(&used), skills::file_rules(&|n| names.contains(&n))].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
-    let verify = scene != Scene::Janitor && skills::verifies(&skills_now);
+    let recall = if names.contains(&super::recall::TOOL) { "找以前聊过的话、核对更早摘要的细节用 pomelo_recall" } else { "" };
+    let web = if scene == Scene::Scheduled && names.contains(&skills::web::TOOL) { "任务需要网上的新信息时用 web_tavily 搜" } else { "" };
+    let skilled = [recall.to_string(), web.to_string(), skills::instructions_in(youzi, &skills_now, &names), mine::instructions(&used), skills::file_rules(&|n| names.contains(&n), scene == Scene::Scheduled)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
     let reads_files = names.contains(&skills::files::TOOL);
+    let pdf = names.contains(&skills::files::PDF_READ);
+    let read = names.contains(&cite::READ);
+    for t in &mut tools {
+        let f = &mut t["function"];
+        if f["name"] == cite::SEARCH {
+            let mut description = f["description"].as_str().unwrap().to_string();
+            if !recall.is_empty() {
+                description.push_str("\n- 以前聊过的话用 pomelo_recall");
+            }
+            if read {
+                description.push_str("\n- 看某条的全部内容用 pomelo_read");
+            }
+            f["description"] = description.into();
+        }
+        if read && f["name"] == super::recall::TOOL {
+            f["description"] = format!("{}\n- 看某条前后的原话用 pomelo_read", f["description"].as_str().unwrap()).into();
+        }
+        if pdf && (f["name"] == skills::files::TOOL || f["name"] == skills::KB_TOOL) {
+            f["parameters"]["properties"]["page"]["description"] = "PDF 改用 pdf_read，不在这里填页码".into();
+            f["description"] = f["description"].as_str().unwrap().replace(skills::files::IMAGES, "- view=images 列出 Word、PowerPoint 里的图片\n- view=look 看一张，image 写图号\n  - 一次一张，只有云端模型能看").into();
+        }
+        if let Some(folder) = f["parameters"]["properties"].get_mut("folder").filter(|p| p["description"] == enginekit::FOLDER) {
+            match scene {
+                Scene::Scheduled => folder["description"] = "定时任务只存到桌面，不写 folder".into(),
+                Scene::Record => folder["description"] = "用户指定的完整文件夹路径，默认桌面".into(),
+                _ => {}
+            }
+        }
+    }
     let mut deferred = vec![];
     let mut preloaded = load::Loaded::default();
     if matches!(scene, Scene::Chat | Scene::Scheduled | Scene::Worker) {
@@ -959,7 +988,7 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
         tools = resident;
     }
     let has: Vec<Group> = on.into_iter().filter(|g| s.has(*g)).collect();
-    Some(Plan { tools, deferred, preloaded, writing: String::new(), skilled, verify, reads_files, own: scene == Scene::Janitor || !has.contains(&Group::Data), has })
+    Some(Plan { tools, deferred, preloaded, writing: String::new(), skilled, reads_files, own: scene == Scene::Janitor || !has.contains(&Group::Data), has })
 }
 
 /// The MCP's reading tools (mcp.rs): every entry listing `Scene::Mcp`, defined as for a reply with this access (hidden

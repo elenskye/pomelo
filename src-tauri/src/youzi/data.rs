@@ -311,37 +311,46 @@ fn cloud_sentence(labels: &[&str]) -> String {
 }
 
 /// The part of the system message about looking things up.
-/// `verify`: 书单 / 影单检索 are offered (recommendations get checked).
-pub fn instructions(today: &str, access: &Access, verify: bool) -> String {
+pub fn instructions(today: &str, access: &Access, names: &[&str]) -> String {
     let wd = common::WEEKDAYS[(common::weekday(today) as usize + 6) % 7];
     let monday = jobs::week_start(today);
     let (last_mon, last_sun) = (common::add_days(&monday, -7), common::add_days(&monday, -1));
     let sunday = common::add_days(&monday, 6);
     let month = &today[..7];
-    let check = if verify { "每部书影先用书单检索、影单检索核对，再写进回答" } else { "用你自己的知识，不联网，说明可能不准" };
+    let mut check = vec![];
+    if names.contains(&MEDIA_TOOL) {
+        check.push("先用 pomelo_media 的 view=taste 看口味");
+    }
+    if names.contains(&super::skills::WORKS_TOOL) {
+        check.push("支持检索的书影逐部用 pomelo_find_work 核对后再推荐");
+    }
+    check.push("没有对应作品检索的，用自己的知识推荐，说明可能不准");
+    if names.contains(&super::skills::web::TOOL) {
+        check.push("明确要联网时用 web_tavily 搜，搜索词不带私人内容");
+    }
+    let check = check.join("\n  - ");
     let mut s = format!(
-        "【查数据】你可以用工具查 Elen 在柚儿园里的数据，只能读，柚儿园就是 Pomelo，Elen 自己的生活记录 App\n\
+        "【查数据】可以用工具查柚儿园里的数据，只能读\n- 柚儿园就是 Pomelo，个人生活记录 App\n\
          - 今天是 {today}（周{wd}）\n\
          - 本周是 {monday} 至 {sunday}，上周是 {last_mon} 至 {last_sun}，本月从 {month}-01 开始\n\
          \n\
          ## 怎么查\n\
          - 问题和这些数据有关时先查再答，可以连查几次，无关的直接回答\n\
-         - Elen 没说时间时，自己选一段时间，在回答里写明看的是哪段\n\
+         - 没指定时间时，自己选一段时间，在回答里写明看的是哪段\n\
          - 问题后面附了【我正在看的页面】时，「这条」「这个」「这些」指那里打开或选中的记录\n  \
            - 先用它回答，不够再查\n\
          \n\
          ## 怎么答\n\
-         - 用 Elen 提问的语言回答，调用工具前后说的话也一样\n\
+         - 用提问的语言回答，调用工具前后说的话也一样\n\
          - 合计、平均、占比、变化、天数、预计完成这类数字直接引用查到的，不自己加总或推算\n\
          - 查到的内容里没有的，就说没有记录，不编\n\
          - 提到具体的记录时写出它的完整名称\n\
-         - 推荐书、电影、剧或游戏时，推荐 Elen 单子里还没有的新作品，不只列读过看过的\n  \
-           - 能查就先用 pomelo_media 的 view taste 看 Elen 的口味\n  \
+         - 推荐书、电影、剧或游戏时，推荐单子里还没有的新作品，不只列读过看过的\n  \
            - {check}\n\
          - 出行清单可能漏了什么，除了查到的，也可以按目的地和天数用常识补充\n\
          \n\
          {}",
-        super::cite::INSTRUCTIONS
+        super::cite::INSTRUCTIONS.lines().filter(|line| [super::cite::SEARCH, super::cite::READ].iter().all(|n| !line.contains(*n) || names.contains(n))).collect::<Vec<_>>().join("\n")
     );
     let refused = access.refused();
     if !refused.is_empty() {
@@ -464,13 +473,13 @@ pub(crate) fn made_definition(t: Template) -> Value {
     match t {
         Template::List => tool(
             LISTS_TOOL,
-            "查「五花八门」里 Elen 自建的清单，如游戏、想去的地方\n每个清单有自己的字段\n- lists：全部清单的名称、字段和类型、条数\n- items：某个清单的条目和每个字段的值",
+            "查「五花八门」里自建的清单，如游戏、想去的地方\n每个清单有自己的字段\n- lists：全部清单的名称、字段和类型、条数\n- items：某个清单的条目和每个字段的值",
             &["lists", "items"],
             json!({ "list": text("items：清单名里的字"), "keyword": text("items：名称或文字里的字") }),
         ),
         Template::Progress => tool(
             PROGRESS_TOOL,
-            "查「循序渐进」里 Elen 自建的进度\n分两层，如课程 → 课节、季 → 集，各进度叫法不同\n- overview：每一项完成几节、进行中的、下一节\n  - 最近 6 个月的速度和照此哪个月完成\n- lessons：某一项的每一节，可按状态筛\n  - name 前面可以加进度的名字",
+            "查「循序渐进」里自建的进度\n分两层，如课程 → 课节、季 → 集，各进度叫法不同\n- overview：每一项完成几节、进行中的、下一节\n  - 最近 6 个月的速度和照此哪个月完成\n- lessons：某一项的每一节，可按状态筛\n  - name 前面可以加进度的名字",
             &["overview", "lessons"],
             json!({ "name": text("lessons：那一项的名字里的字"), "status": { "type": "string", "enum": ["todo", "doing", "done"], "description": "todo 未开始，doing 进行中，done 已完成" } }),
         ),

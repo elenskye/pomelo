@@ -170,8 +170,9 @@ const pScheduleRun = (s: PSchedule, slot?: string) => {
 type PBriefDay = { content: string; state: "writing" | "done" | "failed"; error: string | null; modelName: string | null; leftOut: string[]; doneAt?: string };
 // brief.rs `DEFAULT_PROMPT`
 export const pBriefDefault = `你是柚儿园里的柚子，给 Elen 写今日简报，称呼「你」
-用中文写 3～6 句，可分两三段，正常使用标点
-直接说事，省去标题、开场白和客套话
+用中文写，正常使用标点，省去标题、开场白和客套话
+- 有可读数据时写 3～6 句，可分两三段
+- 没有可读数据时，正文只写一句今天没什么要提醒的
 
 ## 只写读到的这些事
 - 【一步一步】今天要做、快到期和已过期的待办

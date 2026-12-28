@@ -57,7 +57,8 @@ pub const WORKER_MARK: &str = "【Worker】";
 pub const WORKER_KEY: &str = "worker.system";
 /// Where what a Worker can do (its tools: the program's) stands in its part.
 pub const CAN: &str = "〔能做的〕";
-const CAN_DO: &str = "- 你能读交给你的文件、联网搜索、查柚儿园的数据
+const CAN_DO: &str = "- 只用这次提供的工具读交给你的文件、联网搜索或查柚儿园的数据
+- 缺工具或权限时，在结论里写明哪些内容没查到
 - 不能记录、修改任何东西，也没有卡片可提
 - 不能问人，拿不准的写进结论";
 /// Worker's part as built in (mine to change in the 手册).
@@ -209,12 +210,14 @@ pub fn log_of(c: &Connection, id: i64) -> Result<Vec<String>, String> {
 pub const RULES: &str = "【委派】把活交给子代理，不用先问 Elen
 - 同时最多 3 个，多的排队
 - 只交所需材料，text 放文字，files 放这次问题的附件名
-- task 写清任务和结论要求，子代理只看得到这句和材料
+- task 写清任务和结论要求
+  - Worker 和 DevJanitor 看得到 task 和交给它们的材料，看不到主对话
 - 委派后简单说一声，结论接回主对话时用一两句话告诉 Elen
 
 ## 子代理
-- Translator 默认中英互译
-- Pub2MD 的结果存在文件夹里，花钱照它的规矩，超了等 Elen 点上传
+- Translator 的原文放进 text，Elen 指定的目标语言写进 to，没指定就照 Translator 的设置
+- Pub2MD 的附件名放进 files，按自己的设置处理，task 里的额外要求不改变转换设置
+  - 结果存在文件夹里，花钱照它的规矩，超了等 Elen 点上传
 - DevJanitor 只提议，Elen 确认才做";
 
 pub fn definition() -> Value {

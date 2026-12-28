@@ -834,7 +834,7 @@ fn ask_after(host: &mut TestHost, before: Request, question: &str, window: i64) 
     }
     tools.extend(skills::tools(&all));
     let writing = if scheduled { String::new() } else { act::instructions(&host.pomelo, &host.access, data::tests::TODAY).unwrap() };
-    let data_text = [data::instructions(data::tests::TODAY, &host.access, skills::verifies(&all)), writing, skills::instructions(&all)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
+    let data_text = [data::instructions(data::tests::TODAY, &host.access, &tools.iter().map(tools::load::name).collect::<Vec<_>>()), writing, skills::instructions(&all)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
     let mut request = Request { data: data_text, prompt: question.into(), ..before };
     if scheduled {
         let rule = crate::youzi::schedule::Rule { every: "week".into(), day: Some(1), month: None, at: "09:00".into() };
@@ -970,7 +970,7 @@ fn real_loading() {
         let mut h = TestHost::new(made_up_db(), data::Access { cloud: true, cloud_allowed: allowed.clone(), ..Default::default() });
         h.target = target.clone();
         h.question = q.into();
-        let data_text = [data::instructions(data::tests::TODAY, &h.access, skills::verifies(&[])), act::instructions(&h.pomelo, &h.access, data::tests::TODAY).unwrap()].join("\n\n");
+        let data_text = [data::instructions(data::tests::TODAY, &h.access, &plan.tools.iter().chain(&plan.deferred).map(tools::load::name).collect::<Vec<_>>()), act::instructions(&h.pomelo, &h.access, data::tests::TODAY).unwrap()].join("\n\n");
         let request = Request { system: crate::youzi::prompts::FLOOR.into(), data: data_text, prompt: q.into(), ..Default::default() };
         let messages = request.messages_with(0, q);
         let used = context::PROMPT_OVERHEAD + messages.iter().map(|m| context::estimate(&m.content) + context::PER_MESSAGE).sum::<i64>();
@@ -1182,7 +1182,7 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
     add_engine_writes(&mut tools);
     let thinking = std::env::var("POMELO_THINK").as_deref() == Ok("1");
     let skilled = [skills::instructions(&all), skills::toolbox::files_note(&tools, &h.editable, "")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
-    let data_text = [data::instructions(data::tests::TODAY, &h.access, skills::verifies(&all)), act::instructions(&h.pomelo, &h.access, data::tests::TODAY).unwrap(), skilled].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
+    let data_text = [data::instructions(data::tests::TODAY, &h.access, &tools.iter().map(tools::load::name).collect::<Vec<_>>()), act::instructions(&h.pomelo, &h.access, data::tests::TODAY).unwrap(), skilled].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
     h.youzi = Some(youzi);
     let mut before = Request::default();
     for (turn, q) in case.ask.split(">>").enumerate() {
@@ -1541,7 +1541,7 @@ fn real_schedule() {
     tools.extend(skills::tools(&all));
     add_engine_writes(&mut tools);
     let skilled = [skills::instructions(&all), skills::toolbox::files_note(&tools, &[], "")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
-    let data_text = [data::instructions(data::tests::TODAY, &h.access, skills::verifies(&all)), skilled].join("\n\n");
+    let data_text = [data::instructions(data::tests::TODAY, &h.access, &tools.iter().map(tools::load::name).collect::<Vec<_>>()), skilled].join("\n\n");
     let rule = crate::youzi::schedule::Rule { every: "week".into(), day: Some(1), month: None, at: "09:00".into() };
     let thinking = std::env::var("POMELO_THINK").as_deref() == Ok("1");
     let request = Request { system: crate::youzi::schedule::note("科技周报", &rule, &format!("{} 09:00", data::tests::TODAY)), data: data_text, prompt: q.clone(), thinking, ..Request::default() };
@@ -1706,7 +1706,7 @@ fn skills_are_used_on_their_own() {
 
     let mut h = TestHost::new(crate::db::tests::memory_db(), data::Access::default());
     ask(&mut h, "查一下《三体》的作者").unwrap();
-    assert!(h.requests[0].0[0].content.contains("每部书影先用书单检索"));
+    assert!(h.requests[0].0[0].content.contains("支持检索的书影逐部用 pomelo_find_work 核对后再推荐"));
     assert_eq!(h.recorded.borrow()[0].3.label, "书单检索「三体」 · 查到 1 个");
     assert_eq!(h.sources.0[0].url.as_deref(), Some("https://openlibrary.org/works/OL17267881W"));
 

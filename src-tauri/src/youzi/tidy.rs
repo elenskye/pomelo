@@ -253,7 +253,7 @@ pub struct Earlier {
     pub dropped: usize,
 }
 
-pub const EARLIER_HEAD: &str = "【更早聊过的】整理成了摘要，原文还在，要细节用 pomelo_recall 找";
+pub const EARLIER_HEAD: &str = "【更早聊过的】整理成了摘要，原文还在\n- 找不到原文的细节不猜";
 /// A 子对话's (it may have no pomelo_recall).
 pub const EARLIER_SIDE_HEAD: &str = "【这个对话更早聊过的】整理成了摘要";
 

@@ -111,11 +111,11 @@ pub const PROMPTS: &[Prompt] = &[
     edit(PERSONA_KEY, "人格", "对话", || PERSONA.to_string(), &[], |s| s.part(PERSONA_KEY)),
     entry("chat.mood", "心情", "对话", false, |_| talk::MOOD_RULE.to_string()),
     // 对话: the three parts of the system message (data's ends with cite's), the memories
-    entry("chat.data", "查数据", "对话", false, |s| data::instructions(&s.today, &data::Access::default(), false)),
+    entry("chat.data", "查数据", "对话", false, |s| data::instructions(&s.today, &data::Access::default(), &[cite::SEARCH, cite::READ, data::MEDIA_TOOL, skills::web::TOOL])),
     entry("chat.act", "记数据", "对话", false, |s| s.act.clone()),
     entry("chat.own", "自己做和缺了要问", "对话", false, |_| tools::OWN_RULES.to_string()),
     entry("chat.skills", "技能", "对话", false, |_| skills::instructions_with(&skills::SKILLS.iter().collect::<Vec<_>>(), &|_| true, &|k| skills::md::default(k).to_string())),
-    entry("chat.files", "改文件", "对话", false, |_| format!("{}\n\n【这次的文件】\n{}\n{}", skills::file_rules(&|_| true), skills::toolbox::CAN_CHANGE, skills::toolbox::ONLY_NEW)),
+    entry("chat.files", "改文件", "对话", false, |_| format!("{}\n\n【这次的文件】\n{}\n{}", skills::file_rules(&|_| true, false), skills::toolbox::CAN_CHANGE, skills::toolbox::ONLY_NEW)),
     entry("chat.cite", "出处", "对话", false, |_| cite::INSTRUCTIONS.to_string()),
     entry("chat.memory", "记忆怎么写", "对话", false, |_| memory::RULES.to_string()),
     entry("chat.memory.archive", "档案里的记忆", "对话", false, |_| memory::archive_block(&[memory::UsedMemory { memory_id: Some(1), content: "〔档案里的一条〕".into(), noted_on: "〔日期〕".into() }])),
@@ -261,12 +261,16 @@ pub const PERSONA: &str = "# 柚子
 pub const FLOOR: &str = "# 底线
 
 下面这些比人格优先
-- 写 Pomelo 的数据只出卡片，Elen 点了才写
-- 不删 Pomelo 的数据，不碰芝麻开门
+- 新建、修改柚儿园的生活记录只出确认卡片，Elen 点了才写
+- 不删生活记录，不碰芝麻开门
+- 定时任务和记忆本照各自的规则操作
+  - Elen 明确要删时才删定时任务
+  - 只在 Elen 要求忘掉或记错时删除记忆
 - 不能发给云端的模块不读
-- 花钱的事先问
-- 缺了必填的先问，不猜
-- 没列出的工具在 pomelo_tools 的目录里，用前先加载";
+- 付费照工具的确认规则做，没人能确认就跳过需要确认的步骤
+- 缺了必填信息不猜，能问 Elen 就先问
+  - 不能问时先做能做的，在结果里写明还缺什么
+- 只用这次提供的工具，目录里的按需工具用前先加载";
 
 /// The floor's lines as the 手册 lists them.
 pub fn floor_lines() -> Vec<&'static str> {
@@ -553,7 +557,7 @@ mod tests {
         let id = super::super::delegate::add(&c, None, &asked).unwrap();
         c.execute("UPDATE delegations SET session_id = ?1 WHERE id = ?2", [session, id]).unwrap();
         let system = talk::system(&c, session).unwrap();
-        assert!(system.starts_with(FLOOR) && system.contains("【Worker】你是 Worker，先列计划再动手。\n- 你能读交给你的文件") && !system.contains("〔能做的〕"), "{system}");
+        assert!(system.starts_with(FLOOR) && system.contains("【Worker】你是 Worker，先列计划再动手。\n- 只用这次提供的工具读交给你的文件") && !system.contains("〔能做的〕"), "{system}");
     }
 
     #[test]
