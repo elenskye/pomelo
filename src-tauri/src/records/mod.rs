@@ -1,5 +1,6 @@
-//! What Muse (the 云端 MCP) sees of the four modules it may write (write.rs): 待办 (group, goal, task, and a task's log),
-//! 书单, 影单, 游戏单. The local MCP and 柚子 get none of this.
+//! The records an AI writes by kind and id, as they read and by what name they are found: 待办 (group, goal, task, and a
+//! task's log), 书单, 影单, 游戏单, 一网打尽 (`Kind::MCP`: what Muse, the 云端 MCP, may write; deleting knows the others too,
+//! doom.rs). Writing them: write.rs, one code for Muse and 柚子.
 //! - A record is always said by its kind and id, 「〔task 12〕」 (`data::tag`): in the modules' views (`data::run_as`), the
 //!   search's results (`tag_found`) and here; edits and deletes take exactly those.
 //! - `show`: one record as it is, every field Muse can set (what pomelo_read gives, and what a write answers with, long
@@ -12,10 +13,11 @@
 
 use crate::modules::attachments::{self, Owner};
 use crate::modules::common::{self, Reread, Status};
-use crate::modules::{books, films, games, kinds, todo};
+use crate::modules::{bookmarks, books, films, games, kinds, todo};
 use crate::youzi::cite;
 use crate::youzi::data::{self, clip, tag};
 pub mod doom;
+pub mod write;
 pub use doom::{delete, doomed, Doomed};
 
 use rusqlite::Connection;
@@ -312,12 +314,12 @@ pub struct Work {
     pub title: String,
     /// 作者 / 导演 / 平台.
     pub by: Option<String>,
-    country: Option<String>,
-    kind_id: Option<i64>,
-    status: Status,
-    rating: Option<i64>,
-    year: Option<String>,
-    note: Option<String>,
+    pub country: Option<String>,
+    pub kind_id: Option<i64>,
+    pub status: Status,
+    pub rating: Option<i64>,
+    pub year: Option<String>,
+    pub note: Option<String>,
     pub again: Vec<Reread>,
 }
 
@@ -383,8 +385,21 @@ pub fn show(c: &Connection, kind: Kind, id: i64, full: bool) -> Result<String, S
             let l = todo::log(c, id)?;
             Ok(sheet(kind, id, &format!("{} +{}", l.day, l.amount), vec![("任务", Some(format!("{}{}", Kind::Task.tag(l.task_id), todo::task(c, l.task_id)?.title)))]))
         }
-        _ => media(c, kind, id, full),
+        Kind::Bookmark => bookmark(c, id),
+        Kind::Book | Kind::Film | Kind::Game => media(c, kind, id, full),
+        _ => name(c, kind, id).map(|n| format!("{}{n}", kind.tag(id))),
     }
+}
+
+fn bookmark(c: &Connection, id: i64) -> Result<String, String> {
+    let all = bookmarks::list(c)?;
+    let (b, path) = bookmarks::in_order(&all).into_iter().find(|(b, _)| b.id == id).ok_or("找不到这一条，可能已经被删除了")?;
+    let at = if path.is_empty() { "最外层".to_string() } else { path.join(" / ") };
+    if b.is_folder() {
+        let inside = all.iter().filter(|x| x.parent_id == Some(id)).map(|x| format!("{}{}", Kind::Bookmark.tag(x.id), x.title)).collect();
+        return Ok(sheet(Kind::Bookmark, id, &format!("文件夹「{}」", b.title), vec![("在", Some(at)), ("里面", Some(joined(inside, NAMES)))]));
+    }
+    Ok(sheet(Kind::Bookmark, id, &b.title, vec![("网址", Some(b.url.clone())), ("在", Some(at)), ("首页", b.on_home.then(|| "放着".into()))]))
 }
 
 /// What a record is called: 「交房租」, 《小王子》.
@@ -397,6 +412,7 @@ pub fn name(c: &Connection, kind: Kind, id: i64) -> Result<String, String> {
             let l = todo::log(c, id)?;
             format!("「{}」{}", clip(&todo::task(c, l.task_id)?.title.replace("**", ""), 20), l.day)
         }
+        Kind::Bookmark => format!("「{}」", clip(&bookmarks::get(c, id)?.title, 20)),
         _ => format!("《{}》", clip(&work(c, kind, id)?.title, 20)),
     })
 }
@@ -406,7 +422,7 @@ pub fn tag_found(text: &str, sources: &cite::Sources) -> String {
     let line = |l: &str| -> Option<String> {
         let (n, rest) = l.strip_prefix('[')?.split_once("] ")?;
         let s = sources.get(n.parse().ok()?)?;
-        let kind = Kind::parse(s.record_kind.as_deref()?).filter(|k| s.module.as_deref() == Some(k.module()))?;
+        let kind = Kind::parse(s.record_kind.as_deref()?).filter(|k| Kind::MCP.contains(k) && s.module.as_deref() == Some(k.module()))?;
         Some(format!("[{n}] {}{rest}", kind.tag(s.id?)))
     };
     text.lines().map(|l| line(l).unwrap_or_else(|| l.to_string())).collect::<Vec<_>>().join("\n")
@@ -552,4 +568,25 @@ pub fn find_task(c: &Connection, word: &str, group: Option<i64>, goal: Option<i6
 pub fn find_type(c: &Connection, module: &str, word: &str, what: &str) -> Result<i64, String> {
     let all: Vec<Named> = kinds::list(c, module)?.into_iter().map(|k| Named { id: k.id, shown: k.name.clone(), name: k.name }).collect();
     pick(&all, word, what, None).map_err(|e| format!("{e}（新的{what}只能由用户自己在柚儿园里加）"))
+}
+
+/// 「工作 / 邮箱」 with its id, every folder in the tree's order.
+fn folders(c: &Connection) -> Result<Vec<Named>, String> {
+    let all = bookmarks::list(c)?;
+    Ok(bookmarks::in_order(&all).into_iter().filter(|(b, _)| b.is_folder()).map(|(b, path)| Named { id: b.id, name: b.title.clone(), shown: format!("{}{}", Kind::Bookmark.tag(b.id), path.iter().copied().chain([b.title.as_str()]).collect::<Vec<_>>().join(" / ")) }).collect())
+}
+
+pub fn folder_names(c: &Connection) -> Result<String, String> {
+    Ok(joined(folders(c)?.into_iter().map(|f| f.shown.split_once('〕').map_or(f.name, |x| x.1.to_string())).collect(), NAMES))
+}
+
+/// A 网址 folder by its name, its path (「工作 / 邮箱」) or its id.
+pub fn find_folder(c: &Connection, word: &str) -> Result<i64, String> {
+    let all = folders(c)?;
+    let path = |s: &str| s.split('/').map(common::norm).collect::<Vec<_>>();
+    let by_path: Vec<i64> = all.iter().filter(|f| f.shown.split_once('〕').is_some_and(|x| path(x.1) == path(word))).map(|f| f.id).collect();
+    match by_path.as_slice() {
+        [one] if word.contains('/') => Ok(*one),
+        _ => pick(&all, word, "文件夹", Some(Kind::Bookmark)),
+    }
 }

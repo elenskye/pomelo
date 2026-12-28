@@ -371,7 +371,7 @@ pub(super) fn bookmark_row(b: &bookmarks::Bookmark, path: &[&str], indent: bool)
     let at = if indent || path.is_empty() { String::new() } else { format!("（在 {}）", path.join(" / ")) };
     let pad = if indent { "  ".repeat(path.len()) } else { String::new() };
     if b.is_folder() {
-        row(format!("{pad}- 文件夹「{}」{at}", b.title))
+        Row { text: format!("{pad}- 文件夹「{}」{at}", b.title), rec: Some(rec("bookmarks", "bookmark", b.id, &b.title)) }
     } else {
         Row { text: format!("{pad}- {}：{}{at}{}", b.title, b.url, if b.on_home { "（放首页）" } else { "" }), rec: Some(rec("bookmarks", "bookmark", b.id, &b.title)) }
     }

@@ -1,4 +1,6 @@
 use super::*;
+use crate::modules::{books, games};
+use crate::records::write::{BOOKMARK, TASK as TODO, WORK as MEDIA};
 use crate::db::tests::temp_dir;
 use crate::mcp::{recent, remote, sample, store, Server};
 use crate::undo::step_back;

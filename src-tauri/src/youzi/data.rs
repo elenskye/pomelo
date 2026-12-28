@@ -515,7 +515,7 @@ fn rec(module: &str, kind: &str, id: i64, title: &str) -> Rec {
 }
 
 /// The modules Muse may write (mcp/write.rs), each by its own key.
-pub const WRITABLE: [&str; 4] = ["todo", "books", "films", "games"];
+pub const WRITABLE: [&str; 5] = ["todo", "books", "films", "games", "bookmarks"];
 
 /// 「〔task 12〕」: which record a line is, for a reader that writes by kind and id (Muse; mcp/).
 pub fn tag(kind: &str, id: i64) -> String {
@@ -593,7 +593,8 @@ impl Found {
             }
             for mut r in s.rows {
                 if let Some(rec) = r.rec.as_ref().filter(|rec| tagged && WRITABLE.contains(&rec.module.as_str())) {
-                    r.text = format!("- {}{}", tag(&rec.kind, rec.id), r.text.trim_start_matches("- "));
+                    let text = r.text.trim_start();
+                    r.text = format!("{}- {}{}", &r.text[..r.text.len() - text.len()], tag(&rec.kind, rec.id), text.trim_start_matches("- "));
                 }
                 let cost = est(&r.text) + 1;
                 if used + cost > budget {

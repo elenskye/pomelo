@@ -309,7 +309,7 @@ impl Server {
                     if module == "youzi" {
                         return Err("和柚子的对话不给".into());
                     }
-                    if let Some(k) = records::Kind::parse(kind).filter(|k| self.desk.is_some() && k.module() == module) {
+                    if let Some(k) = records::Kind::parse(kind).filter(|k| self.desk.is_some() && records::Kind::MCP.contains(k) && k.module() == module) {
                         return records::show(&dbs.pomelo, k, id, true);
                     }
                     data::record_text(&dbs.pomelo, &today, &data::PageRef { kind: kind.into(), id }).map(|(_, text, _)| text)
@@ -355,8 +355,8 @@ fn read_directly(pomelo: &Connection, access: &data::Access, name: &str, argumen
             Err(e) => failed(format!("{} · 没读成", records::module_label("todo")), e),
         }),
         cite::READ if a["n"].is_null() && !(a["kind"].is_null() && a["id"].is_null()) => {
-            let (Some(kind), Some(id)) = (word("kind").and_then(|k| records::Kind::parse(&k)), word("id").and_then(|i| i.parse::<i64>().ok())) else {
-                return Some(failed("读全文 · 没读成".into(), "kind（task / goal / group / log / book / film / game）和 id 要一起写".into()));
+            let (Some(kind), Some(id)) = (word("kind").and_then(|k| records::Kind::parse(&k)).filter(|k| records::Kind::MCP.contains(k)), word("id").and_then(|i| i.parse::<i64>().ok())) else {
+                return Some(failed("读全文 · 没读成".into(), "kind（task / goal / group / log / book / film / game / bookmark）和 id 要一起写".into()));
             };
             let module = records::module_label(kind.module());
             if !access.allows(kind.module()) {
