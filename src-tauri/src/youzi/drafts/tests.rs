@@ -1111,7 +1111,7 @@ fn pdf_redact_always_waits_for_a_click() {
             return;
         }
     };
-    assert!(carded && text.contains("每次都要用户先确认") && !text.contains("改好了："), "{text}");
+    assert!(carded && text.contains("每次都要 Elen 先确认") && !text.contains("改好了："), "{text}");
     assert_eq!(b.card().held.as_deref(), Some(fileundo::CONFIRM));
     assert!(b.land().is_none());
     assert_eq!(b.original(), pdf);

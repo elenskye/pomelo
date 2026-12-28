@@ -72,15 +72,15 @@ const IMAGE_KINDS: [&str; 3] = ["png", "jpg", "jpeg"];
 const AUDIO_KINDS: [&str; 2] = ["wav", "m4a"];
 
 /// What the model is told after a step (〔名字〕 the file's): written at the reply's end.
-pub const CARDED: &str = "改好了：这条回答结束时写进「〔名字〕」，用户能一键撤销。这条回答之后读、改「〔名字〕」都照改完的样子（行号、段落编号、页码、图表编号这些都照改完的算）。";
+pub const CARDED: &str = "改好了：这条回答结束时写进「〔名字〕」，Elen 能一键撤销\n- 接着读、改「〔名字〕」都照改完的样子，行号、段落编号、页码、图表编号也按改完的算";
 /// A file held for a click (〔为什么〕: open, protected…).
-pub const CARDED_HELD: &str = "「〔名字〕」〔为什么〕，这次不直接改：改动放进确认卡片，用户确认后才写进文件；回答里不要说已经改好了，说明为什么要用户确认。这条回答之后读、改「〔名字〕」都照卡片改完的样子（行号、段落编号、页码、图表编号这些都照改完的算）。";
+pub const CARDED_HELD: &str = "「〔名字〕」〔为什么〕，这次不直接改：改动放进确认卡片，Elen 确认后才写进文件\n- 回答里说明为什么要 Elen 确认，不说已经写进文件\n- 接着读、改「〔名字〕」都照卡片改完的样子，行号、段落编号、页码、图表编号也按改完的算";
 /// After a tool that makes a new file (〔文件夹〕 where it goes).
-pub const CARDED_NEW: &str = "新建好了：这条回答结束时存进〔文件夹〕，名字「〔名字〕」（有同名的就加序号），用户能一键撤销。这条回答之后接着改它，file 写「〔名字〕」。";
+pub const CARDED_NEW: &str = "新建好了：这条回答结束时存进〔文件夹〕，名字「〔名字〕」，Elen 能一键撤销\n- 那里有同名的就加序号\n- 接着改它时，file 写「〔名字〕」";
 /// A new file held for a click.
-pub const CARDED_NEW_HELD: &str = "新建的「〔名字〕」〔为什么〕，这次不直接存：放进确认卡片，用户确认后才存进〔文件夹〕；回答里不要说已经存好了。";
+pub const CARDED_NEW_HELD: &str = "新建的「〔名字〕」〔为什么〕，这次不直接存：放进确认卡片，Elen 确认后才存进〔文件夹〕\n- 回答里说等 Elen 确认，不说已经存好";
 /// A batch with something not done (Word's tools do the rest and say what wasn't): nothing kept.
-pub const NOT_CARDED: &str = "有没做成的，这一批整批没做（文件没动）：照上面的原因改好或去掉那几处，再整批交一次。";
+pub const NOT_CARDED: &str = "有没做成的，这一批整批没做，文件没动\n- 照上面的原因改好或去掉那几处，再整批交一次";
 
 /// Why a card is held, for the model (〔为什么〕).
 pub fn held_why(held: &str) -> &'static str {
@@ -88,7 +88,7 @@ pub fn held_why(held: &str) -> &'static str {
         fileundo::OPEN => "正在 Word、Excel 或 PowerPoint 里开着",
         fileundo::PROTECTED => "在受保护的地方",
         fileundo::BIG => "太大了",
-        fileundo::CONFIRM => "是每次都要用户先确认的改动",
+        fileundo::CONFIRM => "是每次都要 Elen 先确认的改动",
         _ => "在开发版能直接改的文件夹外面",
     }
 }

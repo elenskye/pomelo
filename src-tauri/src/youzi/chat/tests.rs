@@ -274,7 +274,7 @@ fn the_main_conversation_has_the_persona_batches_and_only_its_last_question_chan
     let sys = &b1.request.messages()[0].content;
     // 2.0 P5: the 记忆本's rules (the first meeting's while it's empty) and its pinned layer
     assert!(sys.starts_with(prompts::FLOOR) && sys.contains("你是柚子") && sys.contains(memory::RULES) && sys.contains(memory::FIRST_MEETING) && sys.contains(talk::MOOD_RULE), "{sys}");
-    assert!(sys.ends_with("【记忆本 · 常驻】柚子记下的关于我的事（方括号里是编号，改、合并、挪、删时用）：\n记忆本还是空的。"), "{sys}");
+    assert!(sys.ends_with("【记忆本 · 常驻】柚子记下的关于 Elen 的事，方括号里是编号，改、合并、挪、删时用\n记忆本还是空的"), "{sys}");
     reply(&c, &b1, "早呀");
     // three lines from the queue: three questions in a row, one reply that gets them together
     let lines: Vec<String> = ["一", "二", "三"].map(String::from).to_vec();
@@ -1181,8 +1181,7 @@ fn run_toolbox_case(target: &Target, window: i64, dir: &std::path::Path, case: T
     tools.extend(skills::tools(&all));
     add_engine_writes(&mut tools);
     let thinking = std::env::var("POMELO_THINK").as_deref() == Ok("1");
-    let notes = ["txt", "word", "excel"].map(|e| skills::toolbox::engine_note(&tools, e, &h.editable));
-    let skilled = format!("{}\n{}", skills::instructions(&all), notes.join("\n"));
+    let skilled = [skills::instructions(&all), skills::toolbox::files_note(&tools, &h.editable, "")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
     let data_text = [data::instructions(data::tests::TODAY, &h.access, skills::verifies(&all)), act::instructions(&h.pomelo, &h.access, data::tests::TODAY).unwrap(), skilled].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
     h.youzi = Some(youzi);
     let mut before = Request::default();
@@ -1541,7 +1540,7 @@ fn real_schedule() {
     tools.retain(|t| !t["function"]["name"].as_str().is_some_and(|n| tools::handler(n) == Some(tools::Handler::Act)));
     tools.extend(skills::tools(&all));
     add_engine_writes(&mut tools);
-    let skilled = [skills::instructions(&all), skills::toolbox::engine_note(&tools, "word", &[]), skills::toolbox::engine_note(&tools, "excel", &[])].join("\n");
+    let skilled = [skills::instructions(&all), skills::toolbox::files_note(&tools, &[], "")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
     let data_text = [data::instructions(data::tests::TODAY, &h.access, skills::verifies(&all)), skilled].join("\n\n");
     let rule = crate::youzi::schedule::Rule { every: "week".into(), day: Some(1), month: None, at: "09:00".into() };
     let thinking = std::env::var("POMELO_THINK").as_deref() == Ok("1");
@@ -1707,7 +1706,7 @@ fn skills_are_used_on_their_own() {
 
     let mut h = TestHost::new(crate::db::tests::memory_db(), data::Access::default());
     ask(&mut h, "查一下《三体》的作者").unwrap();
-    assert!(h.requests[0].0[0].content.contains("推荐的每部书影先用书单检索"));
+    assert!(h.requests[0].0[0].content.contains("每部书影先用书单检索"));
     assert_eq!(h.recorded.borrow()[0].3.label, "书单检索「三体」 · 查到 1 个");
     assert_eq!(h.sources.0[0].url.as_deref(), Some("https://openlibrary.org/works/OL17267881W"));
 

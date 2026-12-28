@@ -2,7 +2,7 @@
 // (saves when it loses focus or the dialog closes, one ⌘Z step; 恢复默认 back to the built-in one; slots it must keep as
 // chips), the whole text as sent behind the eye. A built-in part that changed since I changed mine: a dot, the built-in old →
 // new as a line diff, 换成新的 (mine goes) or 保留我的 (the dot goes). PromptDialog: a row's dialog (提示词, 子代理);
-// PromptBody: the same in place (技能's SKILL.md).
+// PromptBody: the same in place (how to use a 技能).
 import { useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Eye, Lock, Pencil, RotateCcw } from "@/shared/icons";

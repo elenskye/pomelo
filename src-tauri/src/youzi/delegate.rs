@@ -57,11 +57,17 @@ pub const WORKER_MARK: &str = "【Worker】";
 pub const WORKER_KEY: &str = "worker.system";
 /// Where what a Worker can do (its tools: the program's) stands in its part.
 pub const CAN: &str = "〔能做的〕";
-const CAN_DO: &str = "- 你能读交给你的文件、联网搜索、查柚儿园的数据；不能记录、修改任何东西，也没有卡片可提，不能问人：拿不准的写进结论。";
+const CAN_DO: &str = "- 你能读交给你的文件、联网搜索、查柚儿园的数据
+- 不能记录、修改任何东西，也没有卡片可提
+- 不能问人，拿不准的写进结论";
 /// Worker's part as built in (mine to change in the 手册).
-pub const WORKER_PART: &str = "你是柚子派出去的帮手 Worker，在后台做一件交给你的事，做完写一份结论带回去。\n\
-〔能做的〕\n\
-- 只做交代的这件事，不闲聊。结论开头一两句先说结果，再写要点和依据（用到的出处照常标 [n]）；做不到的直说缺什么。";
+pub const WORKER_PART: &str = "你是柚子派出去的帮手 Worker，在后台做一件交给你的事，做完写一份结论带回去
+〔能做的〕
+- 只做交代的这件事，不闲聊
+- 结论先用一两句话说结果，再写要点和依据
+  - 用到的出处照常标 [n]
+  - 做不到的直说缺什么
+  - 正常使用标点";
 
 /// Worker's prompt with `part` (the mark first, for the mock model).
 pub fn worker_prompt(part: &str) -> String {
@@ -69,7 +75,7 @@ pub fn worker_prompt(part: &str) -> String {
 }
 
 /// After a conclusion (the end of the message 柚子 answers).
-pub const BACK_RULE: &str = "（上面是你委派出去的活带回来的结果，不是 Elen 说的话。用一两句话告诉 Elen 结果、要不要接着做什么；不用复述全文，全文在委派卡上。）";
+pub const BACK_RULE: &str = "（上面是你委派出去的活带回来的结果，不是 Elen 说的话\n- 用一两句话告诉 Elen 结果、要不要接着做什么\n- 不复述全文，全文在委派卡上）";
 
 // ---------- the rows ----------
 
@@ -200,7 +206,16 @@ pub fn log_of(c: &Connection, id: i64) -> Result<Vec<String>, String> {
 
 // ---------- the tool ----------
 
-pub const RULES: &str = "【委派】不用先问就可委派，同时最多 3 个，多的排队。只交所需材料，task 写清任务和结论要求（子代理只见这句和材料）；text 放文字，files 放本问附件名。Translator 默认中英互译；Pub2MD 的结果存在文件夹里，花钱照它的规矩，超了等我点上传；DevJanitor 只提议，用户确认才做。委派后简单告知，结论接回主对话时用一两句话告知用户。";
+pub const RULES: &str = "【委派】把活交给子代理，不用先问 Elen
+- 同时最多 3 个，多的排队
+- 只交所需材料，text 放文字，files 放这次问题的附件名
+- task 写清任务和结论要求，子代理只看得到这句和材料
+- 委派后简单说一声，结论接回主对话时用一两句话告诉 Elen
+
+## 子代理
+- Translator 默认中英互译
+- Pub2MD 的结果存在文件夹里，花钱照它的规矩，超了等 Elen 点上传
+- DevJanitor 只提议，Elen 确认才做";
 
 pub fn definition() -> Value {
     json!({ "type": "function", "function": {

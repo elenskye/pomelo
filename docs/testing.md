@@ -103,6 +103,7 @@
 ## 柚子
 
 - **工具和提示词清单**：`tools::tests` 的 `offers_as_before` 把各场景的工具和规则跟 `src-tauri/src/youzi/tools/snapshots/` 逐字比。它和 `the_chat_tool_set_fits_the_mock_window` 都用 `enginekit::built_in_manifest`，相当于引擎开关全开，默认关着但可以打开的工具也算在内。确认是有意变化才用 `POMELO_SNAPSHOT_WRITE=1 cargo test --manifest-path src-tauri/Cargo.toml offers_as_before` 重写，再看 `git diff`。
+- **通读提示词**：`POMELO_PROMPTS_OUT=<文件> cargo test --offline dump_all -- --ignored`，把手册里的每一段写成一个文件（用编的数据）。
 - **入口**：`?mock#/youzi`，手册 `#/youzi/handbook`，速记小窗的「提示词」在 `capture.html?mock&youzi=ready`。模拟模型认问题里的哪些话读 `src/dev/youzi*Mock.ts`。Rust 测试名和模块名一致；`youzi::store` 的升级脚本用编的旧库测。
 - **问我（ASK）**：`?mock` 里问「问我测试」出卡片。真模型（先问我）：`real_ask`（开关见它开头），报告放 `~/Downloads/ASK 测试/`。
 - **在真实窗口里点柚子**：`?mock` 里柚子做的不进 ⌘Z，要看这个用打包版（临时数据目录时模拟的云端模型也放得下整套工具）。

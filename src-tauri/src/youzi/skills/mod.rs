@@ -1,9 +1,9 @@
 //! 技能: what 柚子 can do beyond answering. One 手册 chapter lists them (tools/mod.rs `Group`: 内置 and 插件, then my own,
 //! mine.rs), each with one switch; on means offered, and 柚子 uses it when the question needs it — nothing to press.
-//! - Here are the ones with a SKILL.md and a flow (`SKILLS`), each part of a 技能 (`Skill::group`): 书单 / 影单检索 in Rust,
+//! - Here are the ones with a text of their own (md.rs) and a flow (`SKILLS`), each part of a 技能 (`Skill::group`): 书单 / 影单检索 in Rust,
 //!   联网搜索 the engine's web_tavily (web.rs)… Their keys live only in the keychain (KeyStore); one that lacks a required
 //!   key isn't offered. The switches live in youzi.db `preferences` (`skills`, by `Group::key`; `on` reads the older ones).
-//! - 联网搜索: 柚子 writes the search words itself; the SKILL.md keeps private content out of them.
+//! - 联网搜索: 柚子 writes the search words itself; its text (md.rs) keeps private content out of them.
 //! - Results are numbered web sources (cite.rs) saved with the run; their 「查了」 entries go along with
 //!   later questions (data::WEB is never private).
 //! - Elsewhere (`work`): a 新书影 柚子 proposes takes the creator / country / 类型 from the lookup when
@@ -546,197 +546,269 @@ fn works_tool(books: bool, films: bool) -> Value {
     json!({ "type": "function", "function": { "name": WORKS_TOOL, "description": format!("按名称查书或影视的信息，一次可以查几个\n补信息、核对推荐的书和片子时用\n{}", lines.join("\n")), "parameters": { "type": "object", "properties": props, "required": ["kind", "titles"] } } })
 }
 
-/// The part of the system message about skills (empty when none is offered), from the built-in SKILL.md (tests; a
-/// reply uses `instructions_in`). The engine's tools are named as far as the list read has them (enginekit.rs).
+/// The part of the system message about skills (empty when none is offered), from the built-in texts (tests; a reply
+/// uses `instructions_in`). The engine's tools are named as far as the list read has them (enginekit.rs).
 #[cfg(test)]
 pub fn instructions(skills: &[&Skill]) -> String {
     let cat = enginekit::known();
-    instructions_with(skills, &|name| cat.has(name), &|k| md::default(k).to_string())
+    let has = |name: &str| cat.has(name);
+    [instructions_with(skills, &has, &|k| md::default(k).to_string()), file_rules(&has)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n")
 }
 
-/// `instructions` with each SKILL.md as I changed it (a reply); the toolboxes' tools (Excel, Word, text, and every tool
-/// that changes a file) named as this reply has them (`offered`: depends on its files, the mode, the model, the scene).
+/// `instructions_with` with each skill's body as I changed it (a reply); the toolboxes' tools (Excel, Word, text, and
+/// every tool that changes a file) named as this reply has them (`offered`: depends on its files, the mode, the model, the
+/// scene).
 pub fn instructions_in(conn: &Connection, skills: &[&Skill], offered: &[&str]) -> String {
     let cat = enginekit::known();
     instructions_with(skills, &|name| if cat.lands(name) || ["excel_", "word_", "ppt_", "txt_", "image_", "audio_"].iter().any(|p| name.starts_with(p)) { offered.contains(&name) } else { cat.has(name) }, &|k| super::prompts::part(conn, &md::key(k)))
 }
 
-/// The PDF 工具箱's line: only the tools this reply has (`has`); none of them, no line.
-fn pdf_line(has: &dyn Fn(&str) -> bool) -> String {
-    let tools: Vec<&str> = [
-        ("pdf_read", "pdf_read 按页读（扫描页会在本机识别）"),
-        ("pdf_find", "pdf_find 按字找（繁简、跨行都找得到）"),
-        ("pdf_outline", "pdf_outline 看目录"),
-        ("pdf_info", "pdf_info 看页数和信息"),
-        ("pdf_render", "pdf_render 看某一页的样子（只有云端模型能看）"),
-    ]
-    .into_iter()
-    .filter(|(n, _)| has(n))
-    .map(|(_, t)| t)
-    .collect();
-    if tools.is_empty() {
-        return String::new();
+/// `head` and the tools this reply has under it, a line each (`tools`: name, what it's for); none of them, nothing.
+fn tool_lines(head: &str, tools: &[(&str, &str)], has: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let lines: Vec<String> = tools.iter().filter(|(n, _)| has(n)).map(|(n, t)| format!("  - {n} {t}")).collect();
+    if lines.is_empty() { lines } else { [vec![format!("- {head}")], lines].concat() }
+}
+
+/// An engine's write tools this reply has: the ones that change a file, the ones that make a new one.
+fn write_tools<'a>(cat: &'a enginekit::Catalog, engine: &str, has: &dyn Fn(&str) -> bool) -> (Vec<&'a str>, Vec<&'a str>) {
+    cat.tools.iter().filter(|(group, spec)| group == engine && cat.lands(&spec.name) && has(&spec.name)).map(|(_, spec)| spec.name.as_str()).partition(|n| !cat.makes_new(n))
+}
+
+/// Which tools change `what` and which make a new one (how they write: `file_rules`).
+fn write_lines(what: &str, (changes, makes): &(Vec<&str>, Vec<&str>)) -> Vec<String> {
+    let mut lines = vec![];
+    if !changes.is_empty() {
+        lines.push(format!("- 改{what}用 {}", changes.join("、")));
     }
-    let instead = if has("pdf_read") { "（读文件、查知识库不读 PDF）" } else { "" };
-    let mathpix = match (has("pdf_mathpix"), has("pdf_mathpix_quote")) {
-        (true, true) => "公式、复杂排版要逐字准时可用 pdf_mathpix（先用 pdf_mathpix_quote 看价钱和要不要先问用户；没同意就不上传）。",
-        (true, false) => "公式、复杂排版要逐字准时可用 pdf_mathpix（没同意就不上传）。",
-        _ => "",
-    };
-    let cat = enginekit::known();
-    let writes = carded_names(&cat, "pdf", has);
-    let write = if writes.is_empty() { String::new() } else { format!("改 PDF、做新的 PDF 用 {}：改的直接改，这条回答结束时写进文件，用户能一键撤销（在受保护的地方、或工具要先确认时放进确认卡片，工具结果会说）；新做的存到桌面，用户在对话里明确说了文件夹才写 folder。", writes.join("、")) };
-    format!("{instead}\n  能用的：{}。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。页码一律是原文件的物理页码（第 1 页是文件的第一页，不是印在页上的页码），回答按结果里给的编号标出处。{mathpix}{write}", tools.join("，"))
-}
-
-/// An engine's write tools this reply has.
-fn carded_names<'a>(cat: &'a enginekit::Catalog, engine: &str, has: &dyn Fn(&str) -> bool) -> Vec<&'a str> {
-    cat.tools.iter().filter(|(group, spec)| group == engine && cat.lands(&spec.name) && has(&spec.name)).map(|(_, spec)| spec.name.as_str()).collect()
-}
-
-/// 文本工具箱's line: what this reply has of it (`has`).
-fn text_line(cat: &enginekit::Catalog, has: &dyn Fn(&str) -> bool) -> String {
-    let reads: Vec<&str> = [("txt_info", "txt_info 看编码和信息"), ("txt_outline", "txt_outline 看目录"), ("txt_read", "txt_read 按行号或章节读"), ("txt_find", "txt_find 按字找")].into_iter().filter(|(n, _)| has(n)).map(|(_, t)| t).collect();
-    let writes = carded_names(cat, "txt", has);
-    if reads.is_empty() && writes.is_empty() {
-        return String::new();
+    if !makes.is_empty() {
+        lines.push(format!("- 出新的{what}用 {}", makes.join("、")));
     }
-    let write = if writes.is_empty() {
-        "这次只能读，改不了。".to_string()
-    } else {
-        format!("改用 {}：每处写原文 old（照读出的原样抄）和新的 new，直接改，这条回答结束时写进文件，用户能一键撤销（在受保护的地方时放进确认卡片，工具结果会说）；check_only 只预览。", writes.join("、"))
-    };
-    format!("\n  {}。file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。行号一律是文件里的物理行号。{write}", reads.join("，"))
+    if lines.is_empty() {
+        lines.push("- 这次只能读，改不了".into());
+    }
+    lines
 }
 
-/// Excel 工具箱's line: what this reply has of it (`has`).
-fn excel_line(cat: &enginekit::Catalog, has: &dyn Fn(&str) -> bool) -> String {
-    let writes = carded_names(cat, "excel", has);
-    let reads = has("excel_read");
-    if !reads && writes.iter().all(|n| *n == "excel_create") {
+/// PDF 工具箱's lines: only the tools this reply has (`has`); no reading tool, no line.
+fn pdf_line(cat: &enginekit::Catalog, has: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let mut lines = tool_lines(
+        "能用的",
+        &[
+            ("pdf_read", "按页读，扫描页在本机识别"),
+            ("pdf_find", "按字找，繁简、跨行都找得到"),
+            ("pdf_outline", "看目录"),
+            ("pdf_info", "看页数和信息"),
+            ("pdf_render", "看某一页的样子，只有云端模型能看"),
+        ],
+        has,
+    );
+    if lines.is_empty() {
+        return lines;
+    }
+    lines.push("- 页码一律是原文件的物理页码，第 1 页是文件的第一页，不是印在页上的页码".into());
+    lines.push("- 按结果里给的编号标出处".into());
+    if has("pdf_mathpix") {
+        lines.push("- 公式、复杂排版要逐字准时用 pdf_mathpix".into());
+        if has("pdf_mathpix_quote") {
+            lines.push("  - 先用 pdf_mathpix_quote 看价钱和要不要先问 Elen".into());
+        }
+        lines.push("  - Elen 没同意就不上传".into());
+    }
+    let writes = write_tools(cat, "pdf", has);
+    if !writes.0.is_empty() || !writes.1.is_empty() {
+        lines.extend(write_lines(" PDF ", &writes));
+    }
+    lines
+}
+
+/// 文本工具箱's lines: what this reply has of it (`has`).
+fn text_line(cat: &enginekit::Catalog, has: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let mut lines = tool_lines("能用的", &[("txt_info", "看编码和信息"), ("txt_outline", "看目录"), ("txt_read", "按行号或章节读"), ("txt_find", "按字找")], has);
+    let writes = write_tools(cat, "txt", has);
+    if lines.is_empty() && writes.0.is_empty() {
+        return vec![];
+    }
+    lines.push("- 行号一律是文件里的物理行号".into());
+    lines.extend(write_lines("文字文件", &writes));
+    if !writes.0.is_empty() {
+        lines.push("  - 每处写原文 old 和新的 new，old 照读出的原样抄".into());
+    }
+    lines
+}
+
+/// Excel 工具箱's lines: what this reply has of it (`has`).
+fn excel_line(cat: &enginekit::Catalog, has: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let writes = write_tools(cat, "excel", has);
+    if !has("excel_read") && writes.0.is_empty() && writes.1.iter().all(|n| *n == "excel_create") {
         // no table this time: only a new workbook
-        return if has("excel_create") { "\n  这次没有表格可读，只能用 excel_create 新建：存到桌面，用户在对话里明确说了文件夹才写 folder。".into() } else { String::new() };
+        return if has("excel_create") { vec!["- 这次没有表格可读，只能用 excel_create 新建".into()] } else { vec![] };
     }
-    let write = if writes.is_empty() {
-        "这次只能读，改不了。".to_string()
-    } else {
-        format!("改用 {}：直接改，这条回答结束时写进文件，用户能一键撤销（文件开着或在受保护的地方时放进确认卡片，工具结果会说）；check_only 只预览。", writes.join("、"))
-    };
-    let calc = if has("excel_calc") { "要公式的新结果用 excel_calc。" } else { "" };
-    let pages = if has("excel_pages") { "看打印的样子用 excel_pages（页图）。" } else { "" };
-    let read = if reads { "先 excel_outline 看结构，再按行号 excel_read、按字 excel_find。" } else { "" };
-    format!("\n  {read}file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。行号、列字母一律是文件里的物理位置。{write}{calc}{pages}")
+    let mut lines = tool_lines("能用的", &[("excel_outline", "看结构"), ("excel_read", "按行号读"), ("excel_find", "按字找"), ("excel_calc", "算公式的新结果"), ("excel_pages", "看打印的样子，给页图")], has);
+    lines.push("- 行号、列字母一律是文件里的物理位置".into());
+    lines.extend(write_lines("表格", &writes));
+    lines
 }
 
-/// Word 工具箱's line: what this reply has of it (`has`).
-fn word_line(cat: &enginekit::Catalog, has: &dyn Fn(&str) -> bool) -> String {
-    let writes = carded_names(cat, "word", has);
-    let reads = has("word_read");
-    if !reads && writes.iter().all(|n| *n == "word_create") {
+/// Word 工具箱's lines: what this reply has of it (`has`).
+fn word_line(cat: &enginekit::Catalog, has: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let writes = write_tools(cat, "word", has);
+    if !has("word_read") && writes.0.is_empty() && writes.1.iter().all(|n| *n == "word_create") {
         // no document this time: only a new one
-        return if has("word_create") { "\n  这次没有 Word 可读，只能用 word_create 新建：存到桌面，用户在对话里明确说了文件夹才写 folder。".into() } else { String::new() };
+        return if has("word_create") { vec!["- 这次没有 Word 可读，只能用 word_create 新建".into()] } else { vec![] };
     }
-    let write = if writes.is_empty() {
-        "这次只能读，改不了。".to_string()
-    } else {
-        format!("改用 {}：直接改，这条回答结束时写进文件，用户能一键撤销（文件开着或在受保护的地方时放进确认卡片，工具结果会说）；check_only 只预览。修订、批注署名「{}」。", writes.join("、"), enginekit::AUTHOR)
-    };
-    let pages = if has("word_pages") { "看排出来的样子用 word_pages（页图）。" } else { "" };
-    let read = if reads { "先 word_outline 看结构，再按段落编号 word_read、按字 word_find。" } else { "" };
-    format!("\n  {read}file 写附件的文件名，知识库里的写查知识库 view=files 列出的路径。段落编号一律是文件里的物理位置。{write}{pages}")
+    let mut lines = tool_lines("能用的", &[("word_outline", "看结构"), ("word_read", "按段落编号读"), ("word_find", "按字找"), ("word_pages", "看排出来的样子，给页图")], has);
+    lines.push("- 段落编号一律是文件里的物理位置".into());
+    lines.extend(write_lines(" Word ", &writes));
+    if !writes.0.is_empty() || !writes.1.is_empty() {
+        lines.push(format!("- 修订、批注署名「{}」", enginekit::AUTHOR));
+    }
+    lines
 }
 
-/// What this reply has for the pictures and the recordings attached (`has`): a line each, no skill's of their own.
-fn media_lines(cat: &enginekit::Catalog, has: &dyn Fn(&str) -> bool) -> String {
-    let make = |engine: &str| {
-        let writes = carded_names(cat, engine, has);
-        if writes.is_empty() { String::new() } else { format!("出新文件用 {}（原件不动）：存到桌面，用户能一键撤销；用户在对话里明确说了文件夹才写 folder。", writes.join("、")) }
-    };
-    let named = |tools: &[(&str, &'static str)]| tools.iter().filter(|(n, _)| has(n)).map(|(_, t)| *t).collect::<Vec<_>>().join("，");
-    let mut s = String::new();
-    let looks = named(&[("image_ocr", "image_ocr 在本机取图里的字"), ("image_find", "image_find 在图里找字"), ("image_crop", "image_crop 放大看局部"), ("image_info", "image_info 看尺寸、拍摄信息和 AI 生成标识")]);
-    if !looks.is_empty() {
-        s.push_str(&format!("\n- 图片（image_*）：{looks}。file 写附件的文件名。{}", make("image")));
+/// What this reply has for decks (`has`): a part of its own, no skill's.
+fn slides_lines(cat: &enginekit::Catalog, has: &dyn Fn(&str) -> bool) -> Vec<String> {
+    let mut lines = tool_lines("能用的", &[("ppt_read", "按页读"), ("ppt_find", "按字找"), ("ppt_template_info", "看模板的版式和占位符"), ("ppt_pages", "看页图")], has);
+    let writes = write_tools(cat, "ppt", has);
+    if lines.is_empty() && writes.0.is_empty() && writes.1.is_empty() {
+        return lines;
     }
-    let hears = named(&[("audio_info", "audio_info 看时长和有没有转好的逐字稿"), ("audio_transcribe", "audio_transcribe 在本机转成逐字稿（不花钱；长的一次转不完，照结果说的接着调）"), (enginekit::CLOUD_TRANSCRIPTION, "audio_transcribe_cloud 送到云端转（要花钱，只在两种情形用：Elen 要分清谁说的，或本机转得不准、Elen 要重转；花钱前程序会先问 Elen，你不用另问）"), ("audio_read", "audio_read 读逐字稿"), ("audio_find", "audio_find 在逐字稿里找")]);
-    if !hears.is_empty() {
-        s.push_str(&format!("\n- 录音、视频和字幕（audio_*）：{hears}。file 写附件的文件名。{}", make("audio")));
-    }
-    s
-}
-
-fn slides_line(has: &dyn Fn(&str) -> bool) -> String {
-    let mut line = String::new();
-    if has("ppt_template_info") {
-        line.push_str("\n- 用 ppt_template_info 看 PPT 版式和占位符");
-    }
+    lines.extend(write_lines(" PPT ", &writes));
     if has("ppt_create") {
-        line.push_str("\n- 用 ppt_create 新建 PPT，没指定模板就省略 template");
+        lines.push("  - 新建前先用 ppt_template_info 看版式，没指定模板就省略 template".into());
     }
     if has("ppt_edit") {
-        line.push_str("\n- 用 ppt_edit 改文字、备注和页序");
+        lines.push("- ppt_edit 改文字、备注和页序，ppt_chart 改图表，ppt_object 改元素".into());
     }
-    if has("ppt_chart") && has("ppt_object") {
-        line.push_str("\n- 图表用 ppt_chart，元素用 ppt_object");
+    if has("ppt_pages") && !writes.0.is_empty() {
+        lines.push("- 改完用 ppt_pages 看内容能不能装下".into());
     }
-    if has("ppt_pages") {
-        line.push_str("\n- 改完用 ppt_pages 看页图，检查内容能否装下");
-    }
-    line
+    lines
 }
 
-/// `instructions` with the engine tools this reply has (`has`: by name) and the SKILL.md of each (`skill_md`: by key).
-/// Each skill: its name and tool, when to use it, how (its body, indented); then what the program adds.
-pub fn instructions_with(skills: &[&Skill], has: &dyn Fn(&str) -> bool, skill_md: &dyn Fn(&str) -> String) -> String {
-    let mut s = String::new();
+/// What this reply has for the pictures and the recordings attached (`has`): a part each, no skill's of their own.
+fn media_lines(cat: &enginekit::Catalog, has: &dyn Fn(&str) -> bool) -> Vec<(&'static str, Vec<String>)> {
+    let part = |engine: &str, tools: &[(&str, &str)]| {
+        let mut lines = tool_lines("能用的", tools, has);
+        let (_, makes) = write_tools(cat, engine, has);
+        if !lines.is_empty() && !makes.is_empty() {
+            lines.push(format!("- 出新文件用 {}，原件不动", makes.join("、")));
+        }
+        if engine == "audio" && has(enginekit::CLOUD_TRANSCRIPTION) {
+            lines.push(format!("- {} 只在 Elen 要分清谁说的，或本机转得不准、Elen 要重转时用", enginekit::CLOUD_TRANSCRIPTION));
+            lines.push("  - 花钱前程序会先问 Elen，不用另问".into());
+        }
+        lines
+    };
+    [
+        ("图片（image_*）", part("image", &[("image_ocr", "在本机取图里的字"), ("image_find", "在图里找字"), ("image_crop", "放大看局部"), ("image_info", "看尺寸、拍摄信息和 AI 生成标识")])),
+        (
+            "录音、视频和字幕（audio_*）",
+            part("audio", &[("audio_info", "看时长和有没有转好的逐字稿"), ("audio_transcribe", "在本机转成逐字稿，不花钱，长的分几次，照结果说的接着调"), (enginekit::CLOUD_TRANSCRIPTION, "送到云端转，要花钱"), ("audio_read", "读逐字稿"), ("audio_find", "在逐字稿里找")]),
+        ),
+    ]
+    .into_iter()
+    .filter(|(_, lines)| !lines.is_empty())
+    .collect()
+}
+
+/// The 题库 skills' shared part: what `category` picks, where the questions go.
+fn qbank_lines(skills: &[&Skill]) -> Option<(String, Vec<String>)> {
+    let kinds: Vec<String> = skills.iter().filter_map(|sk| qbank::value_of(sk.key).and_then(|v| qbank::category(v).map(|c| format!("category={v} {c}")))).collect();
+    (!kinds.is_empty()).then(|| {
+        let lines = ["- 出的题进确认卡片，Elen 确认后才写进 Rater 题库", "- 要出题就调用工具，不在回答里自己写一整套题代替", "- 卡片里还没确认的题要改答案，用同一个工具加上 replace（编号）和 request"];
+        (format!("题库（{}：{}）", qbank::TOOL, kinds.join("、")), lines.map(String::from).to_vec())
+    })
+}
+
+/// `instructions` with the engine tools this reply has (`has`: by name) and the body of each (`how`: by key).
+/// Each skill a part: its name and tool, when to use it, how (its body), then what the program adds (a toolbox: its lines
+/// above). What every toolbox shares is said once: `file` here, how a change is written in `file_rules`.
+pub fn instructions_with(skills: &[&Skill], has: &dyn Fn(&str) -> bool, how: &dyn Fn(&str) -> String) -> String {
     // PDFs are the PDF 工具箱's only while it can read one (files.rs `run`, knowledge.rs)
     let pdf = has("pdf_read");
     let cat = enginekit::known();
+    let mut parts: Vec<String> = vec![];
+    let mut toolboxes = false;
     for sk in skills {
-        let tools = match sk.key {
-            PDF => pdf_line(has),
-            EXCEL => excel_line(&cat, has),
-            WORD => word_line(&cat, has),
-            TEXT => text_line(&cat, has),
-            _ => String::new(),
+        let toolbox = match sk.key {
+            PDF => Some(("pdf_*", pdf_line(&cat, has))),
+            EXCEL => Some(("excel_*", excel_line(&cat, has))),
+            WORD => Some(("word_*", word_line(&cat, has))),
+            TEXT => Some(("txt_*", text_line(&cat, has))),
+            _ => None,
         };
-        if ([PDF, EXCEL, WORD, TEXT].contains(&sk.key) && tools.is_empty()) || (sk.key == WEB && !has(web::TOOL)) {
+        if toolbox.as_ref().is_some_and(|(_, lines)| lines.is_empty()) || (sk.key == WEB && !has(web::TOOL)) {
             continue;
         }
-        let (description, body) = md::split(sk.key, &skill_md(sk.key));
-        let tool = match sk.key {
-            PDF => "pdf_*".to_string(),
-            EXCEL => "excel_*".to_string(),
-            WORD => "word_*".to_string(),
-            TEXT => "txt_*".to_string(),
-            _ => selected(sk.key).map_or_else(|| sk.tool.to_string(), |(k, v)| format!("{}，{k}={v}", sk.tool)),
-        };
-        // the PDF 工具箱: what it stands in for after its description, the tools this reply has after its body
-        let (instead, can) = tools.split_once('\n').unwrap_or(("", ""));
-        s.push_str(&format!("\n- {}（{tool}）：{description}{instead}", sk.name));
-        for line in body.lines().filter(|l| !l.trim().is_empty()) {
-            s.push_str(&format!("\n  {}", line.trim_end()));
-        }
-        if !can.is_empty() {
-            s.push_str(&format!("\n{can}"));
-        }
+        // (one line: only a new file to make, no `file` to name)
+        toolboxes |= toolbox.as_ref().is_some_and(|(_, lines)| lines.len() > 1);
+        let (tool, mut can) = toolbox.map_or_else(|| (selected(sk.key).map_or_else(|| sk.tool.to_string(), |(k, v)| format!("{}，{k}={v}", sk.tool)), vec![]), |(t, lines)| (t.to_string(), lines));
         if pdf && sk.key == FILES {
-            s.push_str("\n  PDF 不用它，用 pdf_*。");
+            can.push("- PDF 不用它，用 pdf_*".into());
         }
         if pdf && sk.key == KB {
-            s.push_str("\n  知识库里的 PDF 要读整篇、按字找、看某一页时用 pdf_*（file 写 files 列出的路径）。");
+            can.push("- 知识库里的 PDF 要读整篇、按字找、看某一页时用 pdf_*".into());
+        }
+        let body = how(sk.key);
+        let body = body.lines().map(str::trim_end).filter(|l| !l.is_empty()).map(String::from);
+        parts.push(format!("## {}（{tool}）\n{}\n{}", sk.name, md::description(sk.key), body.chain(can).collect::<Vec<_>>().join("\n")));
+    }
+    let slides = slides_lines(&cat, has);
+    if !slides.is_empty() {
+        // (only a new deck to make: no `file` to name)
+        toolboxes |= has("ppt_read");
+        parts.push(format!("## PPT（ppt_*）\n{}", slides.join("\n")));
+    }
+    for (name, lines) in media_lines(&cat, has) {
+        toolboxes = true;
+        parts.push(format!("## {name}\n{}", lines.join("\n")));
+    }
+    if let Some((name, lines)) = qbank_lines(skills) {
+        parts.push(format!("## {name}\n{}", lines.join("\n")));
+    }
+    if parts.is_empty() {
+        return String::new();
+    }
+    let mut head = String::from("【技能】查到的结果带编号 [n]，回答里用到时标出来，查不到的不编");
+    if toolboxes {
+        head.push_str("\n- 文件工具的 file 写附件的文件名");
+        if skills.iter().any(|sk| sk.key == KB) {
+            head.push_str(&format!("，知识库里的写 {KB_TOOL} 的 view=files 列出的路径"));
         }
     }
-    s.push_str(&slides_line(has));
-    s.push_str(&media_lines(&cat, has));
-    let qbank: Vec<String> = skills.iter().filter_map(|sk| qbank::value_of(sk.key).and_then(|v| qbank::category(v).map(|c| format!("category={v} {c}")))).collect();
-    if !qbank.is_empty() {
-        s.push_str(&format!("\n- 题库（{}：{}）：出的题进确认卡片，确认后才写进 Rater 题库；不要自己在回答里写一整套题代替它。卡片里还没确认的题要改答案：同一个工具加上 replace（编号）和 request。", qbank::TOOL, qbank.join("、")));
+    format!("{head}\n\n{}", parts.join("\n\n"))
+}
+
+/// How files are changed and made, for every tool that writes one (each engine's and my skills'): said once, and only
+/// when this reply has such a tool (drafts.rs does it, fileundo.rs decides what waits for a click).
+pub fn file_rules(has: &dyn Fn(&str) -> bool) -> String {
+    let cat = enginekit::known();
+    let names: Vec<&str> = cat.tools.iter().map(|(_, spec)| spec.name.as_str()).filter(|n| cat.lands(n) && has(n)).collect();
+    if names.is_empty() {
+        return String::new();
     }
-    if s.is_empty() {
-        return s;
+    let changes = names.iter().any(|n| !cat.makes_new(n));
+    let mut lines = vec!["【改文件】上面改文件、出新文件的工具都照这些做".to_string()];
+    lines.push("- 要改、要存就调用工具，只在回答里写出来不算".into());
+    lines.push("- 直接做，这条回答结束时写进文件，Elen 能一键撤销".into());
+    if changes {
+        lines.push("- 有的改动先放进确认卡片，Elen 点了才写，工具结果会说".into());
+        lines.push("  - 文件正开着、太大、在受保护的地方时会这样".into());
+        let asks: Vec<&str> = names.iter().copied().filter(|n| cat.always_asks(n)).collect();
+        if !asks.is_empty() {
+            lines.push(format!("  - {} 每次都这样", asks.join("、")));
+        }
+        lines.push("  - 这时说明为什么要 Elen 确认，不说已经改好".into());
+        lines.push("- 一次把要改的一起交，有一处没做成整批都不做，照原因改好再交".into());
     }
-    format!("【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。{s}")
+    lines.push(if changes { "- 一条回答只改一个文件，或只新建一个" } else { "- 一条回答只新建一个文件" }.into());
+    if names.iter().any(|n| cat.get(n).is_some_and(|(_, spec)| !spec.params["properties"]["check_only"].is_null())) {
+        lines.push("- check_only 只预览，不写进文件".into());
+    }
+    if names.iter().any(|n| cat.makes_new(n)) {
+        lines.push("- 新文件存到桌面，Elen 在对话里明确说了文件夹才写 folder".into());
+    }
+    lines.join("\n")
 }
 
 /// Whether books / films can be checked against the sources this time (data.rs's 推荐 line).

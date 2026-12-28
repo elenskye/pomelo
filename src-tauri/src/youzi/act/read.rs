@@ -16,7 +16,7 @@ pub fn calendar(today: &str) -> String {
     let monday = week_start(today);
     let week = |word: &str, start: &str| (0..7).map(|i| format!("{word}{} {}", common::WEEKDAYS[i as usize], common::add_days(start, i))).collect::<Vec<_>>().join("、");
     format!(
-        "今天是 {today}（周{}），昨天 {}，明天 {}，后天 {}。{}。{}。{}。",
+        "今天是 {today}（周{}），昨天 {}，明天 {}，后天 {}\n- {}\n- {}\n- {}",
         common::WEEKDAYS[(common::weekday(today) as usize + 6) % 7],
         common::add_days(today, -1),
         common::add_days(today, 1),
@@ -145,8 +145,8 @@ mod tests {
     #[test]
     fn the_calendar_names_the_days() {
         let cal = calendar(TODAY);
-        assert!(cal.starts_with("今天是 2026-10-12（周一），昨天 2026-10-11，明天 2026-10-13，后天 2026-10-14。这周一 2026-10-12、"), "{cal}");
-        assert!(cal.contains("下周一 2026-10-19、下周二 2026-10-20、下周三 2026-10-21、下周四 2026-10-22、下周五 2026-10-23、下周六 2026-10-24、下周日 2026-10-25。"), "{cal}");
+        assert!(cal.starts_with("今天是 2026-10-12（周一），昨天 2026-10-11，明天 2026-10-13，后天 2026-10-14\n- 这周一 2026-10-12、"), "{cal}");
+        assert!(cal.contains("下周一 2026-10-19、下周二 2026-10-20、下周三 2026-10-21、下周四 2026-10-22、下周五 2026-10-23、下周六 2026-10-24、下周日 2026-10-25\n- 上周一 "), "{cal}");
         assert!(cal.contains("上周三 2026-10-07"), "{cal}");
     }
 

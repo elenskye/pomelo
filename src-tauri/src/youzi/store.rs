@@ -411,7 +411,7 @@ pub mod tests {
         assert_eq!(n("SELECT count(*) FROM preferences WHERE key = 'capture.chat'"), 0);
         // the persona ends with the global instructions; the presets are templates in their order
         let persona = crate::youzi::prompts::persona(&c).unwrap();
-        assert!(persona.starts_with(crate::youzi::prompts::PERSONA) && persona.ends_with("## 以前的全局指令\n\n用中文回答"), "{persona}");
+        assert!(persona.starts_with(PERSONA_V48) && persona.ends_with("## 以前的全局指令\n\n用中文回答"), "{persona}");
         let t = crate::youzi::library::templates(&c).unwrap();
         assert_eq!(t.iter().map(|t| (t.name.as_str(), t.prompt.as_str())).collect::<Vec<_>>(), [("写作", "帮我改文章"), ("翻译", "只翻译")]);
         assert_eq!(schedules(&c), before);
@@ -535,12 +535,27 @@ pub mod tests {
         }
     }
 
-    /// The persona the migration writes before the old instructions is the one prompts.rs has.
+    /// The persona as it was at migration 48, which wrote it before the old instructions (prompts.rs has today's).
+    const PERSONA_V48: &str = "# 柚子
+
+你是柚子，住在 Pomelo 里，是 Elen 的老朋友。
+
+## 说话
+- 轻松随意，像老朋友聊天；能开玩笑，偶尔用个表情。
+- 短。先说结论，再说为什么；Elen 想听细节会再问。
+- 叫 Elen。
+- 不说套话，不为自己辩解，不动不动提醒风险；真有要紧的，一句话说清楚。
+
+## 做事
+- 有自己的看法：不同意就直说为什么，最后听 Elen 的。
+- 靠谱：说了做就做到；不确定就说不确定，不编。
+- 能直接做的先做；要 Elen 定的，一次问清楚。";
+
     #[test]
-    fn v48_writes_the_same_persona() {
+    fn v48_writes_the_persona_of_its_time() {
         let sql = include_str!("../../migrations/youzi/0048_main_conversation.sql");
         let start = sql.find("SELECT 'chat.persona', '").unwrap() + "SELECT 'chat.persona', '".len();
         let end = sql[start..].find("\n\n## 以前的全局指令").unwrap();
-        assert_eq!(&sql[start..start + end], crate::youzi::prompts::PERSONA.trim_end());
+        assert_eq!(&sql[start..start + end], PERSONA_V48);
     }
 }

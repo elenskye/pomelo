@@ -225,7 +225,7 @@ pub fn pending_text(conn: &Connection, runs: &[i64], allows: impl Fn(&str) -> bo
         let Some(card) = card_of(conn, run)?.filter(|c| c.state == "pending") else { continue };
         for it in card.items.iter().filter(|it| it.module == kb::MODULE || it.module == side::MODULE || allows(super::cloud_key(&it.tool, &it.module))) {
             let what = match &it.options {
-                Some(o) => format!("找到 {} 条，等用户在卡片里选", o.len()),
+                Some(o) => format!("找到 {} 条，等 Elen 在卡片里选", o.len()),
                 None => it.fields.iter().map(field_text).collect::<Vec<_>>().join("；"),
             };
             lines.push(format!("- 编号 {} · {} · {}：{what}", reference(run, it.position), it.label, it.title));
@@ -234,7 +234,15 @@ pub fn pending_text(conn: &Connection, runs: &[i64], allows: impl Fn(&str) -> bo
     if lines.is_empty() {
         return Ok(String::new());
     }
-    Ok(format!("【还没确认的卡片】前面的回答放进卡片、用户还没点确认的：\n{}\n用户要改其中一条时，用原来的工具（有 action 的也照旧）重新调用、加上 replace 写那一条的编号（参数写全，没变的照抄），柚儿园检查后把卡片里那一条换掉，不多出一条；题库的题写 replace 和 request，会按 request 重写那道题的答案。编号只用来改卡片，回答里不用提。", lines.join("\n")))
+    Ok(format!(
+        "【还没确认的卡片】前面的回答放进卡片、Elen 还没点确认的\n{}\n\n\
+         要改其中一条时，用原来的工具重新调用，有 action 的也照旧\n\
+         - 加上 replace 写那一条的编号，参数写全，没变的照抄\n\
+         - 柚儿园检查后把卡片里那一条换掉，不多出一条\n\
+         - 题库的题写 replace 和 request，会按 request 重写那道题的答案\n\
+         - 编号只用来改卡片，回答里不提",
+        lines.join("\n")
+    ))
 }
 
 /// Adds a proposal to the reply's card; its 1-based number.

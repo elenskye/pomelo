@@ -461,6 +461,24 @@ mod tests {
         assert!(validate(&twice).is_err());
     }
 
+    /// A skill I changed before 2.2.6 (a whole SKILL.md): exported as its body, and the same again after an import; an old
+    /// file's, with its head, reads the same.
+    #[test]
+    fn a_skill_changed_with_its_head_goes_round() {
+        let (a, b, old) = (memory_db(), memory_db(), memory_db());
+        let md = |body: &str| format!("---\nname: general-web-search\ndescription: 上网时用\n---\n\n{body}");
+        a.execute("INSERT INTO prompt_overrides (key, content, base) VALUES ('skill.web', ?1, ?2)", [md("- 只搜英文网站"), md("- 旧的做法")]).unwrap();
+        let rec = export(&a).unwrap();
+        let p = &rec.prompts.as_ref().unwrap()[0];
+        assert_eq!((p.key.as_str(), p.content.as_str(), p.base.as_deref()), ("skill.web", "- 只搜英文网站", Some("- 旧的做法")));
+        replace(&b, &rec).unwrap();
+        assert_eq!(serde_json::to_value(export(&b).unwrap()).unwrap(), serde_json::to_value(&rec).unwrap());
+        let mut file = export(&a).unwrap();
+        file.prompts = Some(vec![PromptRec { key: "skill.web".into(), content: md("- 只搜英文网站"), base: Some(md("- 旧的做法")) }]);
+        replace(&old, &file).unwrap();
+        assert_eq!(serde_json::to_value(export(&old).unwrap()).unwrap(), serde_json::to_value(&rec).unwrap());
+    }
+
     #[test]
     fn a_file_from_before_45_gives_the_persona_and_templates() {
         let c = memory_db();

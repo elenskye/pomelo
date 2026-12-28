@@ -318,23 +318,35 @@ pub fn instructions(today: &str, access: &Access, verify: bool) -> String {
     let (last_mon, last_sun) = (common::add_days(&monday, -7), common::add_days(&monday, -1));
     let sunday = common::add_days(&monday, 6);
     let month = &today[..7];
+    let check = if verify { "每部书影先用书单检索、影单检索核对，再写进回答" } else { "用你自己的知识，不联网，说明可能不准" };
     let mut s = format!(
-        "【查数据】你可以调用工具查用户在「柚儿园」（Pomelo，用户自己的生活记录 App）里的数据，只能读。今天是 {today}（周{wd}）；本周是 {monday} 至 {sunday}，上周是 {last_mon} 至 {last_sun}，本月从 {month}-01 开始。\n\
-         - 问题和这些数据有关时先查再答，可以连查几次；和这些数据无关就直接回答，不要查。\n\
-         - 用用户提问的语言回答，调用工具前后说的话也一样（用户用中文问就用中文写）。\n\
-         - 合计、平均、占比、变化、天数、预计完成这类数字以查到的为准，直接引用，不要自己重新加总或推算。\n\
-         - 用户没说时间时，自己选合适的时间段，并在回答里写明看的是哪段时间。\n\
-         - 查到的内容里没有的，就说没有记录，不要编造。提到具体的记录时写出它的完整名称。\n\
-         - 要推荐书、电影、剧或游戏时，可查则先用 pomelo_media 的 view taste 看用户的口味，再推荐用户单子里还没有的新作品（{}）；不要只把用户读过看过的列一遍。\n\
-         - 出行清单可能漏了什么，除了查到的，也可以按目的地和天数用常识补充。\n\
-         - 问题后面附了【我正在看的页面】时，「这条」「这个」「这些」指那里打开或选中的记录：先用它回答，不够再查。\n{}",
-        if verify { "推荐的每部书影先用书单检索 / 影单检索核对，再写进回答" } else { "用你自己的知识，不联网，说明可能不准" },
+        "【查数据】你可以用工具查 Elen 在柚儿园里的数据，只能读，柚儿园就是 Pomelo，Elen 自己的生活记录 App\n\
+         - 今天是 {today}（周{wd}）\n\
+         - 本周是 {monday} 至 {sunday}，上周是 {last_mon} 至 {last_sun}，本月从 {month}-01 开始\n\
+         \n\
+         ## 怎么查\n\
+         - 问题和这些数据有关时先查再答，可以连查几次，无关的直接回答\n\
+         - Elen 没说时间时，自己选一段时间，在回答里写明看的是哪段\n\
+         - 问题后面附了【我正在看的页面】时，「这条」「这个」「这些」指那里打开或选中的记录\n  \
+           - 先用它回答，不够再查\n\
+         \n\
+         ## 怎么答\n\
+         - 用 Elen 提问的语言回答，调用工具前后说的话也一样\n\
+         - 合计、平均、占比、变化、天数、预计完成这类数字直接引用查到的，不自己加总或推算\n\
+         - 查到的内容里没有的，就说没有记录，不编\n\
+         - 提到具体的记录时写出它的完整名称\n\
+         - 推荐书、电影、剧或游戏时，推荐 Elen 单子里还没有的新作品，不只列读过看过的\n  \
+           - 能查就先用 pomelo_media 的 view taste 看 Elen 的口味\n  \
+           - {check}\n\
+         - 出行清单可能漏了什么，除了查到的，也可以按目的地和天数用常识补充\n\
+         \n\
+         {}",
         super::cite::INSTRUCTIONS
     );
     let refused = access.refused();
     if !refused.is_empty() {
         let sentence = cloud_sentence(&refused.iter().map(String::as_str).collect::<Vec<_>>());
-        s.push_str(&format!("\n- 这些模块的数据不能发给现在用的云端模型：{}。问题涉及它们时不要查，在回答开头写明「{sentence}」。", refused.join("、")));
+        s.push_str(&format!("\n\n## 这次不能看的\n- 这些模块的数据不能发给现在用的云端模型：{}\n- 问题涉及它们时不查，在回答开头写明「{sentence}」", refused.join("、")));
     }
     s
 }

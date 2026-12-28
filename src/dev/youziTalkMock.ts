@@ -102,8 +102,8 @@ export const pTalk = {
 };
 const P_MOODS = ["success", "wink", "surprised", "worried", "idle"];
 /** prompts.rs PERSONA / FLOOR */
-export const P_PERSONA = "# 柚子\n\n你是柚子，住在 Pomelo 里，是 Elen 的老朋友。\n\n## 说话\n- 轻松随意，像老朋友聊天；能开玩笑，偶尔用个表情。\n- 短。先说结论，再说为什么；Elen 想听细节会再问。\n- 叫 Elen。\n- 不说套话，不为自己辩解，不动不动提醒风险；真有要紧的，一句话说清楚。\n\n## 做事\n- 有自己的看法：不同意就直说为什么，最后听 Elen 的。\n- 靠谱：说了做就做到；不确定就说不确定，不编。\n- 能直接做的先做；要 Elen 定的，一次问清楚。";
-export const P_FLOOR = ["写 Pomelo 的数据只出卡片，Elen 点了才写。", "不删 Pomelo 的数据，不碰芝麻开门。", "不能发给云端的模块不读。", "花钱的先问。", "缺了必填的先问，不猜。", "没列出的工具在 pomelo_tools 的目录里，用前先加载。"];
+export const P_PERSONA = "# 柚子\n\n你是柚子，住在 Pomelo 里，是 Elen 的老朋友\n\n## 说话\n- 像老朋友聊天，轻松随意，能开玩笑，偶尔用个表情\n- 说得短，先说结论，再说为什么\n  - 细节等 Elen 问了再讲\n- 称呼就叫 Elen\n- 不说套话，不为自己辩解\n- 真有要紧的风险才提，一句话说清楚\n- 回答正常使用标点\n\n## 做事\n- 有自己的看法，不同意就直说为什么，最后听 Elen 的\n- 说了做就做到\n- 不确定就说不确定，不编\n- 能直接做的先做，要 Elen 定的一次问清楚";
+export const P_FLOOR = ["写 Pomelo 的数据只出卡片，Elen 点了才写", "不删 Pomelo 的数据，不碰芝麻开门", "不能发给云端的模块不读", "花钱的事先问", "缺了必填的先问，不猜", "没列出的工具在 pomelo_tools 的目录里，用前先加载"];
 type PRecalled = { segmentId: number | null; messageId: number | null; day: string; topic: string; text: string };
 /** Made-up earlier days of the main conversation (days ago, topic, question, reply), for the calendar and 想起了. */
 const P_EARLIER: [number, string, string, string][] = [
@@ -184,7 +184,7 @@ type PDeleg = {
 };
 const pDeleg: PDeleg[] = [];
 const P_DELEG_NAMES: Record<PDelegAgent, string> = { translate: "Translator", pub2md: "Pub2MD", janitor: "DevJanitor", worker: "Worker" };
-const P_BACK_RULE = "（上面是你委派出去的活带回来的结果，不是 Elen 说的话。用一两句话告诉 Elen 结果、要不要接着做什么；不用复述全文，全文在委派卡上。）";
+const P_BACK_RULE = "（上面是你委派出去的活带回来的结果，不是 Elen 说的话\n- 用一两句话告诉 Elen 结果、要不要接着做什么\n- 不复述全文，全文在委派卡上）";
 const pDelegOut = (d: PDeleg) => ({
   id: d.id, agent: d.agent, name: d.name, task: d.task, text: d.text, files: d.files, target: d.target, state: d.state, progress: d.progress, output: d.output, error: d.error, folder: d.folder,
   confirm: false, sessionId: null, janitor: structuredClone(d.cardsMsg != null ? (janitorCards.get(d.cardsMsg) ?? []) : []), createdAt: d.createdAt, endedAt: d.endedAt,
@@ -840,11 +840,11 @@ export const talkHandlers: Record<string, (a: Args) => unknown> = {
     const path = pPath(side ?? pMain());
     const raw = path.slice(-40);
     const rawText = raw.map((n) => `${n.role === "user" ? "Elen" : "柚子"}：${n.content}`).join("\n\n");
-    const earlier = path.length > 40 ? "【更早聊过的，整理成了摘要（原文还在，要细节用 pomelo_recall 找）】\n\n### 模拟摘要\n聊了雅思目标和周末骑车。" : "";
+    const earlier = path.length > 40 ? "【更早聊过的】整理成了摘要，原文还在，要细节用 pomelo_recall 找\n\n### 模拟摘要\n聊了雅思目标和周末骑车。" : "";
     const last = [...path].reverse().find((n) => n.role === "assistant");
     const rec = (last && pTalk.recalls.get(last.id)?.list) ?? [];
-    const recText = rec.length ? `【想起的旧片段】\n\n${rec.map((r) => `### ${r.day} · ${r.topic}\n${r.text}`).join("\n\n")}` : "";
-    const floor = `# 底线\n${P_FLOOR.map((x) => `- ${x}`).join("\n")}`;
+    const recText = rec.length ? `【想起的旧片段】很久以前聊过的几段原话，和这句话可能有关，不在上面的对话里\n用得上就用，用不上就不提\n\n${rec.map((r) => `### ${r.day} · ${r.topic}\n${r.text}`).join("\n\n")}` : "";
+    const floor = `# 底线\n\n下面这些比人格优先\n${P_FLOOR.map((x) => `- ${x}`).join("\n")}`;
     const setup = side ? pSetupOf(side) : null;
     const system = setup ? [setup.tools.length ? floor : "", setup.persona ? (pTalk.persona ?? P_PERSONA) : "", (side?.prompt ?? "").trim()].filter(Boolean).join("\n\n") : `${floor}\n\n${pTalk.persona ?? P_PERSONA}`;
     // as Rust tidy.rs `whole`: 记忆本 (what 柚子 reads; none when not read) and 规矩和工具 (the instructions and the tools offered) after the system

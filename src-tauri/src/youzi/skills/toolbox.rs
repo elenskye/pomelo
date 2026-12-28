@@ -1,9 +1,9 @@
 //! The file toolboxes' files: what a question may change with the engine's write tools (drafts.rs) — Excel 工具箱
 //! (excel_*: .xlsx, .xlsm, .csv, .tsv), Word 工具箱 (word_*: .docx, .docm), PDF 工具箱 (pdf_*: .pdf), 文本工具箱 (txt_*:
-//! Markdown, plain text; once Pomelo's own `pomelo_text`, now the engine's). Only files the question has an
+//! Markdown, plain text; once Pomelo's own `pomelo_text`, now the engine's), PPT (ppt_*: .pptx, .pptm). Only files the question has an
 //! original of — its attachments added from disk (`artifacts.source_path`), the file an older question picked to
 //! change — and the 知识库's files (in place); never any other path.
-//! - The system message lists them per toolbox (`engine_note`), when that toolbox's write tools are offered.
+//! - The system message lists them per toolbox (`files_note`), when that toolbox's write tools are offered.
 //! - VAULT (janitor/rules.rs `sealed`) is never listed, even from a 知识库.
 //! - Nothing here writes a file (drafts.rs `land` does, at the reply's end). 定时任务 get the toolboxes too:
 //!   their changes land the same way, a held card waits in the conversation they wrote (chat.rs).
@@ -37,56 +37,46 @@ pub fn editable(youzi: &Connection, search: Option<&Connection>, sources: &[Sour
     files_that(youzi, search, sources, legacy, kb, &|p| fits_excel(p) || fits_word(p) || fits_ppt(p) || fits_pdf(p) || fits_text(p))
 }
 
-/// The ones of an engine's kinds (excel, word, pdf, txt).
+/// The ones of an engine's kinds (excel, word, ppt, pdf, txt).
 pub fn of_engine<'a>(files: &'a [Editable], engine: &'a str) -> impl Iterator<Item = &'a Editable> + 'a {
     files.iter().filter(move |f| fits_engine(engine, &f.path))
 }
 
-/// What a toolbox may change, for the system message (〔文件〕: the list; 〔工具〕: its tools that change a file, as this
-/// reply has them), when its write tools are offered.
-pub const EXCEL_NOTE: &str = "- 能改的 Excel（file 写这里的名字）：〔文件〕。〔工具〕这些改文件的工具直接改，这条回答结束时写进文件，用户能一键撤销；文件正在 Excel 里开着或在受保护的地方时，改动放进确认卡片等用户确认（工具结果会说）。";
+/// What a toolbox may change this time, for the system message (〔种类〕 its files' kind, 〔文件〕 the list, 〔新建〕 its tools
+/// that make a new one). How a change is written is said once (mod.rs `file_rules`).
+pub const CAN_CHANGE: &str = "- 能改的 〔种类〕，file 写这里的名字：〔文件〕";
 /// No file to change.
-pub const EXCEL_NONE: &str = "- 这个问题没有能改的 Excel 文件（只能用 〔新建〕 新建：存到桌面，用户在对话里明确说了存到哪个文件夹才填 folder）。";
-pub const WORD_NOTE: &str = "- 能改的 Word（file 写这里的名字）：〔文件〕。〔工具〕这些改文件的工具直接改，这条回答结束时写进文件，用户能一键撤销；文件正在 Word 里开着或在受保护的地方时，改动放进确认卡片等用户确认（工具结果会说）。";
-pub const WORD_NONE: &str = "- 这个问题没有能改的 Word 文件（只能用 〔新建〕 新建：存到桌面，用户在对话里明确说了存到哪个文件夹才填 folder）。";
-pub const PPT_NOTE: &str = "- 可改的 PPT，file 填这里的名字\n  - 〔文件〕\n- 〔工具〕在回答结束时写入，Elen 能一键撤销\n  - 文件开着或受保护时等 Elen 确认";
-pub const PPT_NONE: &str = "- 用 〔新建〕 新建的 PPT 默认存桌面\n  - 只有 Elen 明确指定文件夹才填 folder";
-pub const PDF_NOTE: &str = "- 能改的 PDF（file 写这里的名字）：〔文件〕。〔工具〕直接改，这条回答结束时写进文件，用户能一键撤销；文件在受保护的地方时，改动放进确认卡片等用户确认（工具结果会说）。";
-pub const PDF_NONE: &str = "- 这个问题没有能改的 PDF（〔新建〕 做出的新文件存到桌面，用户在对话里明确说了存到哪个文件夹才填 folder）。";
-pub const TEXT_NOTE: &str = "- 能改的文字文件（file 写这里的名字）：〔文件〕。〔工具〕直接改，这条回答结束时写进文件，用户能一键撤销；文件在受保护的地方时，改动放进确认卡片等用户确认（工具结果会说）。";
-/// The tools the list says to ask about every time (〔工具〕).
-pub const ASKS_NOTE: &str = "〔工具〕每次都先放进确认卡片，用户确认后才写；回答里不要说已经改好了。";
+pub const ONLY_NEW: &str = "- 没有能改的 〔种类〕，只能用 〔新建〕 出新文件";
 
-/// What a toolbox (`engine`: excel, word, pdf, txt) may change, when this reply offers its write tools: the files and
-/// the tools that change them, or (none) the tools that make a new file.
+/// What a toolbox (`engine`: excel, word, ppt, pdf, txt) may change, when this reply offers its write tools: the files, or
+/// (none) the tools that make a new one — not for Excel, Word and PPT with nothing to read, whose own part says so
+/// (mod.rs `excel_line`, `word_line`, `slides_lines`).
 pub fn engine_note(tools: &[Value], engine: &str, files: &[Editable]) -> String {
     let cat = enginekit::known();
-    let offered: Vec<&str> = tools.iter().filter_map(|t| t["function"]["name"].as_str()).filter(|n| cat.lands(n) && cat.engine_of(n) == Some(engine)).collect();
-    if offered.is_empty() {
-        return String::new();
-    }
-    let changes: Vec<&str> = offered.iter().copied().filter(|n| !cat.makes_new(n)).collect();
-    let makes: Vec<&str> = offered.iter().copied().filter(|n| cat.makes_new(n)).collect();
-    let (some, none) = match engine {
-        "ppt" => (PPT_NOTE, Some(PPT_NONE)),
-        "word" => (WORD_NOTE, Some(WORD_NONE)),
-        "excel" => (EXCEL_NOTE, Some(EXCEL_NONE)),
-        "pdf" => (PDF_NOTE, Some(PDF_NONE)),
-        _ => (TEXT_NOTE, None),
+    let names: Vec<&str> = tools.iter().filter_map(|t| t["function"]["name"].as_str()).collect();
+    let (makes, changes): (Vec<&str>, Vec<&str>) = names.iter().copied().filter(|n| cat.lands(n) && cat.engine_of(n) == Some(engine)).partition(|n| cat.makes_new(n));
+    let (kind, reads) = match engine {
+        "word" => ("Word", "word_read"),
+        "excel" => ("表格", "excel_read"),
+        "ppt" => ("PPT", "ppt_read"),
+        "pdf" => ("PDF", ""),
+        _ => ("文字文件", ""),
     };
     let mine: Vec<Editable> = of_engine(files, engine).cloned().collect();
-    if mine.is_empty() || changes.is_empty() {
-        return match none.filter(|_| !makes.is_empty()) {
-            Some(n) => n.replace("〔新建〕", &makes.join("、")),
-            None => String::new(),
-        };
+    if !mine.is_empty() && !changes.is_empty() {
+        return CAN_CHANGE.replace("〔种类〕", kind).replace("〔文件〕", &listed(&mine));
     }
-    let asks: Vec<&str> = changes.iter().copied().filter(|n| cat.always_asks(n)).collect();
-    let mut note = some.replace("〔文件〕", &listed(&mine)).replace("〔工具〕", &changes.join("、"));
-    if !asks.is_empty() {
-        note.push_str(&ASKS_NOTE.replace("〔工具〕", &asks.join("、")));
+    if makes.is_empty() || !(reads.is_empty() || names.contains(&reads)) {
+        return String::new();
     }
-    note
+    ONLY_NEW.replace("〔种类〕", kind).replace("〔新建〕", &makes.join("、"))
+}
+
+/// The question's files in the system message: what each toolbox may change, then `images` (files.rs `images_note`).
+pub fn files_note(tools: &[Value], files: &[Editable], images: &str) -> String {
+    let notes = ["txt", "word", "excel", "ppt", "pdf"].map(|e| engine_note(tools, e, files));
+    let lines: Vec<&str> = notes.iter().map(String::as_str).chain([images]).filter(|n| !n.is_empty()).collect();
+    if lines.is_empty() { String::new() } else { format!("【这次的文件】\n{}", lines.join("\n")) }
 }
 
 fn files_that(youzi: &Connection, search: Option<&Connection>, sources: &[Source], legacy: Option<&work::Target>, kb: Option<&Scope>, fits: &dyn Fn(&str) -> bool) -> Vec<Editable> {
@@ -147,8 +137,8 @@ mod tests {
         Source { kind: Kind::Attachment, artifact: a, ordinal: 0, name: name.into(), label: name.into(), content: String::new(), kb: None, earlier: false }
     }
 
-    /// Only files with an original, of the kinds the engines change; the system message's line names the tools this
-    /// reply has (a tool that asks every time said so), or the new-file ones when there's no file.
+    /// Only files with an original, of the kinds the engines change; the system message lists them, or names the tools
+    /// this reply has that make a new file when there's none.
     #[test]
     fn the_toolboxes_list_what_they_may_change() {
         let c = memory_db();
@@ -174,13 +164,16 @@ mod tests {
         assert_eq!(all.iter().map(|e| (e.name.as_str(), e.from.as_str())).collect::<Vec<_>>(), [("求职信.docx", "附件"), ("周报.md", "附件"), ("合同.pdf", "附件"), ("预算.xlsx", "附件"), ("汇报.pptx", "附件")]);
         assert!(fits_ppt("汇报.PPTM") && !fits_ppt("汇报.ppt") && !fits_ppt("汇报.key") && !fits_ppt("汇报.potx"));
         assert_eq!(of_engine(&all, "txt").map(|e| e.name.as_str()).collect::<Vec<_>>(), ["周报.md"]);
-        let tools: Vec<Value> = ["pdf_read", "pdf_edit", "pdf_redact", "pdf_split", "txt_edit", "word_create"].iter().map(|n| serde_json::json!({ "function": { "name": n } })).collect();
-        let pdf = engine_note(&tools, "pdf", &all);
-        assert!(pdf.contains("合同.pdf（附件）") && pdf.contains("pdf_edit、pdf_redact") && !pdf.contains("pdf_split") && pdf.contains("pdf_redact每次都先放进确认卡片"), "{pdf}");
+        let tools: Vec<Value> = ["pdf_read", "pdf_edit", "pdf_redact", "pdf_split", "txt_edit", "word_create", "word_read"].iter().map(|n| serde_json::json!({ "function": { "name": n } })).collect();
+        assert_eq!(engine_note(&tools, "pdf", &all), "- 能改的 PDF，file 写这里的名字：合同.pdf（附件）");
         assert!(engine_note(&tools, "txt", &all).contains("周报.md（附件）"));
-        assert_eq!(engine_note(&tools, "pdf", &[]), "- 这个问题没有能改的 PDF（pdf_split 做出的新文件存到桌面，用户在对话里明确说了存到哪个文件夹才填 folder）。");
-        assert!(engine_note(&tools, "word", &all).contains("只能用 word_create 新建"));
+        assert_eq!(engine_note(&tools, "pdf", &[]), "- 没有能改的 PDF，只能用 pdf_split 出新文件");
+        assert!(engine_note(&tools, "word", &all).contains("只能用 word_create 出新文件"));
+        // nothing to read either: its own part of 【技能】 says so
+        assert_eq!(engine_note(&tools[..6], "word", &all), "");
         assert_eq!(engine_note(&tools, "excel", &all), "");
         assert_eq!(engine_note(&tools[..1], "pdf", &all), "");
+        assert_eq!(files_note(&tools[..1], &all, ""), "");
+        assert_eq!(files_note(&tools[4..5], &all, "- 图"), "【这次的文件】\n- 能改的 文字文件，file 写这里的名字：周报.md（附件）\n- 图");
     }
 }

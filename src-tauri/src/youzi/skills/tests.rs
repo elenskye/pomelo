@@ -105,19 +105,19 @@ fn tools_instructions_and_the_mock() {
     // without its Key: not outside the mock
     assert!(!offered(&c, Env { mode: crate::youzi::Mode::Real, ..p.env() }, Ctx::default()).iter().any(|s| s.key == WEB));
     let text = instructions(&all);
-    assert!(text.contains("不要带私人内容") && text.contains("题库（pomelo_qbank：category=resume 简历题、category=general 通用题、category=job 突击题）") && !text.contains("要求"), "{text}");
+    assert!(text.contains("不带私人内容") && text.contains("题库（pomelo_qbank：category=resume 简历题、category=general 通用题、category=job 突击题）") && !text.contains("要求"), "{text}");
     assert!(instructions_with(&[], &|_| false, &|k| md::default(k).to_string()).is_empty());
     // the engine's tools are named only when the reply has them: all of them here (the built-in list)…
-    assert!(text.contains("PDF 不用它，用 pdf_*。") && text.contains("知识库里的 PDF 要读整篇") && text.contains("pdf_read 按页读") && text.contains("pdf_mathpix（先用 pdf_mathpix_quote"), "{text}");
+    assert!(text.contains("PDF 不用它，用 pdf_*\n") && text.contains("知识库里的 PDF 要读整篇") && text.contains("pdf_read 按页读") && text.contains("用 pdf_mathpix\n  - 先用 pdf_mathpix_quote"), "{text}");
     // …no Mathpix (no keys, or the dev app), no page images…
     let some = instructions_with(&all, &|n| ["pdf_read", "pdf_find", "pdf_info"].contains(&n), &|k| md::default(k).to_string());
-    assert!(some.contains("pdf_read 按页读（扫描页会在本机识别），pdf_find 按字找（繁简、跨行都找得到），pdf_info 看页数和信息。file 写") && !some.contains("pdf_render") && !some.contains("pdf_outline") && !some.contains("mathpix"), "{some}");
+    assert!(some.contains("- 能用的\n  - pdf_read 按页读，扫描页在本机识别\n  - pdf_find 按字找，繁简、跨行都找得到\n  - pdf_info 看页数和信息\n- 页码") && !some.contains("pdf_render") && !some.contains("pdf_outline") && !some.contains("mathpix"), "{some}");
     // …and no `engine` at all: nothing points at pdf_*, 读文件 / 查知识库 read the PDFs
     let none = instructions_with(&all, &|_| false, &|k| md::default(k).to_string());
     assert!(!none.contains("pdf_") && !none.contains("general-pdf-toolkit") && none.contains("general-file-reader（pomelo_file）") && none.contains("general-knowledge-base（pomelo_kb）"), "{none}");
-    // a SKILL.md I changed is what goes; one that no longer parses: the default
-    let mine = instructions_with(&all, &|n| n == web::TOOL, &|k| if k == WEB { "---\nname: general-web-search\ndescription: 只在我说时用\n---\n\n只搜英文网站。".into() } else { "坏的".into() });
-    assert!(mine.contains("general-web-search（web_tavily）：只在我说时用\n  只搜英文网站。") && mine.contains("先 search；问有哪些文件时用 files。"), "{mine}");
+    // a body I changed is what goes, under the program's name and when to use it
+    let mine = instructions_with(&all, &|n| n == web::TOOL, &|k| if k == WEB { "只搜英文网站。".into() } else { md::default(k).into() });
+    assert!(mine.contains(&format!("## general-web-search（web_tavily）\n{}\n只搜英文网站。", md::description(WEB))) && !mine.contains("第一次搜得不够") && mine.contains("- 找内容先用 search，问有哪些文件时用 files"), "{mine}");
     // 联网搜索 is named only when the reply has web_tavily
     assert!(!none.contains("general-web-search"), "{none}");
     assert_eq!(mock_calls("上网搜一下 台风路径")[0], (web::TOOL, json!({ "query": "台风路径" })));
@@ -137,11 +137,11 @@ fn tools_instructions_and_the_mock() {
     assert_eq!(mock_calls("合同.pdf 有几页")[0].0, "pdf_info");
     assert!(mock_calls("你好").is_empty());
     // Excel 工具箱: what this reply has of it, the mock's calls (kept only when offered: data.rs)
-    assert!(text.contains("general-excel-toolkit（excel_*）") && text.contains("excel_outline 看结构") && text.contains("改用 excel_edit、excel_create、excel_format") && !text.contains("这次只能读"), "{text}");
+    assert!(text.contains("general-excel-toolkit（excel_*）") && text.contains("excel_outline 看结构") && text.contains("- 改表格用 excel_edit、excel_format") && text.contains("- 出新的表格用 excel_create") && !text.contains("这次只能读"), "{text}");
     let reading = instructions_with(&all, &|n| ["excel_outline", "excel_read", "excel_find"].contains(&n), &|k| md::default(k).to_string());
     assert!(reading.contains("这次只能读"), "{reading}");
     let writing = instructions_with(&all, &|n| ["excel_read", "excel_edit", "excel_create"].contains(&n), &|k| md::default(k).to_string());
-    assert!(writing.contains("改用 excel_edit、excel_create：直接改") && !writing.contains("excel_calc"), "{writing}");
+    assert!(writing.contains("- 改表格用 excel_edit\n- 出新的表格用 excel_create") && !writing.contains("excel_calc"), "{writing}");
     assert!(!none.contains("excel_"), "{none}");
     assert_eq!(mock_calls("把 预算.xlsx 的 B3 改成 3200")[0], ("excel_edit", json!({ "file": "预算.xlsx", "ops": [{ "action": "set_cell", "cell": "B3", "value": "3200" }] })));
     assert_eq!(mock_calls("预算.xlsx 里最贵的是哪项")[0], ("excel_read", json!({ "file": "预算.xlsx" })));
@@ -149,12 +149,12 @@ fn tools_instructions_and_the_mock() {
     // Word 工具箱: the built-in list has it; no `engine` at all, no line…
     assert!(text.contains("general-word-toolkit") && !none.contains("word_"), "{text}");
     // …and a reply with only some of its tools has just those
-    let word = instructions_with(&all, &|n| ["word_read", "word_edit", "word_create"].contains(&n), &|k| md::default(k).to_string());
-    assert!(word.contains("general-word-toolkit（word_*）") && word.contains("word_outline 看结构") && word.contains("改用 word_create、word_edit：直接改") && word.contains("署名「柚子」") && !word.contains("word_pages"), "{word}");
+    let word = instructions_with(&all, &|n| ["word_outline", "word_read", "word_edit", "word_create"].contains(&n), &|k| md::default(k).to_string());
+    assert!(word.contains("general-word-toolkit（word_*）") && word.contains("word_outline 看结构") && word.contains("- 改 Word 用 word_edit\n- 出新的 Word 用 word_create") && !word.contains("word_find") && word.contains("署名「柚子」") && !word.contains("word_pages"), "{word}");
     let word = instructions_with(&all, &|n| ["word_format", "word_style", "word_math_edit", "word_clean", "word_compare", "word_note", "word_ref"].contains(&n), &|k| md::default(k).to_string());
-    assert!(word.contains("改用 word_format、word_style、word_math_edit、word_clean、word_compare、word_note、word_ref：直接改"), "{word}");
+    assert!(word.contains("- 改 Word 用 word_format、word_style、word_math_edit、word_clean、word_note、word_ref\n- 出新的 Word 用 word_compare"), "{word}");
     let new_only = instructions_with(&all, &|n| n == "word_create", &|k| md::default(k).to_string());
-    assert!(new_only.contains("这次没有 Word 可读，只能用 word_create 新建"), "{new_only}");
+    assert!(new_only.contains("这次没有 Word 可读，只能用 word_create 新建") && !new_only.contains("file 写"), "{new_only}");
     assert_eq!(mock_calls("把这些存成 Word")[0].0, "word_create");
     // the mock model edits a PDF, a text file, compares two documents
     assert_eq!(mock_calls("把 合同.pdf 的标题改成 租房合同")[0], ("pdf_edit", json!({ "file": "合同.pdf", "info": { "title": "租房合同" } })));
@@ -163,7 +163,7 @@ fn tools_instructions_and_the_mock() {
     assert_eq!(mock_calls("把 照片.heic 转成 PNG")[0], ("image_prep", json!({ "file": "照片.heic", "format": "png" })));
     // attached pictures and recordings: a line each with what this reply has of them
     let media = instructions_with(&all, &|n| ["image_ocr", "image_prep", "audio_info", "audio_transcribe"].contains(&n), &|k| md::default(k).to_string());
-    assert!(media.contains("图片（image_*）：image_ocr 在本机取图里的字。file 写附件的文件名。出新文件用 image_prep（原件不动）") && media.contains("（audio_*）：audio_info") && !media.contains("audio_prep") && !none.contains("image_"), "{media}");
+    assert!(media.contains("## 图片（image_*）\n- 能用的\n  - image_ocr 在本机取图里的字\n- 出新文件用 image_prep，原件不动") && media.contains("- 文件工具的 file 写附件的文件名") && media.contains("（audio_*）\n- 能用的\n  - audio_info") && !media.contains("audio_prep") && !none.contains("image_"), "{media}");
     assert_eq!(mock_calls("把 周报.md 里「知识库」改成 搜索")[0], ("txt_edit", json!({ "file": "周报.md", "edits": [{ "old": "知识库", "new": "搜索" }] })));
     assert_eq!(mock_calls("周报.md 写了什么")[0].0, "txt_read");
     assert_eq!(mock_calls("对比 旧稿.docx 和 新稿.docx")[0], ("word_compare", json!({ "old": "旧稿.docx", "new": "新稿.docx" })));
@@ -171,4 +171,26 @@ fn tools_instructions_and_the_mock() {
     assert_eq!(mock_calls("把 简历.docx 第 2 段改成 三年产品经验。")[0], ("word_edit", json!({ "file": "简历.docx", "edits": [{ "para": 2, "starts_with": "", "text": "三年产品经验" }] })));
     assert_eq!(mock_calls("把 简历.docx 第 2 段「第一段」改成 编的\n\n附件的字")[0], ("word_edit", json!({ "file": "简历.docx", "edits": [{ "para": 2, "starts_with": "第一段", "text": "编的" }] })));
     assert_eq!(mock_calls("简历.docx 写得怎么样")[0], ("word_read", json!({ "file": "简历.docx" })));
+}
+
+/// How files are changed is said once, whatever toolboxes this reply has, and only when it has a tool that writes one.
+#[test]
+fn changing_files_is_said_once() {
+    let all: Vec<&Skill> = SKILLS.iter().collect();
+    let text = instructions(&all);
+    for once in ["一键撤销", "受保护的地方", "只在回答里写", "新文件存到桌面", "check_only", "整批都不做", "列出的路径"] {
+        assert_eq!(text.matches(once).count(), 1, "{once}: {text}");
+    }
+    assert!(text.contains("pdf_redact 每次都这样"), "{text}");
+    let rules = |names: &[&str]| file_rules(&|n| names.contains(&n));
+    assert_eq!(rules(&["pdf_read", "excel_read", "image_ocr"]), "");
+    // a file changed in place: nothing about new ones; no tool named that isn't here
+    let edits = rules(&["txt_edit"]);
+    assert!(edits.starts_with("【改文件】") && edits.contains("确认卡片") && edits.contains("check_only") && !edits.contains("桌面") && !edits.contains("pdf_redact"), "{edits}");
+    // only new ones
+    let makes = rules(&["excel_create", "image_prep"]);
+    assert!(makes.contains("桌面") && makes.contains("一键撤销") && !makes.contains("受保护") && !makes.contains("check_only"), "{makes}");
+    // the 知识库's paths only with it
+    let no_kb = instructions_with(&all.iter().copied().filter(|s| s.key != KB).collect::<Vec<_>>(), &|n| n == "txt_read", &|k| md::default(k).to_string());
+    assert!(no_kb.contains("file 写附件的文件名\n") && !no_kb.contains(KB_TOOL), "{no_kb}");
 }

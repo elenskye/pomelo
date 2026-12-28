@@ -107,7 +107,7 @@ export type Skill = {
   side: boolean;
   enabled: boolean;
   ready: boolean;
-  /** Its SKILL.mds (the 手册 prompt `skill.<key>`) and their flows. */
+  /** Its parts: how to use each (the 手册 prompt `skill.<key>`) and their flows. */
   parts: { key: string; name: string; flow: SkillFlowNode[] }[];
   keys: SkillKey[];
   /** 书影检索: sends `contact` to Wikidata / Open Library. */

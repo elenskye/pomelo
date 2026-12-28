@@ -318,7 +318,12 @@ pub fn read_tool() -> Value {
 }
 
 /// The part of the system message about searching and citing.
-pub const INSTRUCTIONS: &str = "- 要找「关于某件事记过什么」「有没有提到过」这类分散在各处的内容，用 pomelo_search（按意思也能找到）；要看某条结果的全部内容，用 pomelo_read。\n- 回答里用到搜到的记录、或检索到的资料段落时，在那句话后面标出它的编号，比如 [2]；只标真的用到的，不要编编号。";
+/// (chat/lookups.rs drops the lines naming pomelo_search when it isn't offered.)
+pub const INSTRUCTIONS: &str = "## 搜索和出处
+- 找分散在各处的内容用 pomelo_search，按意思也能找到，比如「关于某件事记过什么」「有没有提到过」
+  - 要看 pomelo_search 某条结果的全部内容，用 pomelo_read
+- 回答里用到搜到的记录、检索到的资料段落时，在那句话后面标出它的编号，比如 [2]
+  - 只标真的用到的，编号照结果里的写";
 
 fn answer(label: String, state: &'static str, text: String) -> Answer {
     Answer { module: None, label, state, text, records: vec![] }
@@ -479,7 +484,7 @@ fn conversation_text(c: &Connection, kind: &str, id: i64) -> Result<String, Stri
     let mut parts = vec![];
     for row in rows {
         let (mid, role, content, day) = row.map_err(err)?;
-        let who = if role == "user" { "用户" } else { "你" };
+        let who = if role == "user" { "Elen" } else { "你" };
         parts.push(format!("{}{who}（{day}）：\n{content}", if mid == id { "▶ " } else { "" }));
     }
     let name = if kind == super::talk::MAIN { "主对话".to_string() } else { title };

@@ -13,7 +13,7 @@ import { type PQuery, type PCard } from "./youziDataMock";
 import { pTalk, pPromptMine, P_BRIEF_KEY, talkHandlers } from "./youziTalkMock";
 import { pkb, kbHandlers } from "./youziKbMock";
 import { assistantHandlers } from "./youziAssistantsMock";
-import { type PSession, type PNode, pHandbook, pSkillsOut, pMySkills, pParseSkill, P_SKILLS } from "./youziBookMock";
+import { type PSession, type PNode, pHandbook, pSkillsOut, pMySkills, pParseSkill, pSkillBody, P_SKILLS } from "./youziBookMock";
 import { memoHandlers } from "./youziMemoMock";
 
 export type Args = Record<string, unknown>;
@@ -269,8 +269,9 @@ export const youziHandlers: Record<string, (a: Args) => unknown> = {
     const key = a.key as string;
     const p = (pHandbook().prompts as { key: string; name: string; editable: boolean; default: string | null; slots: string[] }[]).find((x) => x.key === key);
     if (!p?.editable || p.default == null) throw "这段提示词不能改";
-    const t = a.text == null ? null : String(a.text).trim();
-    if (t === "") throw `「${p.name}」不能是空的`;
+    const typed = a.text == null ? null : String(a.text).trim();
+    if (typed === "") throw `「${p.name}」不能是空的`;
+    const t = typed != null && key.startsWith("skill.") ? pSkillBody(typed) || null : typed;
     const lost = t == null ? [] : p.slots.filter((x) => !t.includes(x));
     if (lost.length) throw `要留着 ${lost.join("、")}`;
     if (t == null || t === p.default.trim()) pPromptMine.delete(key);

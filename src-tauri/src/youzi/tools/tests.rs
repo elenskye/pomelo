@@ -551,9 +551,9 @@ fn old_names_are_today_s() {
     // a prompt part I changed before 2.1.4 goes with today's names; the 手册 shows what I wrote
     let c = crate::youzi::store::tests::memory_db();
     let key = crate::youzi::skills::md::key(skills::BOOKS);
-    let mine = "---\nname: general-book-lookup\ndescription: 查书时用\n---\n\n先调用 pomelo_find_book。";
+    let mine = "先调用 pomelo_find_book。";
     crate::youzi::prompts::save(&c, &key, Some(mine)).unwrap();
-    assert_eq!(crate::youzi::prompts::part(&c, &key), "---\nname: general-book-lookup\ndescription: 查书时用\n---\n\n先调用 pomelo_find_work（kind=book）。");
+    assert_eq!(crate::youzi::prompts::part(&c, &key), "先调用 pomelo_find_work（kind=book）。");
     assert_eq!(crate::youzi::prompts::changed(&c, &key).unwrap().as_deref(), Some(mine));
     // 我的技能: an old tick is today's tool (once), what I wrote reaches the model with today's names
     let one = mine::save(&c, None, "---\nname: write\ndescription: 记账\n---\n\n用 pomelo_add_entry。", &[act::ADD_ENTRY.into()]).unwrap();
@@ -591,7 +591,7 @@ fn own_rules_follow_what_is_on() {
     let only = own_rules(&[Group::Write]);
     assert!(only.starts_with("【缺了要问】") && only.contains("不要自己编") && !only.contains("加进知识库") && !only.contains("撤销"), "{only}");
     let timed = own_rules(&[Group::Schedule]);
-    assert!(timed.contains("定时任务。") && !timed.contains("打开柚儿园") && !timed.contains("芝麻开门"), "{timed}");
+    assert!(timed.starts_with("【自己做和缺了要问】你可以自己新建、修改、打开关掉、删掉定时任务\n") && timed.contains("Elen 能撤销") && timed.contains("- Elen 明确要删时才删定时任务") && !timed.contains("打开柚儿园") && !timed.contains("芝麻开门"), "{timed}");
 }
 
 /// Where nothing may be written (定时任务, Worker, DevJanitor, a 子对话 without 写记忆), the merged tools that write

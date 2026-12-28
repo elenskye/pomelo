@@ -14,7 +14,7 @@ fn six_groups_to_start() {
     let c = memory_db();
     assert_eq!(groups(&c).unwrap().iter().map(|g| g.name.as_str()).collect::<Vec<_>>(), ["关于我", "正在进行", "偏好和口味", "相处方式", "人和关系", "定下的事"]);
     assert!(list(&c).unwrap().is_empty());
-    assert!(section(&c).unwrap().ends_with("记忆本还是空的。"));
+    assert!(section(&c).unwrap().ends_with("记忆本还是空的"));
 }
 
 #[test]

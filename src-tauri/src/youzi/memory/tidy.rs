@@ -6,15 +6,25 @@ pub const TIDY_MARK: &str = "【整理记忆本】";
 
 /// Its key in the prompts' list (prompts.rs) and the part I may change; the program adds `TIDY_MARK` and the JSON it reads.
 pub const TIDY_KEY: &str = "tidy.memo";
-pub const TIDY_PART: &str = "你在整理柚子的记忆本：关于用户的、一条一件事的笔记，分常驻（每次都带上）和档案（说到相关的事才找回来）。常驻太多会挤，过时的会误导。
-要做的：
-- 说的是同一件事、或能并成一件事的几条：合并成一条（merge）。
-- 啰嗦、写了主语、写了「最近」「下周」这类会过时的说法的：改写（edit）。
-- 事情已经结束（日期已过的安排、做完的事、换掉的说法）、或标了「60 天没用到」的常驻：挪到档案（archive）。
-- 档案里又变得常用的：挪回常驻（pin），一般不用。
-- 不删任何一条；拿不准的别动。
-规矩：一条一件事，80 字以内，不写主语，写具体的数和日期；组只能用列出来的。";
-pub(super) const TIDY_FORMAT: &str = "只输出一个 JSON，不要别的字：{\"ops\": [{\"op\": \"merge\", \"ids\": [3, 8], \"content\": \"合并后的一条\"}, {\"op\": \"edit\", \"id\": 5, \"content\": \"改写后\"}, {\"op\": \"archive\", \"id\": 9}, {\"op\": \"pin\", \"id\": 12}]}。没什么要整理的就输出 {\"ops\": []}。";
+pub const TIDY_PART: &str = "你在整理柚子的记忆本，里面是关于 Elen 的笔记，一条一件事
+- 常驻的每次都带上，档案里的说到有关的事才找回来
+- 常驻太多会挤，过时的会误导
+
+## 要做的
+- 说的是同一件事、能并成一件事的几条，用 merge 合并成一条
+- 啰嗦的、写了主语的，用 edit 改写
+  - 写了「最近」「下周」这类会过时的说法，也要改写
+- 该退下来的常驻，用 archive 挪到档案
+  - 事情已经结束：日期已过的安排、做完的事、换掉的说法
+  - 标了「60 天没用到」
+- 档案里又变得常用的，用 pin 挪回常驻，一般不用
+
+## 规矩
+- 不删任何一条，拿不准的不动
+- 一条一件事，80 字以内，不写主语，写具体的数和日期
+- 组只能用列出来的";
+pub(super) const TIDY_FORMAT: &str = "只输出一个 JSON，没有别的字：{\"ops\": [{\"op\": \"merge\", \"ids\": [3, 8], \"content\": \"合并后的一条\"}, {\"op\": \"edit\", \"id\": 5, \"content\": \"改写后\"}, {\"op\": \"archive\", \"id\": 9}, {\"op\": \"pin\", \"id\": 12}]}
+没什么要整理的就输出 {\"ops\": []}";
 
 /// The 整理's instructions: `part` (mine or `TIDY_PART`) and the JSON it answers in.
 pub fn tidy_prompt(part: &str) -> String {

@@ -909,7 +909,7 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
         return None;
     }
     let names: Vec<&str> = tools.iter().filter_map(|t| t["function"]["name"].as_str()).collect();
-    let skilled = [skills::instructions_in(youzi, &skills_now, &names), mine::instructions(&used)].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
+    let skilled = [skills::instructions_in(youzi, &skills_now, &names), mine::instructions(&used), skills::file_rules(&|n| names.contains(&n))].into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n\n");
     let verify = scene != Scene::Janitor && skills::verifies(&skills_now);
     let reads_files = names.contains(&skills::files::TOOL);
     let mut deferred = vec![];
@@ -980,10 +980,17 @@ pub fn mine_in_use(youzi: &Connection, scene: Scene, s: &Situation) -> Vec<mine:
 }
 
 /// The 底线 of the 自己做 tools and of asking for what is missing (a conversation).
-pub const OWN_RULES: &str = "【自己做和缺了要问】你可以自己新建、修改、打开关掉、删掉定时任务，在窗口里打开柚儿园的某一页或某条记录，也可以提议把文件夹或网页加进知识库（放进确认卡片）。\n\
-- 这些工具和记数据的工具要的信息（几点、多久一次、提示词、哪个库、金额……），我没说的、你拿不准的，不要自己编：先问我（有「问我」就用它，填空题适合问几点、叫什么；没有就在回复里直接问），我答了再调用。工具回「缺：…」时也照此办。\n\
-- 定时任务和打开页面做了就算数：回复下面会冒一行，我能撤销，回答里简单说一句做了什么就行。往知识库加只是放进卡片，等我确认。\n\
-- 我明确要删时才删定时任务；芝麻开门打不开。";
+pub const OWN_RULES: &str = "【自己做和缺了要问】你可以自己新建、修改、打开关掉、删掉定时任务，在窗口里打开柚儿园的某一页或某条记录，也可以提议把文件夹或网页加进知识库
+- 这些工具和记数据的工具缺了信息时，先问 Elen，不要自己编
+  - 指几点、多久一次、提示词、哪个库、金额这些，Elen 没说、你拿不准的都算
+  - 有「问我」就用它，填空题适合问几点、叫什么
+  - 没有就在回复里直接问，Elen 答了再调用
+  - 工具回「缺：…」时也这样做
+- 定时任务和打开页面做了就算数，回复下面会冒一行，Elen 能撤销
+  - 回答里简单说一句做了什么
+- 往知识库加只是放进确认卡片，等 Elen 确认
+- Elen 明确要删时才删定时任务
+- 芝麻开门打不开";
 
 /// `OWN_RULES` for the ones this reply has.
 fn own_rules(has: &[Group]) -> String {
@@ -992,20 +999,23 @@ fn own_rules(has: &[Group]) -> String {
         return OWN_RULES.into();
     }
     let own: Vec<&str> = [(schedule, "新建、修改、打开关掉、删掉定时任务"), (open, "在窗口里打开柚儿园的某一页或某条记录")].into_iter().filter(|x| x.0).map(|x| x.1).collect();
-    let can: Vec<String> = [(!own.is_empty()).then(|| format!("可以自己{}", own.join("，"))), kb.then(|| "可以提议把文件夹或网页加进知识库（放进确认卡片）".into())].into_iter().flatten().collect();
-    let mut lines = vec![if can.is_empty() { "【缺了要问】".to_string() } else { format!("【自己做和缺了要问】你{}。", can.join("，也")) }];
-    lines.push(OWN_RULES.lines().nth(1).unwrap_or_default().into());
+    let can: Vec<String> = [(!own.is_empty()).then(|| format!("可以自己{}", own.join("，"))), kb.then(|| "可以提议把文件夹或网页加进知识库".into())].into_iter().flatten().collect();
+    // a line of OWN_RULES and what's under it
+    let rule = |start: &str| OWN_RULES.lines().skip_while(|l| !l.starts_with(start)).enumerate().take_while(|(i, l)| *i == 0 || l.starts_with("  ")).map(|(_, l)| l.to_string()).collect::<Vec<_>>();
+    let mut lines = vec![if can.is_empty() { "【缺了要问】".to_string() } else { format!("【自己做和缺了要问】你{}", can.join("，也")) }];
+    lines.extend(rule("- 这些工具"));
     if !own.is_empty() {
-        lines.push("- 自己做的做了就算数：回复下面会冒一行，我能撤销，回答里简单说一句做了什么就行。".into());
+        lines.push("- 自己做的做了就算数，回复下面会冒一行，Elen 能撤销".into());
+        lines.push("  - 回答里简单说一句做了什么".into());
     }
     if kb {
-        lines.push("- 往知识库加只是放进卡片，等我确认。".into());
+        lines.extend(rule("- 往知识库加"));
     }
     if schedule {
-        lines.push("- 我明确要删时才删定时任务。".into());
+        lines.extend(rule("- Elen 明确要删时"));
     }
     if open {
-        lines.push("- 芝麻开门打不开。".into());
+        lines.extend(rule("- 芝麻开门"));
     }
     lines.join("\n")
 }

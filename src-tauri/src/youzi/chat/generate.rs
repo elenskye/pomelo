@@ -367,12 +367,8 @@ pub(super) async fn generate(app: AppHandle, shared: Arc<Shared>, route: Route, 
         let images = if route.model.starts_with("cloud:") && l.reads_files { st.youzi.with_db(|c| Ok(skills::files::images_note(c, &dir, &materials))).unwrap_or_default() } else { String::new() };
         let attach_notes = |l: &mut Lookup, images: &str| {
             let all = [l.tools.clone(), l.deferred.clone()].concat();
-            let notes = ["txt", "word", "ppt", "excel", "pdf"].map(|e| skills::toolbox::engine_note(&all, e, &editable));
-            for files in notes.into_iter().chain([images.to_string()]) {
-                if !files.is_empty() {
-                    l.skilled = format!("{}\n{files}", l.skilled);
-                }
-            }
+            let files = skills::toolbox::files_note(&all, &editable, images);
+            l.skilled = [l.skilled.as_str(), files.as_str()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
         };
         attach_notes(l, &images);
         request.data = l.instructions();

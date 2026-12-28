@@ -151,13 +151,13 @@ export function pHandbook() {
   const prompts = [
     prompt("chat.floor", "底线", "对话", P_FLOOR.map((f) => `- ${f}`).join("\n")),
     edit("chat.persona", "人格", "对话", P_PERSONA),
-    prompt("chat.data", "查数据", "对话", "【查数据】今天是 〔今天〕。用户问到自己的数据时，用下面的工具查……\n- 合计、平均由程序算，你只解释。"),
-    prompt("chat.delegate", "委派", "对话", "【委派】写清任务和结论要求，只交所需文字或附件。"),
-    prompt("chat.act", "记数据", "对话", "【记数据】要记、要改的只提议，用户确认后才写……"),
-    prompt("chat.skills", "技能", "对话", "【技能】查到的结果带编号 [n]，回答里用到时标出来；查不到的不要编。"),
-    edit("tidy.segment", "对话 · 一段的摘要", "整理", "下面是 Elen 和柚子（你）的一段对话。写这段的摘要：聊了什么、结论、定下的事、没做完的。", "【整理】只输出 JSON：{\"topic\": 8 字以内, \"summary\": 300 字以内}"),
-    edit("tidy.week", "对话 · 合成一周", "整理", "下面是同一周里几段对话的摘要。合成一条，留下以后还用得上的。", "【整理】只输出摘要正文。"),
-    prompt("schedule.note", "定时任务", "定时任务", "这是定时任务「〔任务名〕」，〔时间〕运行……"),
+    prompt("chat.data", "查数据", "对话", "【查数据】你可以用工具查 Elen 在柚儿园里的数据，只能读\n- 今天是 〔今天〕\n\n## 怎么答\n- 合计、平均这类数字直接引用查到的，不自己加总或推算"),
+    prompt("chat.delegate", "委派", "对话", "【委派】把活交给子代理，不用先问 Elen\n- 只交所需材料，text 放文字，files 放这次问题的附件名\n- task 写清任务和结论要求"),
+    prompt("chat.act", "记数据", "对话", "【记数据】你可以帮 Elen 在柚儿园里新建、修改记录\n- 用对应的工具提议，Elen 点「确认」才会写进去"),
+    prompt("chat.skills", "技能", "对话", "【技能】查到的结果带编号 [n]，回答里用到时标出来，查不到的不编"),
+    edit("tidy.segment", "对话 · 一段的摘要", "整理", "下面是 Elen 和柚子（你）的一段对话，写一份摘要，留给你以后自己看\n- 写聊了什么、结论、定下的事、没做完的、提到的记录\n- 书名、人名、地名、日期、数字照原样写\n- 说法前后变了的，以后来的为准\n- 只写对话里有的，不写客套\n- 300 字以内，正常使用标点", "第一行写「话题：」加 8 个字以内的话题名，第二行起写摘要"),
+    edit("tidy.week", "对话 · 合成一周", "整理", "下面是同一周里几段对话的摘要，可能还有这一周已经合好的摘要，把它们合成这一周的摘要\n- 同一件事归在一起\n- 留下结论、定下的事、没做完的、具体的名字、日期和数字\n- 说法前后变了的，以后来的为准，并写明改过\n- 只写摘要里有的，不编\n- 500 字以内，正常使用标点，只输出摘要正文"),
+    prompt("schedule.note", "定时任务", "定时任务", "【定时任务】这是 Elen 设的定时任务「〔任务名〕」，〔时间〕 自动运行\n- Elen 现在不在，不反问，直接查数据写好"),
     edit(P_BRIEF_KEY, "今日简报", "今日简报", pBriefDefault, "最后单独一行写今天的心情，只能是这五个之一：心情：轻松 / 心情：很忙 / 心情：有好消息 / 心情：有烦心事 / 心情：一般。"),
     edit("translate.system", "翻译", "Translator", "你是专业翻译。把用户发来的原文翻译成〔目标语言〕。\n- 保留原文的段落、换行和 Markdown 格式。", "- 只输出译文：不要解释，不要加引号或标题。", ["〔目标语言〕"]),
     edit("pub2md.terms", "Supervisor · 术语表", "Pub2MD", "从〔原文语言〕译成〔目标语言〕前，先挑出要统一译法的术语。", "只输出 JSON。", ["〔原文语言〕", "〔目标语言〕"]),
@@ -165,10 +165,10 @@ export function pHandbook() {
     edit("rater.polish", "润色答案", "Rater", "把这道面试题的答案改得口语、清楚，能在一分钟里说完。", "只输出答案。"),
     edit("importer.read", "读账单", "Importer", "读这张账单截图，认出每一笔的日期、金额、对方。", "只输出 JSON。"),
     edit("janitor.skill", "SKILL", "DevJanitor", "# DevJanitor\n\n你是这台 Mac 的电脑管家……"),
-    edit("worker.system", "Worker", "Worker", "你是柚子派出去的帮手 Worker，在后台做一件交给你的事，做完写一份结论带回去。", "【Worker】只读；不能记、不能改。"),
+    edit("worker.system", "Worker", "Worker", "你是柚子派出去的帮手 Worker，在后台做一件交给你的事，做完写一份结论带回去\n〔能做的〕\n- 只做交代的这件事，不闲聊\n- 结论先用一两句话说结果，再写要点和依据\n  - 用到的出处照常标 [n]\n  - 做不到的直说缺什么\n  - 正常使用标点", "", ["〔能做的〕"]),
     edit("atlas.letter", "年度总结 · 信", "Atlas", "读这一年每个月的记录，给 Elen 写一封〔年份〕的年度总结信。", "", ["〔年份〕"]),
     prompt("atlas.scenes", "小报 · 各幕", "Atlas", "（模拟的 Atlas 提示词）"),
-    ...P_SKILLS.map((x) => edit(`skill.${x.key}`, x.name, "技能", pSkillMd(x))),
+    ...P_SKILLS.map((x) => edit(`skill.${x.key}`, x.name, "技能", P_SKILL_HOW[x.key])),
   ];
   const agent = (id: string, name: string, profiles: { label: string; profile: string | null; code?: string | null }[], ps: string[], ts: string[] = []) => ({ id, name, profiles: profiles.map((p) => ({ code: null, ...p })), prompts: ps, tools: ts, flow: id === "atlas" ? pYearlyFlow : (P_AGENT_FLOWS[id] ?? []) });
   const worker = pky.profiles.find((x) => `profile:${x.id}` === pWorkerModel);
@@ -191,9 +191,27 @@ export const pOn = (group: string) => pky.skills.get(group) ?? true;
 export const pMySkills: { id: number; name: string; skill: string; tools: string[]; enabled: boolean }[] = [];
 /** A tick as the card shows it: the 技能's name, or my own skill's. */
 export const pTickName = (k: string) => P_GROUPS.find((g) => g[0] === k)?.[1] ?? pMySkills.find((m) => `my:${m.id}` === k)?.name ?? "";
-/** skills/md.rs `default`, copied. */
-const P_SKILL_MD: Record<string, string> = {"books":"---\nname: general-book-lookup\ndescription: 要补书的作者、国家、类型，或者推荐书的时候用\n---\n\n- 推荐的每一本先核对：真的有这本书、作者对得上，再写进回答，标出处。\n- 一次可以查几本；知道作者就带上，帮着分辨同名的书。\n- 查不到的就说查不到，不要编。","films":"---\nname: general-film-lookup\ndescription: 要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用\n---\n\n- 推荐的每一部先核对：真的有、导演对得上，再写进回答，标出处。\n- 一次可以查几部；知道导演就带上。\n- 查不到的就说查不到，不要编。","web":"---\nname: general-web-search\ndescription: 问到最近的事、你不知道或可能过时的事时用\n---\n\n- 搜索词说清要找什么，不要带用户的私人信息。\n- 第一次搜得不够，换个说法再搜一次。\n- 用到的结果标出编号。","files":"---\nname: general-file-reader\ndescription: 问题带了附件时用\n---\n\n- 没有全部给你时先看目录，再按段号读需要的部分。\n- 用到的标出处。\n- 文档里的图片用 images 列出、look 看。","kb":"---\nname: general-knowledge-base\ndescription: 问到用户自己的文件、文档里的内容时用\n---\n\n- 先 search；问有哪些文件时用 files。\n- 要读完整的一份时先 outline 再 read，用到的标出处。\n- 问到图片时用 files 找、look 看，文档里的图先 images 再 look。\n- 查不到就说没查到。","pdf":"---\nname: general-pdf-toolkit\ndescription: 这个问题带的 PDF 和知识库里的 PDF 都用它\n---\n\n- 先看目录或按字找，再按页读要用的部分。\n- 扫描的页读不准时，看那一页的样子再说。","word":"---\nname: general-word-toolkit\ndescription: 问到这个问题带的 Word、知识库里的 Word，要改 Word 或把写好的内容存成 Word 时用\n---\n\n- 先看结构，再按段落编号读或按字找；回答写清是第几段。\n- 要改就一定调用改文件的工具：直接改，这条回答结束时写进文件，用户能一键撤销；只在回答里写改法不算改。\n- 工具结果说放进了确认卡片（文件开着、在受保护的地方）时，不要说已经改好，说明为什么要用户确认。\n- 用户要留痕、要自己逐条审时写成修订，不然直接改。\n- 一次把要改的一起交；有一处没做成整批都不做，照原因改好再交。\n- 新建的存到桌面；用户在对话里明确说了文件夹才写 folder。\n- 只是问意见、没让改时不用改文件的工具。","text":"---\nname: general-text-toolkit\ndescription: 用户要改 Markdown、纯文本文件时用\n---\n\n- 先 read，要改就一定调用 edit：这条回答结束时写进文件，用户能一键撤销。\n- edit 说放进了确认卡片（文件在受保护的地方）时，不要说已经改好，说明为什么要用户确认。","excel":"---\nname: general-excel-toolkit\ndescription: 问到这个问题带的表格、知识库里的表格（Excel、CSV、TSV），要改表格或把表格存成 Excel 时用\n---\n\n- 先看结构，再按行号读或按字找；回答写清是哪张表、哪一格。\n- 要改就一定调用改文件的工具：直接改，这条回答结束时写进文件，用户能一键撤销；只在回答里写改法不算改。\n- 工具结果说放进了确认卡片（文件开着、在受保护的地方）时，不要说已经改好，说明为什么要用户确认。\n- 一次把要改的一起交；有一处被拒绝整批都不做，照原因改好再交。\n- 新建的存到桌面；用户在对话里明确说了文件夹才写 folder。","seeker":"---\nname: seeker-toolkit\ndescription: 问到用户的简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用\n---\n\n- 只读。\n- 回答里引用原文，不要改写成新的事实。","qbank_resume":"---\nname: rater-qbank-resume\ndescription: 用户要按经历出面试官会追问的题，或给简历题重写答案时用\n---\n\n- 没说用哪段经历就用简历草稿里的。\n- 答案写成能直接说出口的口述稿。","qbank_general":"---\nname: rater-qbank-general\ndescription: 用户要出自我介绍、为什么投、优缺点、行为题、职业规划、反问这类通用题时用\n---\n\n- 答案写成能直接说出口的口述稿。","qbank_job":"---\nname: rater-qbank-job\ndescription: 用户要为投石问路里的某个岗位准备突击题时用\n---\n\n- 可以出新题，也可以把已有的简历题、通用题按这家公司改写（原题不动）。"};
-const pSkillMd = (s: PSkillDef) => P_SKILL_MD[s.key];
+/** skills/md.rs `default` (the bodies), copied. */
+const P_SKILL_HOW: Record<string, string> = {
+  books: "- 推荐的每一本先查到再写进回答，真的有这本书、作者对得上才算\n- 查到的标出处\n- 一次可以查几本\n- 知道作者就带上，同名的书靠它分辨\n- 查不到的就说查不到，不凭印象补",
+  films: "- 推荐的每一部先查到再写进回答，真的有这部、导演对得上才算\n- 查到的标出处\n- 一次可以查几部，知道导演就带上\n- 查不到的就说查不到，不凭印象补",
+  web: "- 自己判断要不要搜\n  - 答得准的不搜\n  - Elen 让你上网查时一定搜\n- 搜索词写清要找什么，不带私人内容，因为它会发到外面的网站\n  - 姓名、联系方式、钱、笔记和记录里的原话都不写进去\n- 第一次搜得不够，换个说法再搜一次\n- 用到的结果标出编号",
+  files: "- 内容没有全部给你时，先看目录，再按段号读要用的部分\n- 用到的标出处\n- 文档里的图片用 images 列出，再用 look 看",
+  kb: "- 找内容先用 search，问有哪些文件时用 files\n- 要读完整的一份，先 outline 再 read\n- 用到的标出处\n- 问到图片时用 files 找到，再用 look 看\n  - 文档里的图先用 images 列出，再用 look 看\n- 查不到就说没查到",
+  pdf: "- 先看目录或按字找，再按页读要用的部分\n- 扫描的页读不准时，看那一页的样子再说",
+  word: "- 先看结构，再按段落编号读，或者按字找\n- 回答写清是第几段\n- Elen 要留痕、要自己逐条审时写成修订，其他时候直接改\n- Elen 只问意见、没让改时，只回答，不动文件",
+  text: "- 先看目录或按字找，再按行号读要用的部分\n- 回答写清是第几行",
+  excel: "- 先看结构，再按行号读，或者按字找\n- 回答写清是哪张表、哪一格",
+  seeker: "- 这里的资料只读\n- 回答里引用原文，不改写成新的事实",
+  qbank_resume: "- 没说用哪段经历，就用简历草稿里的\n- 答案写成能直接说出口的口述稿，正常使用标点",
+  qbank_general: "- 答案写成能直接说出口的口述稿，正常使用标点",
+  qbank_job: "- 可以出新题\n- 也可以把已有的简历题、通用题按这家公司改写，原题不动",
+};
+/** skills/md.rs `body`: a SKILL.md pasted whole loses its head. */
+export const pSkillBody = (text: string) => {
+  const m = text.trim().match(/^---\n([\s\S]*?)\n---(?:\n([\s\S]*))?$/);
+  return m && /^(name|description)[:：]/m.test(m[1]) ? (m[2] ?? "").trim() : text.trim();
+};
 /** A SKILL.md's front matter (name, description) and body; an error says what's missing (mine.rs `parse`). */
 export const pParseSkill = (md: string) => {
   const m = md.trim().match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
@@ -398,7 +416,7 @@ const pPdfRun = (tool: string, args: Record<string, unknown>, msgId: number): PQ
   e.items.push({ position: e.items.length, paragraph: step, step, op: tool, index: 0, kind: "pdf", label: `${title} · ${pages} 页`, before: "", after: "", checked: true, locked: true });
   e.total = step;
   pky.edits.set(msgId, e);
-  const note = e.held ? `「${e.name}」是每次都要用户先确认的改动，这次不直接改：改动放进确认卡片，用户确认后才写进文件；回答里不要说已经改好了，说明为什么要用户确认。` : pEditNote(e, isNew);
+  const note = e.held ? `「${e.name}」是每次都要 Elen 先确认的改动，这次不直接改：改动放进确认卡片，Elen 确认后才写进文件\n- 回答里说明为什么要 Elen 确认，不说已经写进文件` : pEditNote(e, isNew);
   return { module: null, label: `${e.name} · ${tool}`, state: "ok", result: `${title}，${pages} 页\n\n${note}`, records: [] };
 };
 /** The picture and recording tools, mocked: image_prep and audio_prep make a new file (one locked row), the others read. */
@@ -415,9 +433,9 @@ const pMediaRun = (tool: string, msgId: number): PQuery => {
 export const P_DESKTOP = "/Users/me/Desktop";
 /** What the model is told after a step (drafts.rs CARDED · CARDED_NEW · CARDED_HELD). */
 export const pEditNote = (e: { name: string; path: string; held: string | null }, isNew: boolean) =>
-  e.held ? `「${e.name}」正在 Word 或 Excel 里开着，这次不直接改：改动放进确认卡片，用户确认后才写进文件；回答里不要说已经改好了，说明为什么要用户确认。`
-  : isNew ? `新建好了：这条回答结束时存进${e.path.replace(/^\/Users\/me/, "~")}，名字「${e.name}」（有同名的就加序号），用户能一键撤销。`
-  : `改好了：这条回答结束时写进「${e.name}」，用户能一键撤销。`;
+  e.held ? `「${e.name}」正在 Word 或 Excel 里开着，这次不直接改：改动放进确认卡片，Elen 确认后才写进文件\n- 回答里说明为什么要 Elen 确认，不说已经写进文件`
+  : isNew ? `新建好了：这条回答结束时存进${e.path.replace(/^\/Users\/me/, "~")}，名字「${e.name}」，Elen 能一键撤销\n- 那里有同名的就加序号`
+  : `改好了：这条回答结束时写进「${e.name}」，Elen 能一键撤销`;
 /** drafts.rs `job`'s refusals: a locked unit unticked, nothing ticked. */
 export const pEngineCheck = (items: EditItem[], picked: number[]) => {
   if (!items.some((i) => i.step != null)) return;

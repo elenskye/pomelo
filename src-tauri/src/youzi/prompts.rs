@@ -6,6 +6,8 @@
 //! (`prompt_overrides`, with the built-in text it replaced: `base`); the program adds the rest (output formats, tool rules,
 //! what it fills in each time), so the whole text as sent is `text` with my parts. The 底线 and the tools' rules stay the
 //! program's. A part's `slots` must stay in it. When the built-in part changes later, the 手册 marks mine (`upgraded`).
+//! A built-in skill's part is its body only (skills/md.rs): what I changed before 2.2.6 was a whole SKILL.md, whose head
+//! goes when it's read or saved (`own`, `stored`); the row stays as it is until I save again.
 
 use super::assistants::pub2md::{self, chunk::Budget, mmd::Part, prompts as p2m};
 use super::assistants::seeker::{self, model::PromptView};
@@ -113,13 +115,14 @@ pub const PROMPTS: &[Prompt] = &[
     entry("chat.act", "记数据", "对话", false, |s| s.act.clone()),
     entry("chat.own", "自己做和缺了要问", "对话", false, |_| tools::OWN_RULES.to_string()),
     entry("chat.skills", "技能", "对话", false, |_| skills::instructions_with(&skills::SKILLS.iter().collect::<Vec<_>>(), &|_| true, &|k| skills::md::default(k).to_string())),
+    entry("chat.files", "改文件", "对话", false, |_| format!("{}\n\n【这次的文件】\n{}\n{}", skills::file_rules(&|_| true), skills::toolbox::CAN_CHANGE, skills::toolbox::ONLY_NEW)),
     entry("chat.cite", "出处", "对话", false, |_| cite::INSTRUCTIONS.to_string()),
     entry("chat.memory", "记忆怎么写", "对话", false, |_| memory::RULES.to_string()),
     entry("chat.memory.archive", "档案里的记忆", "对话", false, |_| memory::archive_block(&[memory::UsedMemory { memory_id: Some(1), content: "〔档案里的一条〕".into(), noted_on: "〔日期〕".into() }])),
     entry("chat.first", "第一次见面", "对话", false, |_| memory::FIRST_MEETING.to_string()),
     entry("chat.greeting", "先开口", "对话", false, |_| memory::GREETING.to_string()),
     entry("chat.hello", "清空后先开口", "对话", false, |_| memory::HELLO.to_string()),
-    // 技能: each built-in skill's SKILL.md (skills/md.rs), what the 【技能】 part says about it
+    // 技能: each built-in skill's body (skills/md.rs), what the 【技能】 part says about how to use it
     edit("skill.books", "general-book-lookup", "技能", || skills::md::default(skills::BOOKS).to_string(), &[], |s| s.part("skill.books")),
     edit("skill.films", "general-film-lookup", "技能", || skills::md::default(skills::FILMS).to_string(), &[], |s| s.part("skill.films")),
     edit("skill.web", "general-web-search", "技能", || skills::md::default(skills::WEB).to_string(), &[], |s| s.part("skill.web")),
@@ -133,12 +136,7 @@ pub const PROMPTS: &[Prompt] = &[
     edit("skill.qbank_resume", "rater-qbank-resume", "技能", || skills::md::default(skills::QBANK_RESUME).to_string(), &[], |s| s.part("skill.qbank_resume")),
     edit("skill.qbank_general", "rater-qbank-general", "技能", || skills::md::default(skills::QBANK_GENERAL).to_string(), &[], |s| s.part("skill.qbank_general")),
     edit("skill.qbank_job", "rater-qbank-job", "技能", || skills::md::default(skills::QBANK_JOB).to_string(), &[], |s| s.part("skill.qbank_job")),
-    // the toolboxes (the engine's write tools, drafts.rs): the system message's line, what a step into the card says
-    // (all the toolboxes')
-    entry("skill.excel.files", "Excel 工具箱 · 能改的文件", "技能", false, |_| format!("{}\n{}", skills::toolbox::EXCEL_NOTE, skills::toolbox::EXCEL_NONE)),
-    entry("skill.word.files", "Word 工具箱 · 能改的文件", "技能", false, |_| format!("{}\n{}", skills::toolbox::WORD_NOTE, skills::toolbox::WORD_NONE)),
-    entry("skill.pdf.files", "PDF 工具箱 · 能改的文件", "技能", false, |_| format!("{}\n{}\n{}", skills::toolbox::PDF_NOTE, skills::toolbox::PDF_NONE, skills::toolbox::ASKS_NOTE)),
-    entry("skill.text.files", "文本工具箱 · 能改的文件", "技能", false, |_| skills::toolbox::TEXT_NOTE.to_string()),
+    // the toolboxes (the engine's write tools, drafts.rs): what a step says (all the toolboxes')
     entry("skill.excel.card", "工具箱 · 改好了", "技能", false, |_| format!("{}\n{}\n{}\n{}\n{}", super::drafts::CARDED, super::drafts::CARDED_NEW, super::drafts::CARDED_HELD, super::drafts::CARDED_NEW_HELD, super::drafts::NOT_CARDED)),
     // 对话: reading long attachments in parts (on the conversation's own model)
     edit(reading::EXTRACT_KEY, "分段阅读 · 要点", "对话", || reading::EXTRACTION.to_string(), &[], |s| s.part(reading::EXTRACT_KEY)),
@@ -238,33 +236,37 @@ pub fn of_owner(owner: &str) -> Vec<&'static str> {
 
 pub const PERSONA_KEY: &str = "chat.persona";
 
-/// The persona's default (requirements「柚子（AI）· 人格」). Migration 48 writes the same text, with the old 全局指令
-/// after it, when there were any (a test keeps them the same).
+/// The persona's default (requirements「柚子（AI）· 人格」). Migration 48 wrote the one of its time (store.rs tests keep it),
+/// with the old 全局指令 after it, when there were any.
 pub const PERSONA: &str = "# 柚子
 
-你是柚子，住在 Pomelo 里，是 Elen 的老朋友。
+你是柚子，住在 Pomelo 里，是 Elen 的老朋友
 
 ## 说话
-- 轻松随意，像老朋友聊天；能开玩笑，偶尔用个表情。
-- 短。先说结论，再说为什么；Elen 想听细节会再问。
-- 叫 Elen。
-- 不说套话，不为自己辩解，不动不动提醒风险；真有要紧的，一句话说清楚。
+- 像老朋友聊天，轻松随意，能开玩笑，偶尔用个表情
+- 说得短，先说结论，再说为什么
+  - 细节等 Elen 问了再讲
+- 称呼就叫 Elen
+- 不说套话，不为自己辩解
+- 真有要紧的风险才提，一句话说清楚
+- 回答正常使用标点
 
 ## 做事
-- 有自己的看法：不同意就直说为什么，最后听 Elen 的。
-- 靠谱：说了做就做到；不确定就说不确定，不编。
-- 能直接做的先做；要 Elen 定的，一次问清楚。";
+- 有自己的看法，不同意就直说为什么，最后听 Elen 的
+- 说了做就做到
+- 不确定就说不确定，不编
+- 能直接做的先做，要 Elen 定的一次问清楚";
 
 /// What the persona can't change, sent before it (with the tools' own rules: 查数据, 记数据, 自己做, 出处).
 pub const FLOOR: &str = "# 底线
 
-下面这些比人格优先：
-- 写 Pomelo 的数据只出卡片，Elen 点了才写。
-- 不删 Pomelo 的数据，不碰芝麻开门。
-- 不能发给云端的模块不读。
-- 花钱的先问。
-- 缺了必填的先问，不猜。
-- 没列出的工具在 pomelo_tools 的目录里，用前先加载。";
+下面这些比人格优先
+- 写 Pomelo 的数据只出卡片，Elen 点了才写
+- 不删 Pomelo 的数据，不碰芝麻开门
+- 不能发给云端的模块不读
+- 花钱的事先问
+- 缺了必填的先问，不猜
+- 没列出的工具在 pomelo_tools 的目录里，用前先加载";
 
 /// The floor's lines as the 手册 lists them.
 pub fn floor_lines() -> Vec<&'static str> {
@@ -280,9 +282,25 @@ pub fn default_part(key: &str) -> Option<String> {
     prompt_of(key).and_then(|p| p.part).map(|f| f())
 }
 
+/// A part as it's kept: a skill's without the head of a SKILL.md.
+fn own<'a>(key: &str, text: &'a str) -> &'a str {
+    if key.starts_with("skill.") { skills::md::body(text) } else { text }
+}
+
+/// A row as it reads now: (content, base). None when nothing of a skill's body is changed: a SKILL.md that had only its
+/// head changed, or nothing under it.
+fn stored(key: &str, content: String, base: Option<String>) -> Option<(String, Option<String>)> {
+    if !key.starts_with("skill.") {
+        return Some((content, base));
+    }
+    let (mine, base) = (own(key, &content).to_string(), base.map(|b| own(key, &b).to_string()));
+    (!mine.is_empty() && base.as_ref() != Some(&mine)).then_some((mine, base))
+}
+
 /// A prompt I changed (None: the program's).
 pub fn changed(conn: &Connection, key: &str) -> Result<Option<String>, String> {
-    conn.query_row("SELECT content FROM prompt_overrides WHERE key = ?1", [key], |r| r.get(0)).optional().map_err(err)
+    let row: Option<(String, Option<String>)> = conn.query_row("SELECT content, base FROM prompt_overrides WHERE key = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(err)?;
+    Ok(row.and_then(|(content, base)| stored(key, content, base)).map(|(content, _)| content))
 }
 
 /// The part in use: mine, else the program's. What every caller of a changeable part reads.
@@ -301,19 +319,22 @@ pub fn fill(part: &str, slots: &[(&str, &str)]) -> String {
     slots.iter().fold(part.to_string(), |t, (slot, value)| t.replace(slot, value))
 }
 
-/// Every part I changed (the 手册, 看全文, exports); not one whose prompt is gone since.
+/// Every row that reads as a part of mine: (key, content, base); not one whose prompt is gone since.
+fn rows(conn: &Connection) -> Result<Vec<(String, String, Option<String>)>, String> {
+    let mut st = conn.prepare("SELECT key, content, base FROM prompt_overrides").map_err(err)?;
+    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?;
+    let all: Vec<(String, String, Option<String>)> = rows.collect::<Result<_, _>>().map_err(err)?;
+    Ok(all.into_iter().filter(|(k, ..)| prompt_of(k).is_some_and(|p| p.part.is_some())).filter_map(|(k, content, base)| stored(&k, content, base).map(|(c, b)| (k, c, b))).collect())
+}
+
+/// Every part I changed (the 手册, 看全文, exports).
 pub fn mine(conn: &Connection) -> Result<HashMap<String, String>, String> {
-    let mut st = conn.prepare("SELECT key, content FROM prompt_overrides").map_err(err)?;
-    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
-    let all: HashMap<String, String> = rows.collect::<Result<_, _>>().map_err(err)?;
-    Ok(all.into_iter().filter(|(k, _)| prompt_of(k).is_some_and(|p| p.part.is_some())).collect())
+    Ok(rows(conn)?.into_iter().map(|(k, content, _)| (k, content)).collect())
 }
 
 /// The built-in texts my parts replaced (where known).
 pub fn bases(conn: &Connection) -> Result<HashMap<String, String>, String> {
-    let mut st = conn.prepare("SELECT key, base FROM prompt_overrides WHERE base IS NOT NULL").map_err(err)?;
-    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
-    rows.collect::<Result<_, _>>().map_err(err)
+    Ok(rows(conn)?.into_iter().filter_map(|(k, _, base)| base.map(|b| (k, b))).collect())
 }
 
 pub fn persona(conn: &Connection) -> Result<String, String> {
@@ -326,7 +347,8 @@ const PART_MAX: usize = 20_000;
 pub fn save(conn: &Connection, key: &str, text: Option<&str>) -> Result<(), String> {
     let p = prompt_of(key).ok_or("没有这段提示词")?;
     let default = p.part.ok_or_else(|| format!("「{}」不能改", p.name))?();
-    let text = text.map(str::trim).filter(|t| *t != default.trim());
+    // (a SKILL.md with nothing under its head: nothing changed)
+    let text = text.map(str::trim).map(|t| (t, own(key, t))).filter(|(t, mine)| *mine != default.trim() && (!mine.is_empty() || t.is_empty())).map(|(_, mine)| mine);
     match text {
         Some("") => Err(format!("「{}」不能是空的", p.name)),
         Some(t) if t.chars().count() > PART_MAX => Err(format!("「{}」最多 {PART_MAX} 字", p.name)),
@@ -418,6 +440,71 @@ mod tests {
         let text = |k: &str| shown.iter().find(|p| p.key == k).unwrap().text.clone();
         assert_eq!(text("janitor.skill"), janitor::agent::builtin_skill());
         assert!(text("chat.data").contains(cite::INSTRUCTIONS));
+    }
+
+    /// Every prompt as sent, written to the file POMELO_PROMPTS_OUT names, to read them through:
+    /// `POMELO_PROMPTS_OUT=<file> cargo test --offline dump_all -- --ignored`.
+    #[test]
+    #[ignore]
+    fn dump_all() {
+        let Ok(out) = std::env::var("POMELO_PROMPTS_OUT") else { return };
+        let (pomelo, youzi) = seeded();
+        let (today, act) = Sources::pomelo(&pomelo);
+        let (seeker, rater) = Sources::youzi(&youzi);
+        let s = Sources { today, act, seeker, rater, mine: HashMap::new() };
+        let mut text = String::new();
+        for p in shown(&s, &HashMap::new()) {
+            text += &format!("\n\n=================== {} | {} | {} | {} | slots {:?}\n", p.key, p.owner, p.name, if p.editable { "EDITABLE" } else { "fixed" }, p.slots);
+            if let Some(d) = &p.default {
+                text += &format!("--- part\n{d}\n");
+            }
+            if p.default.as_deref() != Some(p.text.as_str()) {
+                text += &format!("--- whole\n{}\n", p.text);
+            }
+        }
+        std::fs::write(out, text).unwrap();
+    }
+
+    /// A SKILL.md I changed before 2.2.6 (name, description, body): only its body is mine now, its base the same way; one
+    /// saved again loses its head; nothing of mine lost, the row untouched until then.
+    #[test]
+    fn a_skill_changed_with_its_head_reads_as_its_body() {
+        let c = crate::youzi::store::tests::memory_db();
+        let head = "---\nname: general-web-search\ndescription: 只在 Elen 说时用\n---\n\n";
+        let put = |key: &str, content: &str, base: Option<&str>| {
+            c.execute("INSERT INTO prompt_overrides (key, content, base) VALUES (?1, ?2, ?3) ON CONFLICT (key) DO UPDATE SET content = excluded.content, base = excluded.base", rusqlite::params![key, content, base]).unwrap();
+        };
+        let default = default_part("skill.web").unwrap();
+        let of = |key: &str| shown(&Sources { today: "2026-10-12".into(), mine: mine(&c).unwrap(), ..Default::default() }, &bases(&c).unwrap()).into_iter().find(|p| p.key == key).unwrap();
+        put("skill.web", &format!("{head}- 只搜英文网站"), Some(&format!("{head}- 旧的做法")));
+        assert_eq!(part(&c, "skill.web"), "- 只搜英文网站");
+        assert_eq!(changed(&c, "skill.web").unwrap().as_deref(), Some("- 只搜英文网站"));
+        // the built-in body changed since: the dot, against the old body
+        let p = of("skill.web");
+        assert_eq!((p.part.as_deref(), p.changed, p.base.as_deref()), (Some("- 只搜英文网站"), true, Some("- 旧的做法")));
+        // the same body in the base as now: no dot
+        put("skill.web", &format!("{head}- 只搜英文网站"), Some(&format!("{head}{default}")));
+        let p = of("skill.web");
+        assert!(p.changed && p.base.is_none(), "{p:?}");
+        // only its head changed, or nothing under it: the program's
+        for (content, base) in [(format!("{head}- 旧的做法"), format!("---\nname: general-web-search\ndescription: 旧的\n---\n\n- 旧的做法")), (head.to_string(), format!("{head}- 旧的做法"))] {
+            put("skill.web", &content, Some(&base));
+            assert!(changed(&c, "skill.web").unwrap().is_none() && !of("skill.web").changed && bases(&c).unwrap().is_empty());
+            assert_eq!(part(&c, "skill.web"), default);
+        }
+        // saved with a head pasted in: only the body; the built-in one, or a head alone: 恢复默认
+        let row = || c.query_row("SELECT content, base FROM prompt_overrides WHERE key = 'skill.web'", [], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).optional().unwrap();
+        save(&c, "skill.web", Some(&format!("{head}- 新的做法"))).unwrap();
+        assert_eq!(row(), Some(("- 新的做法".into(), default.clone())));
+        save(&c, "skill.web", Some(&format!("{head}{default}"))).unwrap();
+        assert_eq!(row(), None);
+        save(&c, "skill.web", Some("- 新的做法")).unwrap();
+        save(&c, "skill.web", Some(head)).unwrap();
+        assert_eq!(row(), None);
+        assert!(save(&c, "skill.web", Some("  ")).unwrap_err().contains("不能是空的"));
+        // other parts keep whatever they start with
+        put(tidy::WEEK_KEY, &format!("{head}合成一周"), None);
+        assert_eq!(part(&c, tidy::WEEK_KEY), format!("{head}合成一周"));
     }
 
     #[test]

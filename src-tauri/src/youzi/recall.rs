@@ -105,7 +105,7 @@ pub fn around(conn: &Connection, all: &[Chunk], picked: &[usize]) -> Result<Vec<
     Ok(out)
 }
 
-pub const HEAD: &str = "【想起的旧片段：很久以前聊过的、和这句话可能有关的几段原话（不在上面的对话里）。用得上就用，用不上就别提】";
+pub const HEAD: &str = "【想起的旧片段】很久以前聊过的几段原话，和这句话可能有关，不在上面的对话里\n用得上就用，用不上就不提";
 
 /// What follows the question.
 pub fn block(recalled: &[Recalled]) -> String {

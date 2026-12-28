@@ -54,11 +54,26 @@ pub const MARK: &str = "【整理】";
 pub const SEGMENT_KEY: &str = "tidy.segment";
 pub const WEEK_KEY: &str = "tidy.week";
 pub const MONTH_KEY: &str = "tidy.month";
-pub const SEGMENT_PART: &str = "下面是 Elen 和柚子（你）的一段对话。写这段的摘要，留给你以后自己看：聊了什么、结论、定下的事、没做完的、提到的记录（书名、人名、地名、日期、数字照原样写）。说法前后变了的以后来的为准。300 字以内；只写对话里有的，不编，不写客套。";
+pub const SEGMENT_PART: &str = "下面是 Elen 和柚子（你）的一段对话，写一份摘要，留给你以后自己看
+- 写聊了什么、结论、定下的事、没做完的、提到的记录
+- 书名、人名、地名、日期、数字照原样写
+- 说法前后变了的，以后来的为准
+- 只写对话里有的，不写客套
+- 300 字以内，正常使用标点";
 /// What `save_summary` reads.
-const SEGMENT_FORMAT: &str = "第一行写「话题：」加 8 个字以内的话题名，第二行起写摘要。";
-pub const WEEK_PART: &str = "下面是同一周里几段对话的摘要（可能还有这一周已经合好的摘要）。把它们合成这一周的摘要：同一件事归在一起，留下结论、定下的事、没做完的、具体的名字、日期和数字；前后说法变了的以后来的为准，并写明改过。500 字以内，不编。只输出摘要正文。";
-pub const MONTH_PART: &str = "下面是同一个月里几周的摘要（可能还有这个月已经合好的摘要）。把它们合成这个月的摘要：同一件事归在一起，留下结论、定下的事、还没做完的、具体的名字、日期和数字；前后说法变了的以后来的为准。600 字以内，不编。只输出摘要正文。";
+const SEGMENT_FORMAT: &str = "第一行写「话题：」加 8 个字以内的话题名，第二行起写摘要";
+pub const WEEK_PART: &str = "下面是同一周里几段对话的摘要，可能还有这一周已经合好的摘要，把它们合成这一周的摘要
+- 同一件事归在一起
+- 留下结论、定下的事、没做完的、具体的名字、日期和数字
+- 说法前后变了的，以后来的为准，并写明改过
+- 只写摘要里有的，不编
+- 500 字以内，正常使用标点，只输出摘要正文";
+pub const MONTH_PART: &str = "下面是同一个月里几周的摘要，可能还有这个月已经合好的摘要，把它们合成这个月的摘要
+- 同一件事归在一起
+- 留下结论、定下的事、还没做完的、具体的名字、日期和数字
+- 说法前后变了的，以后来的为准
+- 只写摘要里有的，不编
+- 600 字以内，正常使用标点，只输出摘要正文";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Segment {
@@ -238,9 +253,9 @@ pub struct Earlier {
     pub dropped: usize,
 }
 
-pub const EARLIER_HEAD: &str = "【更早聊过的，整理成了摘要（原文还在，要细节用 pomelo_recall 找）】";
+pub const EARLIER_HEAD: &str = "【更早聊过的】整理成了摘要，原文还在，要细节用 pomelo_recall 找";
 /// A 子对话's (it may have no pomelo_recall).
-pub const EARLIER_SIDE_HEAD: &str = "【这个对话更早聊过的，整理成了摘要】";
+pub const EARLIER_SIDE_HEAD: &str = "【这个对话更早聊过的】整理成了摘要";
 
 impl Earlier {
     pub fn text(&self) -> Option<String> {

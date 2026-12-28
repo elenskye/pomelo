@@ -1,7 +1,7 @@
 // 手册 → 技能: what 柚子 can do (rules in Rust skills/, tools/mod.rs `Group`), 内置 and 插件 (the engine's, outside services,
 // mine). Left the list, right the chosen one: its one switch (on: used when a question needs it), its keys (keychain only:
-// shown as 已保存, never read back), its tools (Tools.tsx), and for each SKILL.md it has the flow (FlowChart.tsx) and the
-// text (the 手册 prompt `skill.<key>`, mine to change). One of mine: its SKILL.md and the tools it ticks.
+// shown as 已保存, never read back), its tools (Tools.tsx), and for each part it has the flow (FlowChart.tsx) and how
+// to use it (the 手册 prompt `skill.<key>`, mine to change). One of mine: its SKILL.md and the tools it ticks.
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Plus } from "@/shared/icons";
@@ -123,7 +123,7 @@ function SkillPane(props: { skill: Skill }) {
             <FlowChart flow={p.flow} />
             {md && (
               <div className="flex max-w-2xl flex-col gap-1.5">
-                <span className="text-xs text-muted-foreground">SKILL.md</span>
+                <span className="text-xs text-muted-foreground">做法</span>
                 <PromptBody prompt={md} />
               </div>
             )}

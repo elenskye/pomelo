@@ -189,7 +189,7 @@ pub fn instructions(used: &[Mine]) -> String {
     if used.is_empty() {
         return String::new();
     }
-    let mut s = format!("【我的技能】Elen 自己写的做法。用得上时先用 {TOOL} 读它的做法，照着做。");
+    let mut s = format!("【我的技能】Elen 自己写的做法，用得上时先用 {TOOL} 读一遍，再照着做");
     for m in used {
         s.push_str(&format!("\n- {}：{}", m.name, modern(&m.description)));
     }

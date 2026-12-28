@@ -357,7 +357,7 @@ pub fn images_note(conn: &Connection, dir: &std::path::Path, mats: &[Material]) 
             }
         }
     }
-    if bits.is_empty() { String::new() } else { format!("- 这些文件里能看图片，问到图、图表、扫描件时用 pomelo_file 的 view=images 列出、view=look 看：{}", bits.join("、")) }
+    if bits.is_empty() { String::new() } else { format!("- 能看图片的：{}\n  - 问到图、图表、扫描件时，用 pomelo_file 的 view=images 列出，再用 view=look 看", bits.join("、")) }
 }
 
 /// A citation's segment for an image (apart from the file's text segments).

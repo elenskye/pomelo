@@ -181,8 +181,8 @@ fn run_shot(target: &Target, window: i64, dir: &std::path::Path, shot: Shot) -> 
         let mut plan = tools::offer(p, skills::Env { mode: crate::youzi::Mode::Mock, keys: &keys }, &access, shot.scene, &situation).unwrap();
         tools::with_writing(&mut plan, &h.pomelo, &access, data::tests::TODAY, shot.scene);
         let all = [plan.tools.clone(), plan.deferred.clone()].concat();
-        let notes = ["txt", "word", "ppt", "excel", "pdf"].map(|e| skills::toolbox::engine_note(&all, e, &editable)).into_iter().chain([skills::files::images_note(p, h.files_dir.as_ref().unwrap(), &materials)]);
-        let skilled = [plan.skilled.clone()].into_iter().chain(notes).filter(|n| !n.is_empty()).collect::<Vec<_>>().join("\n");
+        let files = skills::toolbox::files_note(&all, &editable, &skills::files::images_note(p, h.files_dir.as_ref().unwrap(), &materials));
+        let skilled = [plan.skilled.clone(), files].into_iter().filter(|n| !n.is_empty()).collect::<Vec<_>>().join("\n\n");
         request.data = [data::instructions(data::tests::TODAY, &access, plan.verify), plan.writing.clone(), skilled].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n\n");
         if memory::is_greeting(q) {
             (plan.tools, plan.deferred, request.data) = (vec![], vec![], String::new());

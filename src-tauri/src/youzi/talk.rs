@@ -332,7 +332,7 @@ pub fn system(conn: &Connection, session: i64) -> Result<String, String> {
 const MOODS: [(&str, &str); 6] = [("开心", "success"), ("调皮", "wink"), ("惊讶", "surprised"), ("担心", "worried"), ("困", "sleepy"), ("平常", "idle")];
 
 /// Told to the main conversation after its persona.
-pub const MOOD_RULE: &str = "每条回复最后单独一行写你此刻的心情，只能是这几个之一：心情：开心 / 心情：调皮 / 心情：惊讶 / 心情：担心 / 心情：困 / 心情：平常。这一行 Elen 看不到。";
+pub const MOOD_RULE: &str = "每条回复最后单独一行写你此刻的心情\n- 只能是这几个之一：心情：开心 / 心情：调皮 / 心情：惊讶 / 心情：担心 / 心情：困 / 心情：平常\n- 这一行 Elen 看不到";
 
 /// The text without its 「心情：…」 line, and that mood's face (a line the model got wrong stays). The line is looked for
 /// among the last three: a skill asking for its own last line (「—— week-review」) pushes the mood up one.

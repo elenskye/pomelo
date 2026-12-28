@@ -223,10 +223,10 @@ pub fn replaced(conn: &Connection, gone: &[i64], reply: i64) -> Result<(), Strin
 /// The pinned layer as the system message carries it ([编号] for the tools); empty groups left out.
 pub fn section(conn: &Connection) -> Result<String, String> {
     let all = pinned(conn)?;
-    let mut out = String::from("【记忆本 · 常驻】柚子记下的关于我的事（方括号里是编号，改、合并、挪、删时用）：");
+    let mut out = String::from("【记忆本 · 常驻】柚子记下的关于 Elen 的事，方括号里是编号，改、合并、挪、删时用");
     if all.is_empty() {
         // memos may all be in the archive: not told as if we had never met
-        out.push_str(if list(conn)?.is_empty() { "\n记忆本还是空的。" } else { "\n常驻的现在没有；别的在档案里，聊到了才找出来。" });
+        out.push_str(if list(conn)?.is_empty() { "\n记忆本还是空的" } else { "\n现在没有常驻的，别的在档案里，聊到了才找出来" });
         return Ok(out);
     }
     let mut group = String::new();
@@ -240,7 +240,7 @@ pub fn section(conn: &Connection) -> Result<String, String> {
     Ok(out)
 }
 
-pub const ARCHIVE_HEAD: &str = "【档案里的记忆：和这句话可能有关、从档案里找回来的（编号同上）。用得上就用，用不上就别提】";
+pub const ARCHIVE_HEAD: &str = "【档案里的记忆】和这句话可能有关，从档案里找回来的，编号同上\n用得上就用，用不上就不提";
 
 /// The archive memos found for a sentence, as they go after it (empty for none).
 pub fn archive_block(used: &[UsedMemory]) -> String {
