@@ -97,7 +97,7 @@ pub fn properties(keys: &[&str], mcp: bool) -> Value {
         filters["type"] = s("分类或类型名，网址 link/folder");
     }
     if allowed.contains(&"status") {
-        filters["status"] = s("任务 todo/done，书影游课节 todo/doing/done，投递状态名，收支 normal/refund");
+        filters["status"] = s(if mcp { "目标 active/paused/done，任务 todo/done，书影游 todo/doing/done" } else { "任务 todo/done，书影游课节 todo/doing/done，投递状态名，收支 normal/refund" });
     }
     if allowed.contains(&"min") {
         filters["min"] = json!({"type":"number","description":"最少（元）"});
@@ -398,6 +398,14 @@ impl Doom {
         Ok(Some(d))
     }
 
+    /// The notes when `skip` are kept.
+    pub fn notes_without(mut self, c: &Connection, skip: &[i64]) -> Result<Vec<String>, String> {
+        self.items = std::mem::take(&mut self.items).into_iter().enumerate().filter_map(|(i, x)| (!skip.contains(&(i as i64))).then_some(x)).collect();
+        if self.items.is_empty() { return Ok(vec![]); }
+        self.snapshot(c)?;
+        Ok(self.notes)
+    }
+
     pub fn write(&mut self, c: &Connection, skip: &[i64]) -> Result<ops::Written, String> {
         const MOVED: &str = "有改动，重新让柚子提一次";
         let print = self.print.clone();
@@ -595,6 +603,34 @@ mod tests {
             Ok(mark_gone(c,&mut card))
         }).unwrap();
         assert!(card.items[0].written.as_ref().unwrap().gone);
+    }
+
+    /// One card deletes A (the highest id), adds B and edits A: B must not take A's id and the edit with it.
+    #[test]
+    fn a_deleted_records_id_is_not_written_to_and_notes_follow_what_is_kept() {
+        let dir = temp_dir("delete-ids");
+        let st = crate::AppState::init(DataPaths::new(dir.to_path_buf()), &dir, crate::youzi::Mode::Mock);
+        st.youzi.with_db(|c| c.execute_batch("INSERT INTO sessions(title) VALUES ('t'); INSERT INTO runs(session_id,model,model_name,state) VALUES (1,'local:x','X','completed');").map_err(err)).unwrap();
+        let (del, new) = st.with_db(|c| {
+            c.execute_batch("INSERT INTO notes(content) VALUES ('甲');").map_err(err)?;
+            Ok((propose(c, TOOL, r#"{"kind":"note","where":{"all":true}}"#, "", "2026-01-01")?, propose(c, ADD_NOTE, r#"{"content":"乙"}"#, "", "2026-01-01")?))
+        }).unwrap();
+        for p in [&del, &new] { st.youzi.with_db(|c| add(c,1,p)).unwrap(); }
+        let pick = |position| card::Pick { position, option: None, skip: vec![] };
+        let mut card = card::confirm(&st,1,&[pick(0),pick(1)]).unwrap();
+        st.with_db(|c| {
+            assert!(notes::get(c,1).is_err() && notes::get(c,2)?.content == "乙");
+            c.execute_batch("DELETE FROM notes; INSERT INTO notes(id,content) VALUES (1,'丙');").map_err(err)?; // its id, another note
+            Ok(mark_gone(c,&mut card))
+        }).unwrap();
+        assert!(!card.items[0].written.as_ref().unwrap().gone);
+
+        let c = memory_db();
+        c.execute_batch("INSERT INTO fin_entries(day,flow,amount,currency,is_refund,refund_of) VALUES ('2026-02-01','out',800,'CNY',0,NULL),('2026-02-02','out',300,'CNY',1,1);").unwrap();
+        let p = propose(&c, TOOL, r#"{"kind":"entry","where":{"all":true}}"#, "", "2026-01-01").unwrap();
+        let Op::Delete(d) = &p.choices[0].op else { panic!() };
+        assert!(d.notes.is_empty());
+        assert_eq!(d.clone().notes_without(&c,&[1]).unwrap(), ["1 笔退款会留下，不再关联原来那笔"]);
     }
 
     #[test]

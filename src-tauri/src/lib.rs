@@ -766,6 +766,7 @@ pub fn run() {
             notify::notify_set,
             notify::notify_open_system,
             youzi::act::card::youzi_card_confirm,
+            youzi::act::card::youzi_card_doom,
             youzi::act::card::youzi_card_cancel,
             youzi::act::card::youzi_card_side_edit,
             search::query::search_index_status,

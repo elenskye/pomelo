@@ -421,20 +421,26 @@ pub fn confirm(st: &AppState, run_id: i64, picks: &[Pick]) -> Result<Card, Strin
     let written: Vec<Written> = if todo_list.is_empty() { vec![] } else { st.with_undo(&label, |c| {
         let today = todo::today(c)?;
         let tx = Tx::begin(c)?;
-        let mut out = vec![];
-        for (pos, op, _) in &mut todo_list {
-            if let Op::Delete(d) = op {
-                let pick = picks.iter().find(|p| p.position == *pos).ok_or("找不到勾选项")?;
-                out.push(d.write(&tx, &pick.skip)?);
+        // Deletes last: a deleted row's id may go to the next new one, and an edit of it would land there. A record
+        // edited here and deleted too no longer matches what the delete showed: refused.
+        let mut out: Vec<Option<Written>> = todo_list.iter().map(|_| None).collect();
+        for (at, (_, op, _)) in todo_list.iter().enumerate() {
+            if matches!(op, Op::Delete(_)) {
                 continue;
             }
             let before = op.target().and_then(|(k, id)| ops::fingerprint(&tx, k, id));
             let mut w = ops::apply(&tx, op, &today)?;
             w.before = before;
-            out.push(w);
+            out[at] = Some(w);
+        }
+        for (at, (pos, op, _)) in todo_list.iter_mut().enumerate() {
+            if let Op::Delete(d) = op {
+                let pick = picks.iter().find(|p| p.position == *pos).ok_or("找不到勾选项")?;
+                out[at] = Some(d.write(&tx, &pick.skip)?);
+            }
         }
         tx.commit()?;
-        Ok(out)
+        Ok(out.into_iter().flatten().collect())
     })? };
     let rater_written: Vec<(i64, i64)> = if questions.is_empty() {
         vec![]
@@ -526,6 +532,15 @@ pub fn cancel(conn: &Connection, run_id: i64) -> Result<Card, String> {
 }
 
 // ---------- commands ----------
+
+/// What else changes when some of a delete's records are kept (the card's lines under them).
+#[tauri::command]
+pub async fn youzi_card_doom(app: AppHandle, run_id: i64, position: i64, skip: Vec<i64>) -> Result<Vec<String>, String> {
+    let st = app.state::<AppState>();
+    let input: String = st.youzi.with_db(|c| c.query_row("SELECT input FROM card_items WHERE run_id = ?1 AND position = ?2", [run_id, position], |r| r.get(0)).map_err(err))?;
+    let Op::Delete(d) = serde_json::from_str(&input).map_err(err)? else { return Err("这一条不是删除".into()) };
+    st.with_db(|c| d.notes_without(c, &skip))
+}
 
 #[tauri::command]
 pub fn youzi_card_confirm(app: AppHandle, window: tauri::Window, run_id: i64, picks: Vec<Pick>) -> Result<Card, String> {

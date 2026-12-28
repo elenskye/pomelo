@@ -42,7 +42,7 @@ pub enum Op {
     EditLesson { id: i64, patch: Value },
     AddTrip { patch: Value, template: Option<i64> },
     /// New items by name; trip item ids to mark packed.
-    EditTrip { id: i64, #[serde(default, skip_serializing_if = "Option::is_none")] patch: Option<Value>, add: Vec<String>, pack: Vec<i64>, #[serde(default)] unpack: Vec<i64>, #[serde(default)] remove: Vec<i64> },
+    EditTrip { id: i64, #[serde(default, skip_serializing_if = "Option::is_none")] patch: Option<Value>, add: Vec<String>, pack: Vec<i64>, #[serde(default)] unpack: Vec<i64> },
     AddNote { patch: Value },
     EditNote { id: i64, patch: Value },
     /// 见字如面: the patch is the whole new text.
@@ -308,7 +308,7 @@ pub fn apply(c: &Connection, op: &Op, today: &str) -> Result<Written, String> {
             rec("drawing", "lesson", l.id, Some(l.course_id), None)
         }
         Op::AddTrip { patch: p, template } => rec("packing", "trip", packing::create_trip(c, patch(p)?, *template)?.id, None, None),
-        Op::EditTrip { id, patch: p, add, pack, unpack, remove } => {
+        Op::EditTrip { id, patch: p, add, pack, unpack } => {
             packing::trip(c, *id)?;
             let tx = Tx::begin(c)?;
             if let Some(p) = p {
@@ -317,15 +317,11 @@ pub fn apply(c: &Connection, op: &Op, today: &str) -> Result<Written, String> {
             for name in add {
                 packing::create_item(&tx, packing::List::Trip, *id, packing::ItemPatch { name: Some(name.clone()), ..Default::default() })?;
             }
-            for item in pack.iter().chain(unpack).chain(remove) {
+            for item in pack.iter().chain(unpack) {
                 if packing::item(&tx, packing::List::Trip, *item)?.parent_id != *id {
                     return Err("这件物品不在这次出行里".into());
                 }
-                if remove.contains(item) {
-                    packing::delete_item(&tx, packing::List::Trip, *item)?;
-                } else {
-                    packing::update_item(&tx, packing::List::Trip, *item, packing::ItemPatch { packed: Some(pack.contains(item)), ..Default::default() })?;
-                }
+                packing::update_item(&tx, packing::List::Trip, *item, packing::ItemPatch { packed: Some(pack.contains(item)), ..Default::default() })?;
             }
             tx.commit()?;
             rec("packing", "trip", *id, None, None)
@@ -444,6 +440,8 @@ fn when(t: &todo::Task) -> Option<String> {
 
 fn task_state(t: &todo::Task) -> String {
     match t.task_type {
+        // (3 / 3 may still go to 4 / 3)
+        todo::TaskType::Progress if t.done => format!("已完成（{}{}）", t.count, t.target.map(|n| format!(" / {n}")).unwrap_or_default()),
         _ if t.done => "已完成".into(),
         todo::TaskType::Normal => "没完成".into(),
         todo::TaskType::Repeat => format!("做了 {} 次", t.count),
@@ -504,7 +502,12 @@ pub fn show(c: &Connection, w: &Written, today: &str, fresh: bool) -> Result<Vec
             let income = f.flow == finance::Flow::In;
             let names = kinds::name_map(c,if income { finance::IN_KINDS } else { finance::OUT_KINDS })?;
             vec![line("名称",Some(f.name)),line("收支",Some(if income { "收入" } else { "支出" }.into())),line("金额",Some(super::data::money(f.amount,f.currency))),
-                line("分类",f.kind_id.and_then(|k| names.get(&k).cloned())),line("周期",Some(f.rule)),line("下次",Some(f.next_day)),line("停用",yes(f.stopped)),line("备注",f.note)]
+                line("分类",f.kind_id.and_then(|k| names.get(&k).cloned())),line("周期",Some(f.rule)),line("下次",Some(f.next_day)),line("停用",yes(f.stopped)),line("备注",f.note),
+                // a past 「下次」 books what is due at once: said on the card
+                line("已入账",{
+                    let (n, last): (i64, Option<String>) = c.query_row("SELECT count(*), max(day) FROM fin_entries WHERE fixed_id=?1",[w.id],|r| Ok((r.get(0)?,r.get(1)?))).map_err(err)?;
+                    last.map(|d| format!("{n} 笔，到 {}",slash(&d)))
+                })]
         }
         "entry" => {
             let e = finance::entry(c, w.id)?;
@@ -666,14 +669,15 @@ const IDENTITY: &[(&str, &[&str])] = &[
     ("progress_lesson", &["模块","课程","标题"]),
     ("entry", &["日期", "备注", "金额"]),
     ("account", &["账户"]),
-    ("task", &["任务"]),
+    ("task", &["任务", "在"]),
     ("job", &["公司", "岗位"]),
     ("book", &["名称"]),
     ("film", &["名称"]),
-    ("game", &["名称"]),
+    ("game", &["名称", "平台"]),
     ("goal", &["名称"]),
     ("group", &["名称"]),
     ("lesson", &["课程", "课节"]),
+    ("note", &["内容"]),
     ("trip", &["出行"]),
     ("article", &["标题"]),
 ];

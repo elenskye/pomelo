@@ -112,6 +112,7 @@ pub fn apply(c: &Connection, op: &Op, _today: &str) -> Result<ops::Written, Stri
             Some(id) => progress::update_lesson(c,*id,ops::patch(&p)?)?,
             None => progress::create_lesson(c,co,ops::patch(&p)?)?,
         };
+        if l.finished_month.is_some() && l.status.as_str() != "done" { return Err("写了 finished_month 就把 status 写成 done".into()) }
         Ok(ops::rec(module,"progress_lesson",l.id,Some(co),None))
     }
 }

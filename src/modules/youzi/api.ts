@@ -380,6 +380,7 @@ export const youziApi = {
   uiSet: (key: string, value: unknown) => invoke<void>("youzi_ui_set", { key, value }),
   copy: (text: string) => invoke<void>("copy_text", { text }),
   ...scheduleApi,
+  cardDoom: (runId: number, position: number, skip: number[]) => invoke<string[]>("youzi_card_doom", { runId, position, skip }),
   confirmCard: (runId: number, picks: CardPick[]) => invoke<Card>("youzi_card_confirm", { runId, picks }),
   cancelCard: (runId: number) => invoke<Card>("youzi_card_cancel", { runId }),
   /** 开子对话: the item changed before confirming. */

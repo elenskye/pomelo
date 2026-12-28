@@ -392,7 +392,7 @@ const F_WRITE_TASK: &[Field] = &[need(ACTION, "做什么", ""), may("object", "�
 const F_WRITE_JOB: &[Field] = &[need(ACTION, "做什么", ""), need("company", "公司", "").on("add"), may("company", "新公司").on("edit"), may("position", "岗位").on("add|edit"), may("status", "走到哪一步").on("add|edit"), may("day", "日期").on("add|edit"), may("channel", "渠道").on("add|edit"), may("location", "城市").on("add|edit"), may("note", "备注").on("add|edit"), may("new_note", "替换备注").on("edit"), may("link","链接"), may("undo","撤掉步骤").on("edit"), may("follow_up","跟进").on("edit"), need("id|job", "哪一条投递", "").on("edit")];
 const F_WRITE_WORK: &[Field] = &[need(ACTION, "做什么", ""), need("kind", "书、影视还是游戏", ""), need("title", "名称", "").on("add"), may("title", "新名称").on("edit"), need("id|find", "哪一个", "").on("edit"), may("status", "想 / 在 / 完").on("add|edit"), may("rating", "星").on("add|edit"), may("year", "年份").on("add|edit"), may("creator|platform", "作者 / 导演 / 平台").on("add|edit"), may("country", "国家").on("add|edit"), may("type", "类型").on("add|edit"), may("note", "备注").on("add|edit"), may("again_add|again", "重读 / 重看 / 二周目").on("add|edit"), may("clear", "清空什么").on("edit")];
 const F_FINISH_LESSON: &[Field] = &[may("id","编号"), may("status","状态"), may("note","备注"), may("course", "课程"), may("lesson", "哪一节")];
-const F_WRITE_TRIP: &[Field] = &[need(ACTION, "做什么", ""), need("name", "去哪、几天", "").on("add"), may("name", "新名称").on("edit"), may("depart_on", "出发日期").on("add|edit"), may("template", "模板").on("add"), may("id","编号").on("edit"), may("note","备注").on("add"), need("add|pack|unpack|remove|note|name|depart_on", "改什么", "").on("edit"), may("trip", "哪次出行").on("edit")];
+const F_WRITE_TRIP: &[Field] = &[need(ACTION, "做什么", ""), need("name", "去哪、几天", "").on("add"), may("name", "新名称").on("edit"), may("depart_on", "出发日期").on("add|edit"), may("template", "模板").on("add"), may("id","编号").on("edit"), may("note","备注").on("add"), need("add|pack|unpack|note|name|depart_on", "改什么", "").on("edit"), may("trip", "哪次出行").on("edit")];
 const F_WRITE_NOTE: &[Field] = &[need(ACTION, "做什么", ""), need("content", "内容", "").on("add"), may("pinned","置顶").on("add"), need("id|find", "哪条笔记", "").on("edit"), need("content|new|pinned", "改成什么", "").on("edit"), may("old", "原文").on("edit")];
 const F_WRITE_ARTICLE: &[Field] = &[need(ACTION, "做什么", ""), need("content", "全文", "").on("add"), need("id|find", "哪篇", "").on("edit"), may("pinned","置顶").on("add"), may("archived","归档").on("add"), need("content|new|append|pinned|archived|restore", "改什么", "").on("edit"), may("old", "原文").on("edit"), may("after", "接在哪段后").on("edit")];
 const F_WRITE_BOOKMARK: &[Field] = &[need(ACTION, "做什么", ""), may("object", "网址还是文件夹"), need("url|title", "网址，或文件夹的名称", "").on("add"), may("title|url", "新名称、新网址").on("edit"), need("id|find", "哪一个", "").on("edit"), may("folder", "放在哪个文件夹").on("add|edit"), may("home", "放首页").on("add|edit"), may("clear", "移到最外层").on("edit")];
@@ -605,6 +605,10 @@ pub fn missing(name: &str, arguments: &str, can_ask: bool) -> Option<String> {
     let picked = args[s.selector.unwrap_or(ACTION)].as_str().map(str::trim).unwrap_or("");
     let applies = |f: &&Field| f.when.is_empty() || f.when.split('|').any(|w| w == picked);
     let mut left: Vec<(&str, &str)> = s.fields.iter().filter(applies).filter(|f| f.required && !f.name.split('|').any(|k| present(&args[k]))).map(|f| (f.label, f.ask)).collect();
+    // 「换成空的」 is a value: what `old` names goes
+    if present(&args["old"]) && args["new"].is_string() {
+        left.retain(|(l, _)| !matches!(*l, "改成什么" | "改什么"));
+    }
     left.extend(also_needed(name, &args));
     if left.is_empty() {
         return None;

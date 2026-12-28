@@ -835,9 +835,9 @@ fn write_edits_by_id_and_restore() {
     let (_,t) = write(&c,ADD_TRIP,r#"{"name":"北城","note":"旧"}"#,"x");
     write(&c,EDIT_TRIP,&json!({"id":t.id,"add":["纸","笔"]}).to_string(),"x");
     write(&c,EDIT_TRIP,&json!({"id":t.id,"pack":["笔"]}).to_string(),"x");
-    write(&c,EDIT_TRIP,&json!({"id":t.id,"unpack":["笔"],"remove":["纸"],"note":"新"}).to_string(),"x");
+    write(&c,EDIT_TRIP,&json!({"id":t.id,"unpack":["笔"],"note":"新"}).to_string(),"x");
     let trip = packing::trip(&c,t.id).unwrap();
-    assert_eq!((trip.total,trip.packed,trip.note.as_deref()),(1,0,Some("新")));
+    assert_eq!((trip.total,trip.packed,trip.note.as_deref()),(2,0,Some("新")));
     let (_,n) = write(&c,ADD_NOTE,r#"{"content":"蓝天"}"#,"x");
     write(&c,EDIT_NOTE,&json!({"id":n.id,"pinned":true}).to_string(),"x");
     assert!(notes::get(&c,n.id).unwrap().pinned);
@@ -982,4 +982,20 @@ fn older_task_and_work_cards_still_confirm() {
     }
     assert!(todo::task(&c, 1).unwrap().done);
     assert_eq!(books::get(&c, 1).unwrap().rating, Some(5));
+}
+
+#[test]
+fn cards_say_what_they_touch() {
+    use crate::youzi::tools::missing;
+    let c = seeded();
+    let today = todo::today(&c).unwrap();
+    // a past next day books what is due: on the card
+    let p = propose(&c, ADD_ENTRY, r#"{"object":"fixed","name":"房租","amount":100,"rule":"monthly:1","next_day":"2026-01-01"}"#, "x", &today).unwrap();
+    assert!(field(&p, "已入账").after.contains("笔，到"));
+    // taking a passage out is a change
+    assert!(missing("pomelo_write_note", r#"{"action":"edit","id":1,"old":"一段","new":""}"#, true).is_none());
+    assert!(missing("pomelo_write_article", r#"{"action":"edit","id":1,"old":"一段","new":""}"#, true).is_none());
+    assert!(missing("pomelo_write_note", r#"{"action":"edit","id":1,"new":""}"#, true).is_some());
+    // only an edit takes a step back or follows up
+    assert!(propose(&c, ADD_JOB, r#"{"company":"甲","status":"已投递","undo":true}"#, "x", &today).is_err());
 }

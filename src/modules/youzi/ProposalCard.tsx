@@ -1,6 +1,6 @@
 // Transcript.tsx's card under a reply that proposed writes (youzi/act): ticks, picks, changes marked, 取消 / 确认.
-import { Fragment, useEffect, useState } from "react";
-import { useQueryClient } from "@tanstack/react-query";
+import { Fragment, useEffect, useRef, useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, Pencil } from "@/shared/icons";
 import { errorText, useToast } from "@/shared/feedback";
 import { Tip } from "@/shared/handParts";
@@ -38,8 +38,12 @@ function CardFields(props: { fields: CardField[] }) {
 const FEW = 8;
 
 /** A delete: every record with its own tick (none when there is one: the item's does), then what else changes. */
-function DoomedList(props: { doomed: CardDoomed; pending: boolean; busy: boolean; keeps: (i: number) => boolean; onToggle: (i: number) => void }) {
-  const { items, notes } = props.doomed;
+function DoomedList(props: { doomed: CardDoomed; runId: number; position: number; skip: number[]; pending: boolean; busy: boolean; keeps: (i: number) => boolean; onToggle: (i: number) => void }) {
+  const { items } = props.doomed;
+  // some kept: what else changes is counted again
+  const some = props.pending && props.skip.length > 0 && props.skip.length < items.length;
+  const fresh = useQuery({ queryKey: ["youzi", "card-doom", props.runId, props.position, items, props.skip], queryFn: () => youziApi.cardDoom(props.runId, props.position, props.skip), enabled: some, placeholderData: (old) => old });
+  const notes = (some && fresh.data) || props.doomed.notes;
   const [open, setOpen] = useState(false);
   const many = items.length > FEW;
   const rows = (
@@ -53,7 +57,7 @@ function DoomedList(props: { doomed: CardDoomed; pending: boolean; busy: boolean
           </span>
         );
         return (
-          <li key={`${r.kind}:${r.id}`}>
+          <li key={`${r.kind}:${r.id}:${r.title}`}>
             {props.pending && items.length > 1 ? (
               <label className="flex items-start gap-1.5">
                 <input type="checkbox" checked={!props.keeps(i)} disabled={props.busy} onChange={() => props.onToggle(i)} className="mt-0.5 size-3 shrink-0 accent-[var(--primary)]" />
@@ -104,6 +108,17 @@ export function ProposalCard(props: { card: Card; streaming: boolean; onOpen: (r
   const [kept, setKept] = useState<Set<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
   const pending = card.state === "pending";
+  // an item 柚子 replaced: what was ticked in it no longer means the same
+  const shape = useRef(new Map<number, string>());
+  useEffect(() => {
+    const now = new Map(card.items.map((i) => [i.position, JSON.stringify([i.title, i.doomed?.items.map((x) => [x.kind, x.id, x.title]), i.options?.map((o) => [o.title, o.fields])])]));
+    const moved = [...shape.current].filter(([p, s]) => now.get(p) !== s).map(([p]) => p);
+    shape.current = now;
+    if (!moved.length || !pending) return;
+    setOff((s) => new Set([...s].filter((p) => !moved.includes(p))));
+    setChosen((m) => new Map([...m].filter(([p]) => !moved.includes(p))));
+    setKept((s) => new Set([...s].filter((k) => !moved.includes(Number(k.split(":")[0])))));
+  }, [card.items, pending]);
   const skipOf = (i: Card["items"][number]) => (i.doomed?.items ?? []).flatMap((_, k) => (kept.has(`${i.position}:${k}`) ? [k] : []));
   const isOn = (i: Card["items"][number]) => !off.has(i.position) && !(i.doomed && skipOf(i).length === i.doomed.items.length);
   const ticked = card.items.filter(isOn);
@@ -143,7 +158,7 @@ export function ProposalCard(props: { card: Card; streaming: boolean; onOpen: (r
           const w = it.written;
           const choosing = pending && it.options;
           const pick = chosen.get(it.position);
-          const fields = choosing ? (pick != null ? it.options![pick].fields : []) : it.fields;
+          const fields = choosing ? (pick != null ? (it.options![pick]?.fields ?? []) : []) : it.fields;
           return (
             <li key={it.position} className={`flex items-start gap-2 px-3 py-2 ${!pending && !w ? "text-muted-foreground" : ""}`}>
               <input
@@ -185,7 +200,7 @@ export function ProposalCard(props: { card: Card; streaming: boolean; onOpen: (r
                   </div>
                 )}
                 {!pending && it.options && !w && <p className="mt-0.5 text-xs">{it.title}</p>}
-                {it.doomed && <DoomedList doomed={it.doomed} pending={pending} busy={busy} keeps={(k) => off.has(it.position) || kept.has(`${it.position}:${k}`)} onToggle={(k) => toggleOne(it, k)} />}
+                {it.doomed && <DoomedList doomed={it.doomed} runId={card.runId} position={it.position} skip={skipOf(it)} pending={pending} busy={busy} keeps={(k) => off.has(it.position) || kept.has(`${it.position}:${k}`)} onToggle={(k) => toggleOne(it, k)} />}
                 {fields.length > 0 && <CardFields fields={fields} />}
               </div>
               {w &&

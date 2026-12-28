@@ -121,7 +121,7 @@ pub fn plan(c: &Connection, tool: &str, a: &Value, question: &str, today: &str) 
                 "pinned" | "archived" | "restore" | "stopped" | "undo" | "follow_up" if !v.is_boolean() => return Err(format!("{k} 请写 true 或 false")),
                 "status" if matches!(tool, FINISH_LESSON | made::TOOL) && !matches!(v.as_str(),Some("done"|"doing"|"todo")) => return Err("status 请写 done、doing 或 todo".into()),
                 "amount" | "was" if cents(a,k).is_none_or(|n| n <= 0) => return Err(format!("{k} 请写正数金额")),
-                "add" | "pack" | "unpack" | "remove" if !v.is_string() && !v.as_array().is_some_and(|xs| xs.iter().all(|x| x.as_str().is_some_and(|x| !x.trim().is_empty()))) => return Err(format!("{k} 请写物品名数组")),
+                "add" | "pack" | "unpack" if !v.is_string() && !v.as_array().is_some_and(|xs| xs.iter().all(|x| x.as_str().is_some_and(|x| !x.trim().is_empty()))) => return Err(format!("{k} 请写物品名数组")),
                 _ => (),
             }
         }
@@ -476,7 +476,7 @@ fn add_trip(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Pl
 
 fn edit_trip(c: &Connection, a: &Value, question: &str, today: &str) -> Result<Plan, String> {
     let (add, pack) = (list(a, "add"), list(a, "pack"));
-    let (unpack, remove) = (list(a,"unpack"),list(a,"remove"));
+    let unpack = list(a,"unpack");
     let mut patch = json!({});
     if let Some(n) = text(a, "name", 100) {
         patch["name"] = json!(n);
@@ -486,7 +486,7 @@ fn edit_trip(c: &Connection, a: &Value, question: &str, today: &str) -> Result<P
     }
     if !a["note"].is_null() { patch["note"] = a["note"].clone(); }
     let edits = patch.as_object().is_some_and(|o| !o.is_empty());
-    if add.is_empty() && pack.is_empty() && unpack.is_empty() && remove.is_empty() && !edits {
+    if add.is_empty() && pack.is_empty() && unpack.is_empty() && !edits {
         return Err("没说要改名称、出发日期或加上、装好哪些东西".into());
     }
     let trips = packing::trips(c)?;
@@ -522,20 +522,19 @@ fn edit_trip(c: &Connection, a: &Value, question: &str, today: &str) -> Result<P
             }
         }
         let mut extra = vec![];
-        let (mut undone,mut removed) = (vec![],vec![]);
-        for (names,label,ids) in [(&unpack,"取消装好",&mut undone),(&remove,"去掉",&mut removed)] {
+        let mut undone = vec![];
+        {
             let mut matched = vec![];
-            for n in names {
+            for n in &unpack {
                 let found = fit(items.iter().collect(), |i| i.name.clone(), n);
                 let [i] = found.as_slice() else { continue 'trips };
-                if label == "取消装好" && i.packed != Some(true) { continue 'trips }
-                if packed.iter().any(|p| p.0 == i.id) || ids.contains(&i.id) { return Err(format!("「{n}」请只写一个动作")) }
-                ids.push(i.id);
+                if i.packed != Some(true) { continue 'trips }
+                if packed.iter().any(|p| p.0 == i.id) || undone.contains(&i.id) { return Err(format!("「{n}」请只写一个动作")) }
+                undone.push(i.id);
                 matched.push(i.name.clone());
             }
-            if !matched.is_empty() { extra.push(Field { label: label.into(), before: None, after: matched.join("、"), long: false }); }
+            if !matched.is_empty() { extra.push(Field { label: "取消装好".into(), before: None, after: matched.join("、"), long: false }); }
         }
-        if undone.iter().any(|id| removed.contains(id)) { return Err("同一件物品不能同时 unpack 和 remove".into()) }
         if new.is_empty() && packed.is_empty() && extra.is_empty() && !edits { continue; }
         if !new.is_empty() {
             extra.push(Field { label: "加上".into(), before: None, after: new.join("、"), long: false });
@@ -543,13 +542,13 @@ fn edit_trip(c: &Connection, a: &Value, question: &str, today: &str) -> Result<P
         if !packed.is_empty() {
             extra.push(Field { label: "装好".into(), before: None, after: packed.iter().map(|p| p.1.as_str()).collect::<Vec<_>>().join("、"), long: false });
         }
-        plan.ops.push((Op::EditTrip { id: t.id, patch: edits.then(|| patch.clone()), add: new, pack: packed.into_iter().map(|p| p.0).collect(), unpack: undone, remove: removed }, extra));
+        plan.ops.push((Op::EditTrip { id: t.id, patch: edits.then(|| patch.clone()), add: new, pack: packed.into_iter().map(|p| p.0).collect(), unpack: undone }, extra));
     }
     if !missing.is_empty() {
         plan.note = Some(format!("清单里没找到（或已经装好了）：{}", missing.join("、")));
     }
     if plan.ops.is_empty() {
-        if !unpack.is_empty() || !remove.is_empty() { return Err("请核对物品全名，unpack 只能选已装好的物品".into()) }
+        if !unpack.is_empty() { return Err("请核对物品全名，unpack 只能选已装好的物品".into()) }
         return Err(plan.note.unwrap_or_else(|| "要加的都已经在清单里了".into()));
     }
     plan.more = plan.ops.len().saturating_sub(MAX);

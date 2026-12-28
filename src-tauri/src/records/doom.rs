@@ -419,6 +419,8 @@ pub fn restored(c: &Connection, one: &One) -> bool {
     if let Some(k) = Kind::parse(&one.kind) {
         let live = if k == Kind::Article { " AND trashed_at IS NULL" } else { "" };
         c.query_row(&format!("SELECT 1 FROM {} WHERE id=?1{live}", k.table()), [one.id], |_| Ok(())).is_ok()
+            // (its id may have gone to a newer record)
+            && (k == Kind::Article || doomed(c, &[(k, one.id)]).is_ok_and(|d| d.items.first().is_some_and(|x| x.title == one.title)))
     } else {
         let t = if one.kind == "article_tag" { &articles::TABLES } else { &notes::TABLES };
         c.query_row(&format!("SELECT 1 FROM {} WHERE tag=?1 OR substr(tag,1,length(?1)+1)=?1||'/'", t.tags), [&one.title], |_| Ok(())).is_ok()

@@ -174,9 +174,9 @@ pub fn definition(tool: &str, access: &Access) -> Option<Value> {
             "status": s("走到哪一步"), "day": string, "undo": flag, "follow_up": flag, "note": s("追加"), "new_note": s("替换，空串清空")
         }), vec!["action"]),
         FINISH_LESSON => ("drawing", "提议更新画画课节，默认画完", json!({ "id":id, "status":{"type":"string","enum":["done","doing","todo"]}, "note":s("备注"), "course": s("课程"), "lesson": s("课节编号或名称，默认下一节") }), vec![]),
-        "pomelo_write_trip" => ("packing", "提议新建或改出行\n- 加物品、装好、取消装好、去掉都写物品名", json!({
+        "pomelo_write_trip" => ("packing", "提议新建或改出行\n- 加物品、装好、取消装好都写物品名\n- 去掉物品用 pomelo_delete 的 trip_item", json!({
             "name": string, "depart_on": string, "template": string, "note": string, "id": id, "trip": s("原名称，默认未出发"),
-            "add": words, "pack": words, "unpack": words, "remove": words
+            "add": words, "pack": words, "unpack": words
         }), vec!["action"]),
         "pomelo_write_note" => ("notes", "提议记或改随手笔记，全文用 content，局部用 old 换成 new", json!({
             "id": id, "pinned": flag, "content": string, "find": s("原文里的字"), "old": string, "new": string

@@ -1175,6 +1175,10 @@ export const talkHandlers: Record<string, (a: Args) => unknown> = {
     pkb.own.set(`s${a.sessionId}`, a.libraryIds as number[]);
     return null;
   },
+  youzi_card_doom: (a) => {
+    const op = pky.cards.get(a.runId as number)?.items.find((i) => i.position === a.position)?.op;
+    return pDoomNotes((op?.items as Parameters<typeof pDoomNotes>[0]).filter((_, i) => !(a.skip as number[]).includes(i)));
+  },
   youzi_card_confirm: (a) => {
     const c = pky.cards.get(a.runId as number);
     if (!c) throw "找不到这张卡片";

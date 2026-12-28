@@ -887,7 +887,7 @@
   },
   {
     "function": {
-      "description": "提议新建或改出行\n- 加物品、装好、取消装好、去掉都写物品名",
+      "description": "提议新建或改出行\n- 加物品、装好、取消装好都写物品名\n- 去掉物品用 pomelo_delete 的 trip_item",
       "name": "pomelo_write_trip",
       "parameters": {
         "properties": {
@@ -917,12 +917,6 @@
             "type": "string"
           },
           "pack": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "remove": {
             "items": {
               "type": "string"
             },
