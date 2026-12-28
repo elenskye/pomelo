@@ -114,12 +114,12 @@ fn tools_instructions_and_the_mock() {
     assert!(some.contains("- 能用的\n  - pdf_read 按页读，扫描页在本机识别\n  - pdf_find 按字找，繁简、跨行都找得到\n  - pdf_info 看页数和信息\n- 页码") && !some.contains("pdf_render") && !some.contains("pdf_outline") && !some.contains("mathpix"), "{some}");
     // …and no `engine` at all: nothing points at pdf_*, 读文件 / 查知识库 read the PDFs
     let none = instructions_with(&all, &|_| false, &|k| md::default(k).to_string());
-    assert!(!none.contains("pdf_") && !none.contains("general-pdf-toolkit") && none.contains("general-file-reader（pomelo_file）") && none.contains("general-knowledge-base（pomelo_kb）"), "{none}");
+    assert!(!none.contains("pdf_") && !none.contains("PDF 工具箱") && none.contains("读文件（pomelo_file）") && none.contains("知识库（pomelo_kb）"), "{none}");
     // a body I changed is what goes, under the program's name and when to use it
     let mine = instructions_with(&all, &|n| n == web::TOOL, &|k| if k == WEB { "只搜英文网站。".into() } else { md::default(k).into() });
-    assert!(mine.contains(&format!("## general-web-search（web_tavily）\n{}\n只搜英文网站。", md::description(WEB))) && !mine.contains("第一次搜得不够") && mine.contains("- 找内容先用 search，问有哪些文件时用 files"), "{mine}");
+    assert!(mine.contains(&format!("## 联网搜索（web_tavily）\n{}\n只搜英文网站。", md::description(WEB))) && !mine.contains("第一次搜得不够") && mine.contains("- 找内容先用 search，问有哪些文件时用 files"), "{mine}");
     // 联网搜索 is named only when the reply has web_tavily
-    assert!(!none.contains("general-web-search"), "{none}");
+    assert!(!none.contains("联网搜索"), "{none}");
     assert_eq!(mock_calls("上网搜一下 台风路径")[0], (web::TOOL, json!({ "query": "台风路径" })));
     assert_eq!(mock_calls("查一下《三体》的作者")[0], (WORKS_TOOL, json!({ "kind": "book", "titles": ["三体"] })));
     assert_eq!(mock_calls("《霸王别姬》的导演是谁")[0].1["kind"], "film");
@@ -137,7 +137,7 @@ fn tools_instructions_and_the_mock() {
     assert_eq!(mock_calls("合同.pdf 有几页")[0].0, "pdf_info");
     assert!(mock_calls("你好").is_empty());
     // Excel 工具箱: what this reply has of it, the mock's calls (kept only when offered: data.rs)
-    assert!(text.contains("general-excel-toolkit（excel_*）") && text.contains("excel_outline 看结构") && text.contains("- 改表格用 excel_edit、excel_format") && text.contains("- 出新的表格用 excel_create") && !text.contains("这次只能读"), "{text}");
+    assert!(text.contains("Excel 工具箱（excel_*）") && text.contains("excel_outline 看结构") && text.contains("- 改表格用 excel_edit、excel_format") && text.contains("- 出新的表格用 excel_create") && !text.contains("这次只能读"), "{text}");
     let reading = instructions_with(&all, &|n| ["excel_outline", "excel_read", "excel_find"].contains(&n), &|k| md::default(k).to_string());
     assert!(reading.contains("这次只能读"), "{reading}");
     let writing = instructions_with(&all, &|n| ["excel_read", "excel_edit", "excel_create"].contains(&n), &|k| md::default(k).to_string());
@@ -147,10 +147,10 @@ fn tools_instructions_and_the_mock() {
     assert_eq!(mock_calls("预算.xlsx 里最贵的是哪项")[0], ("excel_read", json!({ "file": "预算.xlsx" })));
     assert_eq!(mock_calls("把这些存成 Excel")[0].0, "excel_create");
     // Word 工具箱: the built-in list has it; no `engine` at all, no line…
-    assert!(text.contains("general-word-toolkit") && !none.contains("word_"), "{text}");
+    assert!(text.contains("Word 工具箱") && !none.contains("word_"), "{text}");
     // …and a reply with only some of its tools has just those
     let word = instructions_with(&all, &|n| ["word_outline", "word_read", "word_edit", "word_create"].contains(&n), &|k| md::default(k).to_string());
-    assert!(word.contains("general-word-toolkit（word_*）") && word.contains("word_outline 看结构") && word.contains("- 改 Word 用 word_edit\n- 出新的 Word 用 word_create") && !word.contains("word_find") && word.contains("署名「柚子」") && !word.contains("word_pages"), "{word}");
+    assert!(word.contains("Word 工具箱（word_*）") && word.contains("word_outline 看结构") && word.contains("- 改 Word 用 word_edit\n- 出新的 Word 用 word_create") && !word.contains("word_find") && word.contains("署名「柚子」") && !word.contains("word_pages"), "{word}");
     let word = instructions_with(&all, &|n| ["word_format", "word_style", "word_math_edit", "word_clean", "word_compare", "word_note", "word_ref"].contains(&n), &|k| md::default(k).to_string());
     assert!(word.contains("- 改 Word 用 word_format、word_style、word_math_edit、word_clean、word_note、word_ref\n- 出新的 Word 用 word_compare"), "{word}");
     let new_only = instructions_with(&all, &|n| n == "word_create", &|k| md::default(k).to_string());

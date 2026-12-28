@@ -123,19 +123,19 @@ pub const PROMPTS: &[Prompt] = &[
     entry("chat.greeting", "先开口", "对话", false, |_| memory::GREETING.to_string()),
     entry("chat.hello", "清空后先开口", "对话", false, |_| memory::HELLO.to_string()),
     // 技能: each built-in skill's body (skills/md.rs), what the 【技能】 part says about how to use it
-    edit("skill.books", "general-book-lookup", "技能", || skills::md::default(skills::BOOKS).to_string(), &[], |s| s.part("skill.books")),
-    edit("skill.films", "general-film-lookup", "技能", || skills::md::default(skills::FILMS).to_string(), &[], |s| s.part("skill.films")),
-    edit("skill.web", "general-web-search", "技能", || skills::md::default(skills::WEB).to_string(), &[], |s| s.part("skill.web")),
-    edit("skill.files", "general-file-reader", "技能", || skills::md::default(skills::FILES).to_string(), &[], |s| s.part("skill.files")),
-    edit("skill.kb", "general-knowledge-base", "技能", || skills::md::default(skills::KB).to_string(), &[], |s| s.part("skill.kb")),
-    edit("skill.pdf", "general-pdf-toolkit", "技能", || skills::md::default(skills::PDF).to_string(), &[], |s| s.part("skill.pdf")),
-    edit("skill.word", "general-word-toolkit", "技能", || skills::md::default(skills::WORD).to_string(), &[], |s| s.part("skill.word")),
-    edit("skill.text", "general-text-toolkit", "技能", || skills::md::default(skills::TEXT).to_string(), &[], |s| s.part("skill.text")),
-    edit("skill.excel", "general-excel-toolkit", "技能", || skills::md::default(skills::EXCEL).to_string(), &[], |s| s.part("skill.excel")),
-    edit("skill.seeker", "seeker-toolkit", "技能", || skills::md::default(skills::SEEKER).to_string(), &[], |s| s.part("skill.seeker")),
-    edit("skill.qbank_resume", "rater-qbank-resume", "技能", || skills::md::default(skills::QBANK_RESUME).to_string(), &[], |s| s.part("skill.qbank_resume")),
-    edit("skill.qbank_general", "rater-qbank-general", "技能", || skills::md::default(skills::QBANK_GENERAL).to_string(), &[], |s| s.part("skill.qbank_general")),
-    edit("skill.qbank_job", "rater-qbank-job", "技能", || skills::md::default(skills::QBANK_JOB).to_string(), &[], |s| s.part("skill.qbank_job")),
+    edit("skill.books", "书单检索", "技能", || skills::md::default(skills::BOOKS).to_string(), &[], |s| s.part("skill.books")),
+    edit("skill.films", "影单检索", "技能", || skills::md::default(skills::FILMS).to_string(), &[], |s| s.part("skill.films")),
+    edit("skill.web", "联网搜索", "技能", || skills::md::default(skills::WEB).to_string(), &[], |s| s.part("skill.web")),
+    edit("skill.files", "读文件", "技能", || skills::md::default(skills::FILES).to_string(), &[], |s| s.part("skill.files")),
+    edit("skill.kb", "知识库", "技能", || skills::md::default(skills::KB).to_string(), &[], |s| s.part("skill.kb")),
+    edit("skill.pdf", "PDF 工具箱", "技能", || skills::md::default(skills::PDF).to_string(), &[], |s| s.part("skill.pdf")),
+    edit("skill.word", "Word 工具箱", "技能", || skills::md::default(skills::WORD).to_string(), &[], |s| s.part("skill.word")),
+    edit("skill.text", "文本工具箱", "技能", || skills::md::default(skills::TEXT).to_string(), &[], |s| s.part("skill.text")),
+    edit("skill.excel", "Excel 工具箱", "技能", || skills::md::default(skills::EXCEL).to_string(), &[], |s| s.part("skill.excel")),
+    edit("skill.seeker", "Seeker 资料", "技能", || skills::md::default(skills::SEEKER).to_string(), &[], |s| s.part("skill.seeker")),
+    edit("skill.qbank_resume", "简历题", "技能", || skills::md::default(skills::QBANK_RESUME).to_string(), &[], |s| s.part("skill.qbank_resume")),
+    edit("skill.qbank_general", "通用题", "技能", || skills::md::default(skills::QBANK_GENERAL).to_string(), &[], |s| s.part("skill.qbank_general")),
+    edit("skill.qbank_job", "突击题", "技能", || skills::md::default(skills::QBANK_JOB).to_string(), &[], |s| s.part("skill.qbank_job")),
     // the toolboxes (the engine's write tools, drafts.rs): what a step says (all the toolboxes')
     entry("skill.excel.card", "工具箱 · 改好了", "技能", false, |_| format!("{}\n{}\n{}\n{}\n{}", super::drafts::CARDED, super::drafts::CARDED_NEW, super::drafts::CARDED_HELD, super::drafts::CARDED_NEW_HELD, super::drafts::NOT_CARDED)),
     // 对话: reading long attachments in parts (on the conversation's own model)
@@ -446,6 +446,19 @@ mod tests {
         assert!(text("chat.data").contains(cite::INSTRUCTIONS));
     }
 
+    #[test]
+    fn prompt_tool_names_are_registered() {
+        let (pomelo, youzi) = seeded();
+        let (today, act) = Sources::pomelo(&pomelo);
+        let (seeker, rater) = Sources::youzi(&youzi);
+        let s = Sources { today, act, seeker, rater, mine: HashMap::new() };
+        for p in shown(&s, &HashMap::new()) {
+            for name in p.text.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').filter(|w| w.starts_with("pomelo_")) {
+                assert!(tools::spec_of(name).is_some(), "{}: {}", p.key, name);
+            }
+        }
+    }
+
     /// Every prompt as sent, written to the file POMELO_PROMPTS_OUT names, to read them through:
     /// `POMELO_PROMPTS_OUT=<file> cargo test --offline dump_all -- --ignored`.
     #[test]
@@ -482,6 +495,8 @@ mod tests {
         let of = |key: &str| shown(&Sources { today: "2026-10-12".into(), mine: mine(&c).unwrap(), ..Default::default() }, &bases(&c).unwrap()).into_iter().find(|p| p.key == key).unwrap();
         put("skill.web", &format!("{head}- 只搜英文网站"), Some(&format!("{head}- 旧的做法")));
         assert_eq!(part(&c, "skill.web"), "- 只搜英文网站");
+        let sent = skills::instructions_in(&c, &[skills::skill(skills::WEB).unwrap()], &[skills::web::TOOL]);
+        assert!(sent.contains("联网搜索") && sent.contains("只搜英文网站") && !sent.contains("general-web-search"));
         assert_eq!(changed(&c, "skill.web").unwrap().as_deref(), Some("- 只搜英文网站"));
         // the built-in body changed since: the dot, against the old body
         let p = of("skill.web");

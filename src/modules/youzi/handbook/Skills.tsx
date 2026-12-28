@@ -220,7 +220,7 @@ function MySkillPane(props: { skill: Skill; onDeleted: () => void }) {
   );
 }
 
-/** The contact general-book-lookup / general-film-lookup send to Wikidata and Open Library (one for both). */
+/** The contact 书单检索 / 影单检索 send to Wikidata and Open Library (one for both). */
 function ContactField(props: { value: string | null }) {
   const qc = useQueryClient();
   const toast = useToast();

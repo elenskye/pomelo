@@ -135,7 +135,7 @@ pub const SKILLS: &[Skill] = &[
     Skill {
         key: BOOKS,
         group: Group::Works,
-        name: "general-book-lookup",
+        name: "书单检索",
         tool: WORKS_TOOL,
         flow: &[
             s("书名（和作者）"),
@@ -150,7 +150,7 @@ pub const SKILLS: &[Skill] = &[
     Skill {
         key: FILMS,
         group: Group::Works,
-        name: "general-film-lookup",
+        name: "影单检索",
         tool: WORKS_TOOL,
         flow: &[
             s("名称（和导演）"),
@@ -166,7 +166,7 @@ pub const SKILLS: &[Skill] = &[
     Skill {
         key: WEB,
         group: Group::Web,
-        name: "general-web-search",
+        name: "联网搜索",
         tool: web::TOOL,
         flow: &[
             s("问题"),
@@ -180,7 +180,7 @@ pub const SKILLS: &[Skill] = &[
     Skill {
         key: FILES,
         group: Group::Files,
-        name: "general-file-reader",
+        name: "读文件",
         tool: files::TOOL,
         flow: &[
             s("这个问题带的文件"),
@@ -196,7 +196,7 @@ pub const SKILLS: &[Skill] = &[
     Skill {
         key: KB,
         group: Group::Kb,
-        name: "general-knowledge-base",
+        name: "知识库",
         tool: KB_TOOL,
         flow: &[
             s("问题"),
@@ -212,7 +212,7 @@ pub const SKILLS: &[Skill] = &[
     Skill {
         key: PDF,
         group: Group::Pdf,
-        name: "general-pdf-toolkit",
+        name: "PDF 工具箱",
         tool: "pdf_read",
         flow: &[
             s("这个问题带的 PDF、知识库里的 PDF"),
@@ -229,7 +229,7 @@ pub const SKILLS: &[Skill] = &[
     Skill {
         key: WORD,
         group: Group::Office,
-        name: "general-word-toolkit",
+        name: "Word 工具箱",
         tool: "word_read",
         flow: &[
             s("这个问题带的 Word、知识库里的 Word（.docx 能改）"),
@@ -253,7 +253,7 @@ pub const SKILLS: &[Skill] = &[
     Skill {
         key: TEXT,
         group: Group::Text,
-        name: "general-text-toolkit",
+        name: "文本工具箱",
         tool: "txt_read",
         flow: &[
             s("这个问题带的 Markdown / 文本、知识库里的（.md、.txt 能改）"),
@@ -275,7 +275,7 @@ pub const SKILLS: &[Skill] = &[
     Skill {
         key: EXCEL,
         group: Group::Office,
-        name: "general-excel-toolkit",
+        name: "Excel 工具箱",
         tool: "excel_read",
         flow: &[
             s("这个问题带的表格、知识库里的表格（.xlsx、.xlsm、.csv、.tsv 能改）"),
@@ -299,7 +299,7 @@ pub const SKILLS: &[Skill] = &[
     Skill {
         key: SEEKER,
         group: Group::Career,
-        name: "seeker-toolkit",
+        name: "Seeker 资料",
         tool: seeker::TOOL,
         flow: &[
             s("问到求职资料"),
@@ -314,7 +314,7 @@ pub const SKILLS: &[Skill] = &[
     Skill {
         key: QBANK_RESUME,
         group: Group::Career,
-        name: "rater-qbank-resume",
+        name: "简历题",
         tool: qbank::TOOL,
         flow: &[
             s("柚子写出经历、题目里的字或卡片编号"),
@@ -330,7 +330,7 @@ pub const SKILLS: &[Skill] = &[
     Skill {
         key: QBANK_GENERAL,
         group: Group::Career,
-        name: "rater-qbank-general",
+        name: "通用题",
         tool: qbank::TOOL,
         flow: &[
             s("柚子写出题目里的字或卡片编号"),
@@ -345,7 +345,7 @@ pub const SKILLS: &[Skill] = &[
     Skill {
         key: QBANK_JOB,
         group: Group::Career,
-        name: "rater-qbank-job",
+        name: "突击题",
         tool: qbank::TOOL,
         flow: &[
             s("柚子写出岗位、题目里的字或卡片编号"),

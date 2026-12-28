@@ -339,12 +339,12 @@ fn entries_hold_together() {
     assert_eq!((todo.group, todo.gate, todo.effect), ("查数据", Some("一步一步"), Effect::Read));
     assert!(todo.params.iter().any(|p| p.name == "view" && p.required && p.kind.starts_with("string：")));
     let pdf = listed.iter().find(|t| t.name == "pdf_read").unwrap();
-    assert_eq!((pdf.skill.as_deref(), pdf.who.as_slice()), (Some("general-pdf-toolkit"), ["对话", "复盘记录", "Worker"].as_slice()));
+    assert_eq!((pdf.skill.as_deref(), pdf.who.as_slice()), (Some("PDF 工具箱"), ["对话", "复盘记录", "Worker"].as_slice()));
     // an engine tool's name in Chinese is the engine's own short name
     assert_eq!(pdf.label, cat.tools.iter().find(|t| t.1.name == "pdf_read").unwrap().1.title);
     // a merged tool: its skills, its fields per action
     let qbank = listed.iter().find(|t| t.name == skills::qbank::TOOL).unwrap();
-    assert_eq!(qbank.skill.as_deref(), Some("rater-qbank-resume · rater-qbank-general · rater-qbank-job"));
+    assert_eq!(qbank.skill.as_deref(), Some("简历题 · 通用题 · 突击题"));
 }
 
 #[test]

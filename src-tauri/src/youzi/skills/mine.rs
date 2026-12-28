@@ -20,6 +20,8 @@ use super::super::tools::modern;
 pub const PREFIX: &str = "my:";
 /// Reads a skill's body.
 pub const TOOL: &str = "pomelo_skill";
+/// Former built-in names remain reserved.
+const OLD_NAMES: &[&str] = &["general-book-lookup", "general-film-lookup", "general-web-search", "general-file-reader", "general-knowledge-base", "general-pdf-toolkit", "general-word-toolkit", "general-text-toolkit", "general-excel-toolkit", "seeker-toolkit", "rater-qbank-resume", "rater-qbank-general", "rater-qbank-job"];
 const NAME_MAX: usize = 40;
 const SKILL_MAX: usize = 20_000;
 const TOOLS_MAX: usize = 30;
@@ -99,7 +101,7 @@ pub fn save(conn: &Connection, id: Option<i64>, md: &str, tools: &[String]) -> R
         return Err(format!("SKILL.md 最多 {SKILL_MAX} 字"));
     }
     let (name, _, _) = parse(md)?;
-    if super::SKILLS.iter().any(|s| s.name == name) || conn.query_row("SELECT 1 FROM my_skills WHERE name = ?1 AND id IS NOT ?2", params![name, id], |_| Ok(())).optional().map_err(err)?.is_some() {
+    if super::SKILLS.iter().any(|s| s.name == name) || OLD_NAMES.contains(&name.as_str()) || conn.query_row("SELECT 1 FROM my_skills WHERE name = ?1 AND id IS NOT ?2", params![name, id], |_| Ok(())).optional().map_err(err)?.is_some() {
         return Err(format!("已经有叫「{name}」的技能了"));
     }
     let mut picked: Vec<String> = vec![];
@@ -228,6 +230,15 @@ mod tests {
         c.execute("INSERT INTO card_items (run_id, position, tool, module, title, fields, input) VALUES ((SELECT max(id) FROM runs), 0, 'pomelo_side_open', 'side', 'x', '[]', ?1)", [json!({ "setup": { "tools": [format!("{PREFIX}{a}")] } }).to_string()]).unwrap();
         delete(&c, a).unwrap();
         assert!(save(&c, None, &md("b"), &[]).unwrap() > a);
+    }
+
+    #[test]
+    fn built_in_names_and_their_old_names_are_reserved() {
+        let c = crate::youzi::store::tests::memory_db();
+        for name in super::super::SKILLS.iter().map(|s| s.name).chain(OLD_NAMES.iter().copied()) {
+            let md = format!("---\nname: {name}\ndescription: d\n---\n做法");
+            assert!(save(&c, None, &md, &[]).is_err(), "{name}");
+        }
     }
 
     #[test]
