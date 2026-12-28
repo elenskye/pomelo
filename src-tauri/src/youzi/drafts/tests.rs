@@ -1233,6 +1233,33 @@ fn a_comparisons_next_page_makes_no_file() {
     assert_eq!(b.card().items.len(), 1);
 }
 
+/// What a draft was made from in the 知识库 stays with it, step after step (chat/gate.rs: a source closed since).
+#[test]
+fn a_draft_keeps_the_sources_it_holds() {
+    let samples = engine_image::samples::generate();
+    let photo = &samples.iter().find(|(n, _)| n == "oriented-6.jpg").unwrap().1;
+    let Some(mut b) = direct("draft-sources", "空.txt", b"x") else { return };
+    b.files.clear();
+    let at = b.dir.join("图.jpg");
+    std::fs::write(&at, photo).unwrap();
+    let kb = crate::youzi::knowledge::KbRef { source: 7, path: "图.jpg".into(), library: "生活".into() };
+    let allowed = [Allowed { id: "生活/图.jpg".into(), path: at, artifact: None, kb: Some(kb) }];
+    let mut step = |tool: &str, args: Value| {
+        let mut allowed = allowed.to_vec();
+        b.draft.over(&mut allowed);
+        let p = plan(&b.c, &b.draft, &[], tool, &args, &b.place, &b.cat).unwrap();
+        let out = match call(&b.cat, &p, &allowed, who(), &|| false).unwrap() {
+            Called::Done(out) => out,
+            other => panic!("{tool}: {other:?}"),
+        };
+        settle(&b.c, &mut b.draft, &p, &allowed, &out, &b.cat).map(|_| b.draft.staged.clone().unwrap().kb)
+    };
+    assert!(step("ppt_create", json!({ "name": "vault", "pages": [{ "layout": "仅标题", "fill": [{ "slot": "标题", "text": "x" }] }] })).is_err());
+    assert_eq!(step("ppt_create", json!({ "name": "相册", "pages": [{ "layout": "仅标题", "fill": [{ "slot": "标题", "text": "照片" }] }] })).unwrap(), Vec::<i64>::new());
+    assert_eq!(step("ppt_object", json!({ "file": "相册.pptx", "edits": [{ "action": "add", "page": 1, "object": { "box": [10, 25, 50, 60], "picture": { "src": "生活/图.jpg", "alt": "照片" } } }] })).unwrap(), [7]);
+    assert_eq!(step("ppt_edit", json!({ "file": "相册.pptx", "edits": [{ "action": "set_notes", "page": 1, "text": "备注" }] })).unwrap(), [7]);
+}
+
 /// A new file made from an attachment is named after it, not after Pomelo's copy.
 #[test]
 fn a_new_file_takes_the_attachments_name() {

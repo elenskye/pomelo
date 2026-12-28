@@ -174,6 +174,8 @@ pub struct Staged {
     pub path: PathBuf,
     /// A workbook excel_create / a document word_create made.
     pub new: bool,
+    /// The 知识库 sources it holds something of.
+    pub kb: Vec<i64>,
 }
 
 /// A reply's drafts: a temporary folder (gone with the reply) and its latest version of the file.
@@ -447,6 +449,9 @@ pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allo
         Some(t) => t.id.clone(),
         None => new_name(),
     };
+    if new && crate::youzi::assistants::janitor::rules::sealed_name(&id) {
+        return Err("这个名字不能用，换一个再新建".into());
+    }
     // kept: the arguments without the file it changes; the files it reads as their real paths
     let mut stored = plan.args.clone();
     if let Some(o) = stored.as_object_mut() {
@@ -455,8 +460,11 @@ pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allo
         }
         o.remove("check_only");
     }
+    let mut kb: Vec<i64> = draft.staged.as_ref().map(|s| s.kb.clone()).unwrap_or_default();
+    kb.extend(plan.target.as_ref().and_then(|t| allowed.iter().find(|a| a.id == t.id)).and_then(|a| a.kb.as_ref()).map(|k| k.source));
     for at in cat.inputs_mut(&plan.tool, &mut stored) {
         if let Some(a) = at.as_str().and_then(|w| enginekit::resolve(&list, w).ok()) {
+            kb.extend(a.kb.as_ref().map(|k| k.source));
             *at = json!(a.path.to_string_lossy());
         }
     }
@@ -506,7 +514,7 @@ pub fn settle(conn: &Connection, draft: &mut Draft, plan: &Plan, allowed: &[Allo
     tx.execute("UPDATE file_edits SET total = ?2 WHERE run_id = ?1", params![draft.run_id, step]).map_err(err)?;
     let (folder, held): (String, Option<String>) = tx.query_row("SELECT path, held FROM file_edits WHERE run_id = ?1", [draft.run_id], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
     tx.commit()?;
-    draft.staged = Some(Staged { id: id.clone(), path, new: draft.staged.as_ref().map_or(new, |s| s.new || new) });
+    draft.staged = Some(Staged { id: id.clone(), path, new: draft.staged.as_ref().map_or(new, |s| s.new || new), kb });
     let first_new = new && step == 1;
     let note = match held {
         Some(h) if first_new => CARDED_NEW_HELD.replace("〔为什么〕", held_why(&h)).replace("〔文件夹〕", &shown_folder(&folder)),

@@ -135,10 +135,12 @@ pub(super) async fn answer_with_lookups(host: &mut impl Host, tools: &[serde_jso
                 host.lookup(call, budget).await
             };
             if call.name == "ppt_create" && answer.state == "ok" && !deferred.iter().any(|d| load::name(d) == "ppt_read") {
-                let extra = host.deck_tools();
-                if !extra.is_empty() {
+                let (extra, on_demand) = host.deck_tools();
+                if on_demand && !extra.is_empty() {
                     answer.text.push_str(&format!("\n这份草稿还能用以下工具，按名加载\n{}", load::directory(&extra)));
                     deferred.to_mut().extend(extra);
+                } else {
+                    pending_add.extend(extra.into_iter().filter(|d| !active.iter().any(|a| load::name(a) == load::name(d))));
                 }
             }
             // saved before anything else awaits: a reply stopped by 插话 right after a call

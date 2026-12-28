@@ -166,6 +166,18 @@ fn scans_find_new_changed_and_gone_files() {
     assert_eq!(file_path(&src, "子/b.txt").unwrap(), root.join("子/b.txt"));
 }
 
+/// A VAULT file is never listed, a copy in the Inbox neither; a web page titled so is only a page.
+#[test]
+fn a_vault_copy_is_not_listed() {
+    let s = crate::search::store::tests::memory_db();
+    let of = |id: i64, kind: &str, name: &str| Source { id, library_id: 1, kind: kind.into(), name: name.into(), path: None, url: None, artifact_id: Some(id), deleted: false, cloud: true, copy: None };
+    for id in 1..=3 {
+        s.execute("INSERT INTO kb_docs (source_id, path, size, mtime) VALUES (?1, '', 1, 1)", [id]).unwrap();
+    }
+    let scope = Scope { sources: vec![(of(1, "file", "VAULT.png"), "库".into()), (of(2, "file", "图.png"), "库".into()), (of(3, "web", "Vault"), "库".into())], ..Default::default() };
+    assert_eq!(listed(&s, &scope).unwrap().iter().map(|l| l.shown.as_str()).collect::<Vec<_>>(), ["图.png", "Vault"]);
+}
+
 /// 查知识库 lists what the libraries hold and reads one file whole, citing what it read.
 #[test]
 fn browsing_and_reading_a_whole_file() {

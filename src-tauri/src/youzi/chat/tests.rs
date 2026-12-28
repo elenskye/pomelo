@@ -2132,15 +2132,19 @@ struct LoadScriptHost {
     executed: Vec<(String, String)>,
     recorded: std::cell::RefCell<Vec<(usize, usize, ToolCall, Query)>>,
     can_ask_history: Vec<bool>,
+    deck: (Vec<serde_json::Value>, bool),
 }
 
 impl LoadScriptHost {
     fn new(rounds: Vec<Vec<ToolCall>>) -> Self {
-        Self { rounds: rounds.into(), offered_names: vec![], offered_dirs: vec![], no_calls: vec![], seen_messages: vec![], executed: vec![], recorded: Default::default(), can_ask_history: vec![] }
+        Self { rounds: rounds.into(), offered_names: vec![], offered_dirs: vec![], no_calls: vec![], seen_messages: vec![], executed: vec![], recorded: Default::default(), can_ask_history: vec![], deck: (vec![], false) }
     }
 }
 
 impl Host for LoadScriptHost {
+    fn deck_tools(&self) -> (Vec<serde_json::Value>, bool) {
+        self.deck.clone()
+    }
     fn set_can_ask(&mut self, can_ask: bool) {
         self.can_ask_history.push(can_ask);
     }
@@ -2277,6 +2281,31 @@ fn on_demand_loading_semantics() {
     tauri::async_runtime::block_on(answer_with_lookups(&mut h, &plan.tools, &plan.deferred, &plan.preloaded, &counter, &one_round, msgs, 200_000, used)).unwrap();
     assert_eq!(h.executed.len(), 1);
     assert_eq!(h.executed[0].0, "pomelo_schedule");
+}
+
+/// A deck made in the reply can be changed in it: its tools join the directory, or (复盘记录, which has none) the next round.
+#[test]
+fn a_deck_just_made_brings_its_tools() {
+    use serde_json::json;
+    use tools::load;
+    let req = Request { prompt: "测试".into(), ..Default::default() };
+    for (scene, on_demand) in [(tools::Scene::Chat, true), (tools::Scene::Record, false)] {
+        let plain = sample_plan(scene, &tools::Situation::default(), &[]);
+        let with_deck = sample_plan(scene, &tools::Situation { ctx: skills::Ctx { slides: true, ..Default::default() }, ..Default::default() }, &[]);
+        assert_eq!(with_deck.tools.iter().any(|d| load::name(d) == load::TOOL), on_demand);
+        let mut rounds = vec![vec![call("ppt_create", json!({ "name": "x" }))]];
+        if on_demand {
+            rounds.push(vec![call(load::TOOL, json!({ "names": ["ppt_edit"] }))]);
+        }
+        rounds.push(vec![call("ppt_edit", json!({ "file": "x.pptx" }))]);
+        let mut h = LoadScriptHost::new(rounds);
+        h.deck = (if on_demand { with_deck.deferred } else { with_deck.tools }.into_iter().filter(|d| load::name(d) == "ppt_edit").collect(), on_demand);
+        // (in the chat ppt_create itself is on demand)
+        let given: Vec<_> = plain.tools.iter().chain(plain.deferred.iter().filter(|d| load::name(d) == "ppt_create")).cloned().collect();
+        let msgs = req.messages_with(0, "测试");
+        tauri::async_runtime::block_on(answer_with_lookups(&mut h, &given, &plain.deferred, &Default::default(), &Counter, &req, msgs, 200_000, 1000)).unwrap();
+        assert_eq!(h.executed.iter().map(|e| e.0.as_str()).collect::<Vec<_>>(), ["ppt_create", "ppt_edit"], "{scene:?}");
+    }
 }
 
 /// Restoring loaded tools: preserves set & order on reopen, respects branches on regenerate/switch,

@@ -4,7 +4,8 @@ use super::*;
 
 /// What the lookup loop needs around it: the app (`AppHost`) or a test.
 pub(super) trait Host {
-    fn deck_tools(&self) -> Vec<serde_json::Value> { vec![] }
+    /// What the deck just made can be read and changed with, and whether by loading it first (else: from the next round on).
+    fn deck_tools(&self) -> (Vec<serde_json::Value>, bool) { (vec![], false) }
     fn set_can_ask(&mut self, _can_ask: bool) {}
     async fn stream(&mut self, messages: Vec<Msg>, opts: Options) -> (Result<(), String>, Round);
     /// Runs one call within `budget` tokens.
@@ -144,9 +145,17 @@ impl AppHost<'_> {
             let listed = st.search.with_db(|c| knowledge::listed(c, scope)).unwrap_or_default();
             out.extend(listed.into_iter().filter_map(|l| skills::enginekit::Allowed::from_kb(l, &dir)));
         }
-        self.shared.draft.lock().unwrap_or_else(|e| e.into_inner()).over(&mut out);
-        out.retain(|a| !self.kb.is_shut_file(&a.id));
+        // (a draft made from a source closed since isn't read either)
+        if !self.draft_shut() {
+            self.shared.draft.lock().unwrap_or_else(|e| e.into_inner()).over(&mut out);
+        }
+        out.retain(|a| !self.kb.is_shut_file(&a.id) && !super::super::assistants::janitor::rules::sealed(&a.id));
         out
+    }
+
+    /// The reply's draft holds something of a source closed since.
+    fn draft_shut(&self) -> bool {
+        self.shared.draft.lock().unwrap_or_else(|e| e.into_inner()).staged.as_ref().is_some_and(|s| self.kb.any_shut(&s.kb))
     }
 
     /// Sources taken out of the 知识库, or no longer sent to a cloud model, since the reply began leave it.
@@ -310,6 +319,9 @@ impl AppHost<'_> {
         let failed = |text: String| data::Answer::failed(format!("{what} · {name} · 没成"), format!("没成：{text}"));
         if self.reads_only {
             return failed("你只能读文件，不能改或新建。".into());
+        }
+        if self.draft_shut() {
+            return failed("这份草稿用到的知识库来源刚刚移出了知识库，或不再发给云端模型，不能再接着改\n已经做好的那一版会照常放好".into());
         }
         // a new file's folder: Pomelo's own argument, decided (asked) here
         let mut args = args.clone();
@@ -557,18 +569,22 @@ pub(super) fn publish(app: &AppHandle, shared: &Shared, sources: &Sources, from:
 
 impl Host for AppHost<'_> {
     // Reapply the same scene and skill gates once the draft actually exists.
-    fn deck_tools(&self) -> Vec<serde_json::Value> {
+    fn deck_tools(&self) -> (Vec<serde_json::Value>, bool) {
         if self.shared.draft.lock().unwrap_or_else(|e| e.into_inner()).staged.is_none() {
-            return vec![];
+            return (vec![], false);
         }
         let mut s = self.situation.clone();
         s.ctx.slides = true;
         let st = self.app.state::<AppState>();
         let plan = st.youzi.with_db(|c| Ok(tools::offer(c, st.youzi.env(), &self.access, self.scene, &s))).ok().flatten();
-        plan.into_iter().flat_map(|p| p.deferred).filter(|d| {
+        let Some(plan) = plan else { return (vec![], false) };
+        // (a scene without the directory, 复盘记录: all its tools are in `tools`)
+        let on_demand = plan.tools.iter().any(|d| tools::load::name(d) == tools::load::TOOL);
+        let extra = if on_demand { plan.deferred } else { plan.tools };
+        (extra.into_iter().filter(|d| {
             let n = tools::load::name(d);
             n.starts_with("ppt_") && !self.given(n)
-        }).collect()
+        }).collect(), on_demand)
     }
 
     fn set_can_ask(&mut self, can_ask: bool) {
@@ -610,8 +626,8 @@ impl Host for AppHost<'_> {
         std::mem::take(&mut self.images)
     }
     fn withdraw(&mut self) -> Vec<(String, &'static str)> {
-        let shut = self.check_kb();
-        let gone = self.kb.withdrawn(shut, &mut self.images);
+        self.check_kb();
+        let gone = self.kb.withdrawn(&mut self.images);
         let _ = self.app.state::<AppState>().youzi.with_db(|c| gone.iter().try_for_each(|(call, text)| Kb::forget(c, self.shared.run_id, call, text)));
         gone
     }

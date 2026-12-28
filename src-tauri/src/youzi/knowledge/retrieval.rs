@@ -149,7 +149,9 @@ pub fn listed(search: &Connection, scope: &Scope) -> Result<Vec<Listed>, String>
         let rows = st.query_map([src.id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, Option<String>>(2)?, r.get::<_, Option<String>>(3)?))).map_err(err)?;
         for row in rows {
             let (path, size, date, error) = row.map_err(err)?;
-            if src.kind == "folder" && (crate::youzi::assistants::janitor::rules::sealed(src.path.as_deref().unwrap_or("")) || crate::youzi::assistants::janitor::rules::sealed(&path)) {
+            use crate::youzi::assistants::janitor::rules::sealed;
+            // (a web page's name is its title)
+            if sealed(&path) || match src.kind.as_str() { "folder" => sealed(src.path.as_deref().unwrap_or("")), "file" => sealed(&src.name), _ => false } {
                 continue;
             }
             let shown = files::numbered(&if is_copy(&src.kind) { src.name.clone() } else { format!("{}/{path}", src.name) }, &mut taken);

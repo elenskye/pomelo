@@ -162,6 +162,9 @@ mod tests {
         sources.push(att(add(&c, &dir, "截图.md", b"# x"), "截图.md"));
         let all = editable(&c, None, &sources, None, None);
         assert_eq!(all.iter().map(|e| (e.name.as_str(), e.from.as_str())).collect::<Vec<_>>(), [("求职信.docx", "附件"), ("周报.md", "附件"), ("合同.pdf", "附件"), ("预算.xlsx", "附件"), ("汇报.pptx", "附件")]);
+        // an extension counts whole: the read-only 「汇报.ppt」 isn't 「汇报.pptx」
+        assert!(pick(&all, "汇报.ppt").is_err());
+        assert!(["汇报.pptx", "汇报", "报.pptx", "/别处/汇报.pptx"].iter().all(|w| pick(&all, w).is_ok_and(|f| f.name == "汇报.pptx")));
         assert!(fits_ppt("汇报.PPTM") && !fits_ppt("汇报.ppt") && !fits_ppt("汇报.key") && !fits_ppt("汇报.potx"));
         assert_eq!(of_engine(&all, "txt").map(|e| e.name.as_str()).collect::<Vec<_>>(), ["周报.md"]);
         let tools: Vec<Value> = ["pdf_read", "pdf_edit", "pdf_redact", "pdf_split", "txt_edit", "word_create", "word_read"].iter().map(|n| serde_json::json!({ "function": { "name": n } })).collect();

@@ -24,6 +24,8 @@ struct Given {
     wrote: bool,
     /// Its images among those waiting to be sent.
     images: Range<usize>,
+    /// A source closed after it, before the round's results were sent.
+    gone: bool,
 }
 
 pub(super) struct Kb {
@@ -52,6 +54,7 @@ impl Kb {
             return false;
         }
         self.shut.extend(shut.into_iter().map(|s| s.0));
+        self.given.iter_mut().for_each(|g| g.gone = true);
         let under = |s: &knowledge::Source, file: &str| s.path.as_deref().is_some_and(|p| std::path::Path::new(file).starts_with(p));
         editable.retain(|f| {
             let keep = !f.from.starts_with(skills::toolbox::FROM_KB) || scope.sources.iter().any(|s| under(&s.0, &f.path)) || !self.shut.iter().any(|s| under(s, &f.path));
@@ -71,6 +74,11 @@ impl Kb {
         s.kb_source.is_some_and(|id| self.shut.iter().any(|x| x.id == id))
     }
 
+    /// One of these sources is gone since (what a draft was made from).
+    pub(super) fn any_shut(&self, sources: &[i64]) -> bool {
+        self.shut.iter().any(|s| sources.contains(&s.id))
+    }
+
     /// The file (as the model names it) was of a source gone since.
     pub(super) fn is_shut_file(&self, name: &str) -> bool {
         self.shut_files.iter().any(|f| f == name)
@@ -84,21 +92,18 @@ impl Kb {
             images.truncate(first);
             return withheld(if wrote { WITHHELD_WRITE } else { WITHHELD });
         }
-        self.given.push(Given { call: call.id.clone(), wrote, images: first..images.len() });
+        self.given.push(Given { call: call.id.clone(), wrote, images: first..images.len(), gone: false });
         a
     }
 
-    /// The round's results about to be sent (`shut`: `check` just now): the calls whose results aren't given after all,
-    /// and what the model gets instead; their images go.
-    pub(super) fn withdrawn(&mut self, shut: bool, images: &mut Vec<Image>) -> Vec<(String, &'static str)> {
-        let given = std::mem::take(&mut self.given);
-        if !shut {
-            return vec![];
-        }
-        for g in given.iter().rev() {
+    /// The round's results about to be sent (after a last `check`): the calls whose results aren't given after all (a
+    /// source closed since, whichever check saw it), and what the model gets instead; their images go.
+    pub(super) fn withdrawn(&mut self, images: &mut Vec<Image>) -> Vec<(String, &'static str)> {
+        let gone: Vec<Given> = std::mem::take(&mut self.given).into_iter().filter(|g| g.gone).collect();
+        for g in gone.iter().rev() {
             images.drain(g.images.clone());
         }
-        given.into_iter().map(|g| (g.call, if g.wrote { WITHHELD_WRITE } else { WITHHELD })).collect()
+        gone.into_iter().map(|g| (g.call, if g.wrote { WITHHELD_WRITE } else { WITHHELD })).collect()
     }
 
     /// A result kept with the reply before it was withdrawn: not kept.
@@ -166,8 +171,8 @@ mod tests {
             std::mem::take(&mut self.images)
         }
         fn withdraw(&mut self) -> Vec<(String, &'static str)> {
-            let shut = self.check();
-            let gone = self.kb.withdrawn(shut, &mut self.images);
+            self.check();
+            let gone = self.kb.withdrawn(&mut self.images);
             gone.iter().for_each(|(call, text)| Kb::forget(&self.c, self.run, call, text).unwrap());
             gone
         }
@@ -184,6 +189,8 @@ mod tests {
             (vec![vec![ask("关")], vec![kb("押金")]], vec![true, false], 0),
             (vec![vec![kb("关")], vec![kb("再查")]], vec![true, false], 0),
             (vec![vec![kb("押金"), ask("关")], vec![kb("再查")]], vec![true, true, false], 0),
+            // (seen by the check before the round's last tool, not by the one before sending)
+            (vec![vec![kb("押金"), ask("关"), kb("再查")]], vec![true, true, false], 0),
             (vec![vec![kb("押金")], vec![kb("关")]], vec![true, true], 1),
         ] {
             let c = memory_db();

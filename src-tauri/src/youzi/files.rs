@@ -226,8 +226,12 @@ fn pictures_only(path: &Path) -> Option<Prepared> {
 /// A PDF without a text layer (a scan): the knowledge base lists it by name only, like an image.
 pub const SCANNED_PDF: &str = "PDF 没有可提取的文字，可能是扫描版；请先转换成带文字的 PDF";
 
-/// A regular file (no folder, no symlink) of at most `max` bytes: how many it has.
+/// A regular file (no folder, no symlink) of at most `max` bytes: how many it has. Nothing of a VAULT (rules.rs).
 fn regular(path: &Path, max: u64, shown: &str) -> Result<u64, String> {
+    let sealed = |p: &Path| super::assistants::janitor::rules::sealed(&p.to_string_lossy());
+    if sealed(path) || std::fs::canonicalize(path).is_ok_and(|p| sealed(&p)) {
+        return Err("这个文件不能加".into());
+    }
     let meta = std::fs::symlink_metadata(path).map_err(|_| "文件不存在或没有读取权限".to_string())?;
     if !meta.file_type().is_file() {
         return Err("请选择普通文件，不能添加文件夹或符号链接".into());
@@ -992,6 +996,11 @@ pub mod tests {
         }
         assert_eq!(store(&c, &files, &chosen(&src, &files).unwrap()).unwrap(), id);
         assert_eq!(std::fs::read_dir(&files).unwrap().count(), 1);
+        // nothing of a VAULT, however it is named
+        std::fs::create_dir_all(dir.join("vault.x")).unwrap();
+        for p in [temp_file(&dir.join("vault.x"), "周会.m4a", b"moov"), temp_file(&dir, "Vault.pptx", b"PK")] {
+            assert!(chosen(&p, &files).is_err());
+        }
         // a video too; over 4 GB, empty, or a link: refused, nothing left behind
         let video = temp_file(&dir, "讲座.MOV", b"moov");
         assert_eq!(format_of(chosen(&video, &files).unwrap().media_type, false), "视频");
