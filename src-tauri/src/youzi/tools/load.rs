@@ -27,7 +27,7 @@ pub fn resident(n: &str, temp: bool) -> bool {
     if temp {
         return matches!(n, "pomelo_search" | "pomelo_read" | "pomelo_ask_user" | "pomelo_open" | TOOL);
     }
-    matches!(n, "pomelo_todo" | "pomelo_media" | "pomelo_drawing" | "pomelo_packing" | "pomelo_finance" | "pomelo_jobs" | "pomelo_notes" | "pomelo_articles" | "pomelo_days" | "pomelo_bookmarks" | "pomelo_lists" | "pomelo_progress" | "pomelo_search" | "pomelo_recall" | "pomelo_read" | "pomelo_write_entry" | "pomelo_set_balance" | "pomelo_write_task" | "pomelo_write_job" | "pomelo_write_work" | "pomelo_write_trip" | "pomelo_write_note" | "pomelo_write_article" | "pomelo_seeker" | "pomelo_ask_user" | "pomelo_find_work" | "pomelo_memory" | "pomelo_delegate" | "pomelo_open" | skills::web::TOOL | TOOL)
+    matches!(n, "pomelo_todo" | "pomelo_media" | "pomelo_drawing" | "pomelo_packing" | "pomelo_finance" | "pomelo_jobs" | "pomelo_notes" | "pomelo_articles" | "pomelo_days" | "pomelo_bookmarks" | "pomelo_lists" | "pomelo_progress" | "pomelo_search" | "pomelo_recall" | "pomelo_read" | "pomelo_write_entry" | "pomelo_set_balance" | "pomelo_write_task" | "pomelo_write_job" | "pomelo_write_trip" | "pomelo_write_note" | "pomelo_write_article" | "pomelo_seeker" | "pomelo_ask_user" | "pomelo_find_work" | "pomelo_memory" | "pomelo_delegate" | "pomelo_open" | skills::web::TOOL | TOOL)
 }
 
 /// How the 手册 labels a tool's loading mode in conversations (None for assistant-only tools).
@@ -62,9 +62,9 @@ pub fn summary_of(n: &str) -> Option<&'static str> {
         "pomelo_recall" => "翻以前聊过的话",
         "pomelo_write_entry" => "提议记或改收支、退款、固定收支",
         "pomelo_set_balance" => "提议更新资产余额",
-        "pomelo_write_task" => "提议新建或修改待办任务",
+        "pomelo_write_task" => "提议新建、修改、完成待办的任务、目标、分组",
         "pomelo_write_job" => "提议新建或修改求职投递",
-        "pomelo_write_work" => "提议新增或修改书、影视记录",
+        "pomelo_write_work" => "提议新增或修改书、影视、游戏记录",
         "pomelo_finish_lesson" => "提议更新画画课节状态和备注",
         "pomelo_write_trip" => "提议新建出行或改打包清单",
         "pomelo_write_note" => "提议记一条或改一条笔记",

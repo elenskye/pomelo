@@ -9,7 +9,8 @@
 
 use super::Field;
 use crate::modules::common::{err, Tx};
-use crate::modules::{articles, bookmarks, books, custom, days, lists, progress, drawing, films, finance, jobs, kinds, notes, packing, todo};
+use crate::modules::{articles, books, custom, days, lists, progress, drawing, films, finance, jobs, kinds, notes, packing, todo};
+use crate::records::{self, Kind};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -21,6 +22,7 @@ pub enum Op {
     AddEntry { patch: Value },
     EditEntry { id: i64, patch: Value },
     SetBalance { account: i64, day: String, amount: i64 },
+    /// (AddTask, EditTask, AddWork, EditWork: cards from before 2.2.7 only)
     /// A subtask when the patch has `parentId`.
     AddTask { patch: Value },
     /// `done`: the list's circle (完成 / 打卡 / 进度 +1); `log`: progress + n today.
@@ -47,8 +49,9 @@ pub enum Op {
     AddArticle { patch: Value },
     /// The change itself, applied to the text as it is when written (a card's two items on one article follow each other).
     EditArticle { id: i64, edit: Rewrite },
-    /// bookmarks.rs, days.rs, made.rs: `id` None = a new one; the patch is that file's.
-    Bookmark { id: Option<i64>, patch: Value },
+    /// 待办, 书影游, 网址 (record.rs): the shared tool's calls, run in order.
+    Record { tool: String, calls: Vec<Value> },
+    /// days.rs, made.rs: `id` None = a new one; the patch is that file's.
     Day { id: Option<i64>, patch: Value },
     /// `module`: list/编号 or progress/编号.
     Item { module: String, id: Option<i64>, patch: Value },
@@ -146,7 +149,7 @@ pub(super) fn rec(module: &str, kind: &str, id: i64, parent: Option<i64>, day: O
     Written { module: module.into(), kind: kind.into(), id, parent, day, gone: false, before: None }
 }
 
-fn task_rec(t: &todo::Task) -> Written {
+pub(super) fn task_rec(t: &todo::Task) -> Written {
     rec("todo", "task", t.id, Some(t.goal_id.map_or(t.group_id, |g| -g)), t.due_date.clone())
 }
 
@@ -172,7 +175,7 @@ impl Op {
             Op::EditTrip { id, .. } => ("trip", *id),
             Op::EditNote { id, .. } => ("note", *id),
             Op::EditArticle { id, .. } => ("article", *id),
-            Op::Bookmark { id: Some(id), .. } => ("bookmark", *id),
+            Op::Record { tool, calls } => super::record::target(tool, calls).map(|(k, id)| (k.key(), id))?,
             Op::Day { id: Some(id), .. } => ("day", *id),
             Op::Item { module, id: Some(id), patch } => (if module.starts_with("list/") { "list_item" } else if patch["isCourse"] == true { "progress_course" } else { "progress_lesson" }, *id),
             _ => return None,
@@ -184,6 +187,7 @@ impl Op {
         let Some((kind, id)) = self.target() else { return Ok(None) };
         Ok(Some(match self {
             Op::SetBalance { day, .. } => rec("finance", "account", id, None, Some(day.clone())),
+            Op::Record { .. } => super::record::written(c, Kind::parse(kind).ok_or("不认识的记录")?, id)?,
             Op::EditTask { .. } => task_rec(&todo::task(c, id)?),
             Op::EditLesson { .. } => rec("drawing", "lesson", id, Some(drawing::lesson(c, id)?.course_id), None),
             Op::Item { module, .. } | Op::EditWork { module, .. } => rec(module, kind, id, None, None),
@@ -225,7 +229,7 @@ pub(crate) fn writable_article(c: &Connection, id: i64, restore: bool) -> Result
 /// Writes one item with the module's own functions; the record it wrote.
 pub fn apply(c: &Connection, op: &Op, today: &str) -> Result<Written, String> {
     Ok(match op {
-        Op::Bookmark { .. } => super::bookmarks::apply(c, op, today)?,
+        Op::Record { tool, calls } => super::record::apply(c, tool, calls, today)?,
         Op::Day { .. } => super::days::apply(c, op, today)?,
         Op::Item { .. } => super::made::apply(c, op, today)?,
         Op::Delete(_) => super::delete::apply(c, op, today)?,
@@ -349,13 +353,16 @@ pub fn fingerprint(c: &Connection, kind: &str, id: i64) -> Option<String> {
     let sqls: &[&str] = match kind {
         "fixed" => &["SELECT * FROM fin_fixed WHERE id = ?1"],
         "day" => &["SELECT * FROM days WHERE id = ?1", "SELECT * FROM day_gifts WHERE day_id = ?1 ORDER BY id"],
-        "bookmark" => &["SELECT * FROM bookmarks WHERE id = ?1"],
         "list_item" => &["SELECT * FROM list_items WHERE id = ?1"],
         "progress_course" => &["SELECT * FROM progress_courses WHERE id = ?1"],
         "progress_lesson" => &["SELECT * FROM progress_lessons WHERE id = ?1"],
         "entry" => &["SELECT * FROM fin_entries WHERE id = ?1"],
         "account" => &["SELECT id FROM fin_accounts WHERE id = ?1", "SELECT * FROM fin_balances WHERE account_id = ?1 ORDER BY day"],
         "task" => &["SELECT * FROM todo_tasks WHERE id = ?1", "SELECT * FROM todo_logs WHERE task_id = ?1 ORDER BY id"],
+        "goal" => &["SELECT * FROM todo_goals WHERE id = ?1"],
+        "group" => &["SELECT * FROM todo_groups WHERE id = ?1"],
+        "bookmark" => &["SELECT id, parent_id, kind, title, url, on_home FROM bookmarks WHERE id = ?1"],
+        "game" => &["SELECT * FROM games WHERE id = ?1", "SELECT * FROM game_replays WHERE game_id = ?1 ORDER BY id"],
         "job" => &["SELECT * FROM jobs WHERE id = ?1", "SELECT * FROM job_steps WHERE job_id = ?1 ORDER BY id"],
         "book" => &["SELECT * FROM books WHERE id = ?1", "SELECT * FROM book_rereads WHERE book_id = ?1 ORDER BY id"],
         "film" => &["SELECT * FROM films WHERE id = ?1", "SELECT * FROM film_rereads WHERE film_id = ?1 ORDER BY id"],
@@ -401,7 +408,7 @@ pub struct Line {
     pub long: bool,
 }
 
-fn line(label: &'static str, value: Option<String>) -> Line {
+pub(super) fn line(label: &'static str, value: Option<String>) -> Line {
     Line { label: label.into(), value, long: false }
 }
 
@@ -414,6 +421,7 @@ fn status_label(module: &str, s: crate::modules::common::Status) -> Option<Strin
     let verb = match module {
         "books" => "读",
         "films" => "看",
+        "games" => "玩",
         _ => "画",
     };
     match s {
@@ -447,6 +455,17 @@ fn task_state(t: &todo::Task) -> String {
     }
 }
 
+/// What kind of task, for one that isn't 普通: 「重复：每 3 天，一共 5 次」.
+fn task_type(t: &todo::Task) -> Option<String> {
+    let rule = t.repeat_rule.as_deref().map(super::super::data::rule_text).unwrap_or_default();
+    match t.task_type {
+        todo::TaskType::Normal => None,
+        todo::TaskType::Repeat => Some(format!("重复：{rule}{}{}", t.repeat_total.map(|n| format!("，一共 {n} 次")).unwrap_or_default(), t.plan_date.as_deref().map(|d| format!("，从 {} 起", slash(d))).unwrap_or_default())),
+        todo::TaskType::Checkin => Some(format!("打卡：{rule}")),
+        todo::TaskType::Progress => Some(format!("进度：一共 {}{}", t.target.unwrap_or(0), t.unit.as_deref().unwrap_or(""))),
+    }
+}
+
 /// The record's lines on the card (`fresh`: just made — a new task's 没完成 isn't worth a line).
 pub fn show(c: &Connection, w: &Written, today: &str, fresh: bool) -> Result<Vec<Line>, String> {
     let yes = |b: bool| Some(if b { "是" } else { "否" }.to_string());
@@ -458,11 +477,6 @@ pub fn show(c: &Connection, w: &Written, today: &str, fresh: bool) -> Result<Vec
                 line("提前提醒",(!d.remind.is_empty()).then(|| d.remind.iter().map(|n| format!("{n}天")).collect::<Vec<_>>().join("、"))),
                 line("置顶",yes(d.pinned)), line("备注",d.note), line("点子",d.ideas),
                 line("礼物",(!d.gifts.is_empty()).then(|| d.gifts.iter().map(|g| format!("{} {}",g.year,g.gift)).collect::<Vec<_>>().join("\n")))]
-        }
-        "bookmark" => {
-            let all = bookmarks::list(c)?;
-            let (b,path) = bookmarks::in_order(&all).into_iter().find(|(b,_)| b.id == w.id).ok_or("找不到网址")?;
-            vec![line("名称",Some(b.title.clone())), line("网址",Some(b.url.clone())), line("文件夹",Some(if path.is_empty() { "顶层".into() } else { path.join(" / ") })), line("首页",yes(b.on_home))]
         }
         "list_item" => {
             let i = lists::item(c,w.id)?;
@@ -534,7 +548,7 @@ pub fn show(c: &Connection, w: &Written, today: &str, fresh: bool) -> Result<Vec
             if let Some(p) = t.parent_id {
                 place.push(todo::task(c, p)?.title);
             }
-            let mut v = vec![line("任务", Some(t.title.clone())), line("在", Some(place.join(" / "))), line("时间", when(&t)), Line { label: "内容".into(), value: t.note.clone(), long: true }];
+            let mut v = vec![line("任务", Some(t.title.clone())), line("在", Some(place.join(" / "))), line("时间", when(&t)), Line { label: "内容".into(), value: t.note.clone(), long: true }, line("链接", t.link.clone()), line("类型", task_type(&t))];
             if !fresh {
                 v.push(line("状态", Some(task_state(&t))));
             }
@@ -560,25 +574,42 @@ pub fn show(c: &Connection, w: &Written, today: &str, fresh: bool) -> Result<Vec
                 Line { label: "备注".into(), value: j.note, long: true },
             ]
         }
-        "book" | "film" => {
-            let module = if w.kind == "book" { "books" } else { "films" };
-            let (title, creator, country, kind_id, status, rating, year) = if w.kind == "book" {
-                let b = books::get(c, w.id)?;
-                (b.title, b.author, b.country, b.kind_id, b.status, b.rating, b.finished_year)
-            } else {
-                let f = films::get(c, w.id)?;
-                (f.title, f.director, f.country, f.kind_id, f.status, f.rating, f.finished_year)
+        "goal" => {
+            let g = todo::goal(c, w.id)?;
+            let state = match g.status {
+                todo::GoalStatus::Active => "进行中",
+                todo::GoalStatus::Done => "已完成",
+                todo::GoalStatus::Paused | todo::GoalStatus::Abandoned => "暂停",
             };
-            let names = kinds::name_map(c, module)?;
-            let book = w.kind == "book";
+            let days = [g.start_date.as_deref().map(|d| format!("{} 起", slash(d))), g.end_date.as_deref().map(|d| format!("截止 {}", slash(d)))].into_iter().flatten().collect::<Vec<_>>().join("，");
+            let mut v = vec![line("名称", Some(g.name)), line("在", Some(todo::group(c, g.group_id)?.name)), line("时间", Some(days).filter(|d| !d.is_empty())), Line { label: "备注".into(), value: g.note, long: true }, Line { label: "复盘".into(), value: g.review, long: true }];
+            if !fresh || g.status != todo::GoalStatus::Active {
+                v.push(line("状态", Some(state.into())));
+            }
+            v
+        }
+        "group" => vec![line("名称", Some(todo::group(c, w.id)?.name))],
+        "bookmark" => super::bookmarks::show(c, w.id)?,
+        "book" | "film" | "game" => {
+            let kind = Kind::parse(&w.kind).ok_or("不认识的记录")?;
+            let r = records::work(c, kind, w.id)?;
+            let names = kinds::name_map(c, kind.module())?;
+            let (by, done, again) = match kind {
+                Kind::Book => ("作者", "读完", "重读"),
+                Kind::Film => ("导演", "看完", "重看"),
+                _ => ("平台", "通关", "二周目起"),
+            };
+            let times: Vec<String> = r.again.iter().map(|x| [x.year.as_ref().map(|y| format!("{y} 年")), x.rating.map(|n| format!("{n} 星"))].into_iter().flatten().collect::<Vec<_>>().join(" ")).collect();
             vec![
-                line("名称", Some(title)),
-                line(if book { "作者" } else { "导演" }, creator),
-                line("国家", country),
-                line("类型", kind_id.and_then(|k| names.get(&k).cloned())),
-                line("状态", status_label(module, status)),
-                line("星级", rating.map(|r| format!("{r} 星"))),
-                line(if book { "读完" } else { "看完" }, year.map(|y| format!("{y} 年"))),
+                line("名称", Some(r.title)),
+                line(by, r.by),
+                line("国家", r.country),
+                line("类型", r.kind_id.and_then(|k| names.get(&k).cloned())),
+                line("状态", status_label(kind.module(), r.status)),
+                line("星级", r.rating.map(|r| format!("{r} 星"))),
+                line(done, r.year.map(|y| format!("{y} 年"))),
+                line(again, (!times.is_empty()).then(|| times.join("、"))),
+                Line { label: "备注".into(), value: r.note, long: true },
             ]
         }
         "lesson" => {
@@ -639,6 +670,9 @@ const IDENTITY: &[(&str, &[&str])] = &[
     ("job", &["公司", "岗位"]),
     ("book", &["名称"]),
     ("film", &["名称"]),
+    ("game", &["名称"]),
+    ("goal", &["名称"]),
+    ("group", &["名称"]),
     ("lesson", &["课程", "课节"]),
     ("trip", &["出行"]),
     ("article", &["标题"]),
@@ -666,7 +700,7 @@ pub fn name_of(kind: &str, lines: &[Line]) -> String {
         "trip" => v("出行").unwrap_or_default().to_string(),
         "article" => format!("《{}》", v("标题").unwrap_or_default()),
         "note" => crate::youzi::data::clip(v("内容").unwrap_or_default(), 30),
-        _ => v("名称").map(|n| if kind == "book" { format!("《{n}》") } else { n.to_string() }).unwrap_or_default(),
+        _ => v("名称").map(|n| if kind == "book" || kind == "game" { format!("《{n}》") } else { n.to_string() }).unwrap_or_default(),
     };
     s.replace('\n', " ")
 }

@@ -83,7 +83,7 @@ fn finance_goes_to_the_cloud_by_part() {
 fn tools_follow_hidden_modules_and_cloud_rules() {
     let c = memory_db();
     let names = |a: &Access| tools(a).iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-    assert_eq!(names(&all()).len(), 21); // 10 module tools + search + read + 9 writes
+    assert_eq!(names(&all()).len(), 24); // 10 module tools + search + read + 12 writes
     assert!(names(&all()).contains(&super::super::cite::SEARCH.to_string()));
     assert!(!names(&all()).iter().any(|n| n.contains("vault")));
     assert!(names(&Access { hidden: MODULES.iter().map(|m| m.key.to_string()).collect(), ..all() }).is_empty()); // nothing to read: no search either
@@ -94,7 +94,7 @@ fn tools_follow_hidden_modules_and_cloud_rules() {
 
     // a cloud model: 钱来钱往 is offered (to say so) but refused, with the sentence to start with
     let cloud = Access { cloud: true, cloud_allowed: MODULES.iter().filter(|m| m.key != "finance").map(|m| m.key.to_string()).collect(), ..all() };
-    assert_eq!(names(&cloud).len(), 21); // refused writes are offered too, to say so
+    assert_eq!(names(&cloud).len(), 24); // refused writes are offered too, to say so
     assert!(cloud.allows("notes") && cloud.allows("youzi") && !cloud.allows("finance") && !hidden.allows("jobs"));
     let a = ask(&c, &cloud, "pomelo_finance", json!({ "view": "assets" }));
     assert_eq!((a.state, a.label.as_str()), ("blocked", "钱来钱往 · 不发给云端，没看"));

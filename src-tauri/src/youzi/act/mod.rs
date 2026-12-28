@@ -5,6 +5,8 @@
 //!   → the model is told to ask). Each candidate runs through the module's own functions in a
 //!   transaction that is rolled back (ops.rs `apply`): what passes is exactly what confirming writes.
 //!   The proposal joins the reply's card (one card per reply, items in order).
+//! - 待办, 书影游 and 网址 are written with the tools Muse has too: fields and code in records/write.rs, what is
+//!   柚子's own (words → ids, dates, the card) in record.rs; the card keeps the call (`Op::Record`).
 //! - Confirming writes the ticked items (the picked candidate) with the same `apply` in one
 //!   `with_undo` step (one ⌘Z); cancelling writes nothing. The card, what was ticked and what got
 //!   written stay in youzi.db (card.rs), so reopening and exporting show them; a record that is gone or
@@ -15,7 +17,7 @@
 //! - Tool definitions carry no user data; the names to pick from and the calendar go in the system
 //!   message (`instructions`), only for modules this model may write.
 //! - A pending item can be changed (card.rs): the same tool again with `replace` = its 编号.
-//! - 书单 / 影单检索 fills a 新书影's creator / country / 类型, unless the model named a creator the
+//! - 书单 / 影单检索 fills a new book's or film's creator / country / 类型, unless the model named a creator the
 //!   found work doesn't have (another work of that title): then the model's arguments stay.
 //! - 见字如面: a new article, or 润色 (a passage swapped) / 续写 (text added) / the whole text of one 柚子 may
 //!   read (never a locked one or the trash); the card shows only the part that changes.
@@ -30,6 +32,7 @@ pub mod side;
 mod make;
 mod ops;
 mod read;
+pub mod record;
 
 pub use card::{add, card_of, mark_gone, Card};
 pub use ops::Op;
@@ -37,14 +40,17 @@ pub(crate) use ops::writable_article;
 
 use super::data::{self, Access, Answer};
 use crate::modules::common::Tx;
-use crate::modules::{drawing, finance, jobs, kinds, packing, todo};
+use crate::modules::{drawing, finance, games, jobs, kinds, packing, todo};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+pub use crate::records::write::{TASK as WRITE_TASK, WORK as WRITE_WORK};
+
 pub const ADD_ENTRY: &str = "pomelo_add_entry";
 pub const EDIT_ENTRY: &str = "pomelo_edit_entry";
 pub const SET_BALANCE: &str = "pomelo_set_balance";
+// (task and work: the names before 2.2.7, in LEGACY)
 pub const ADD_TASK: &str = "pomelo_add_task";
 pub const EDIT_TASK: &str = "pomelo_edit_task";
 pub const ADD_JOB: &str = "pomelo_add_job";
@@ -61,7 +67,7 @@ pub const EDIT_ARTICLE: &str = "pomelo_edit_article";
 
 struct Act {
     tool: &'static str,
-    /// 书影: books, or films by the `kind` argument.
+    /// 书影游: by the `kind` argument.
     module: &'static str,
     /// 「记一笔收支」
     label: &'static str,
@@ -71,12 +77,10 @@ const ACTS: &[Act] = &[
     Act { tool: ADD_ENTRY, module: "finance", label: "记一笔收支" },
     Act { tool: EDIT_ENTRY, module: "finance", label: "改一笔收支" },
     Act { tool: SET_BALANCE, module: "finance", label: "更新余额" },
-    Act { tool: ADD_TASK, module: "todo", label: "新任务" },
-    Act { tool: EDIT_TASK, module: "todo", label: "改任务" },
+    Act { tool: WRITE_TASK, module: "todo", label: "记待办" },
     Act { tool: ADD_JOB, module: "jobs", label: "新投递" },
     Act { tool: EDIT_JOB, module: "jobs", label: "改投递" },
-    Act { tool: ADD_WORK, module: "books", label: "新书影" },
-    Act { tool: EDIT_WORK, module: "books", label: "改书影" },
+    Act { tool: WRITE_WORK, module: "books", label: "记书影游" },
     Act { tool: FINISH_LESSON, module: "drawing", label: "画完一节" },
     Act { tool: ADD_TRIP, module: "packing", label: "新出行" },
     Act { tool: EDIT_TRIP, module: "packing", label: "改出行清单" },
@@ -100,10 +104,10 @@ pub fn is_act(tool: &str) -> bool {
 }
 
 fn is_work(tool: &str) -> bool {
-    tool == ADD_WORK || tool == EDIT_WORK
+    tool == WRITE_WORK
 }
 
-/// The module a call writes (书影 by its `kind`; None: not said yet).
+/// The module a call writes (书影游 by its `kind`; None: not said yet).
 fn module_for<'a>(tool: &str, args: &Value, made: &'a [data::Made]) -> Option<&'a str> {
     if tool == made::TOOL {
         let name = args["module"].as_str()?.trim();
@@ -113,21 +117,15 @@ fn module_for<'a>(tool: &str, args: &Value, made: &'a [data::Made]) -> Option<&'
     if !is_work(tool) {
         return Some(a.module);
     }
-    match args.get("kind").and_then(Value::as_str) {
-        Some("book" | "书") => Some("books"),
-        Some("film" | "影视" | "电影" | "剧") => Some("films"),
-        _ => None,
-    }
+    args.get("kind").and_then(Value::as_str).and_then(record::media_kind).map(|k| k.module())
 }
 
 /// What a card item is called: 「新任务」, 「加子任务」, 「新书」, 「改影视」.
 fn label_of(tool: &str, module: &str, op: Option<&Op>) -> String {
+    if let Some(l) = record::label(tool, op, module) {
+        return l;
+    }
     match (tool, module) {
-        (ADD_TASK, _) if matches!(op, Some(Op::AddTask { patch }) if patch.get("parentId").is_some()) => "加子任务".into(),
-        (ADD_WORK, "books") => "新书".into(),
-        (ADD_WORK, _) => "新影视".into(),
-        (EDIT_WORK, "books") => "改书".into(),
-        (EDIT_WORK, _) => "改影视".into(),
         (ADD_ENTRY | EDIT_ENTRY, _) if matches!(op, Some(Op::Fixed { .. })) => "固定收支".into(),
         (FINISH_LESSON, _) if matches!(op, Some(Op::EditLesson { patch, .. }) if patch["status"] != "done") => "改画画课节".into(),
         (EDIT_ARTICLE, _) if matches!(op, Some(Op::EditArticle { edit, .. }) if edit.restore) => "恢复文章".into(),
@@ -149,7 +147,7 @@ pub fn tools(access: &Access) -> Vec<Value> {
 /// One write tool's definition, when this answer is offered its module (None: not offered).
 pub fn definition(tool: &str, access: &Access) -> Option<Value> {
     match tool {
-        bookmarks::TOOL => return bookmarks::definition(access),
+        WRITE_TASK | WRITE_WORK | bookmarks::TOOL => return record::definition(tool, access),
         days::TOOL => return days::definition(access),
         made::TOOL => return made::definition(access),
         delete::TOOL => return delete::definition(access),
@@ -162,8 +160,6 @@ pub fn definition(tool: &str, access: &Access) -> Option<Value> {
     let string = json!({ "type": "string" });
     let flag = json!({"type":"boolean"});
     let words = json!({ "type": "array", "items": string });
-    let kinds: Vec<&str> = [("books", "book"), ("films", "film")].iter().filter(|(m, _)| offered.contains(m)).map(|(_, k)| *k).collect();
-    let kind = json!({ "type": "string", "enum": kinds });
     let (module, description, props, required): (&str, &str, Value, Vec<&str>) = match tool {
         "pomelo_write_entry" => ("finance", "提议记或改收支（默认 entry）\n- 退款跟随原支出分类\n- 固定收支用 fixed、name、rule", json!({
             "object": { "type": "string", "enum": ["entry", "fixed"] }, "id": id, "flow": { "type": "string", "enum": ["out", "in"] },
@@ -173,17 +169,10 @@ pub fn definition(tool: &str, access: &Access) -> Option<Value> {
             "find": s("原备注、分类或固定名称"), "on": s("原日期"), "was": n("原金额")
         }), vec!["action"]),
         SET_BALANCE => ("finance", "提议更新账户余额", json!({ "account": s("账户"), "amount": n("余额（元）"), "day": s("日期") }), vec!["account", "amount"]),
-        "pomelo_write_task" => ("todo", "提议新建任务、子任务\n改任务、完成、打卡、记进度也用它", json!({
-            "title": s("标题，去掉时间词，编辑时写新标题"), "due_date": s("截止或要做的那天"), "start_date": s("开始日"), "group": s("分组"), "goal": s("目标"), "parent": s("新加时上一层任务名"), "note": s("说明"),
-            "task": s("改时任务名"), "done": { "type": "boolean", "description": "改时完成、今天打卡或进度 +1" }, "amount": n("改时进度记几")
-        }), vec!["action"]),
         "pomelo_write_job" => ("jobs", "提议新建或改投递\n- status 加 day 改日期，undo 撤掉该步\n- follow_up 记今天跟进过", json!({
             "id": id, "job": s("原公司或岗位"), "company": string, "position": string, "location": string, "channel": string, "link": string,
             "status": s("走到哪一步"), "day": string, "undo": flag, "follow_up": flag, "note": s("追加"), "new_note": s("替换，空串清空")
         }), vec!["action"]),
-        "pomelo_write_work" => ("books", "提议新加或改书影", json!({
-            "kind": kind, "title": s("名称，编辑时原名称"), "new_title": s("编辑时新名称"), "creator": s("作者 / 导演"), "country": s("国家"), "type": s("类型"), "status": s("todo 想，doing 在，done 完"), "rating": n("1～5 星"), "year": s("读完看完的年份")
-        }), vec!["action", "kind", "title"]),
         FINISH_LESSON => ("drawing", "提议更新画画课节，默认画完", json!({ "id":id, "status":{"type":"string","enum":["done","doing","todo"]}, "note":s("备注"), "course": s("课程"), "lesson": s("课节编号或名称，默认下一节") }), vec![]),
         "pomelo_write_trip" => ("packing", "提议新建或改出行\n- 加物品、装好、取消装好、去掉都写物品名", json!({
             "name": string, "depart_on": string, "template": string, "note": string, "id": id, "trip": s("原名称，默认未出发"),
@@ -198,7 +187,7 @@ pub fn definition(tool: &str, access: &Access) -> Option<Value> {
         }), vec!["action"]),
         _ => return None,
     };
-    if !offered.contains(&module) && !(tool == "pomelo_write_work" && !kinds.is_empty()) {
+    if !offered.contains(&module) {
         return None;
     }
     let mut props = props;
@@ -255,6 +244,8 @@ fn names(c: &Connection, module: &str, today: &str) -> Result<String, String> {
         ),
         "books" => format!("摸鱼读读：类型 {}", kind_names("books")?),
         "films" => format!("好奇看看：类型 {}", kind_names("films")?),
+        "games" => format!("玩物有志：类型 {}；平台 {}", kind_names("games")?, kind_names(games::PLATFORMS)?),
+        "bookmarks" => format!("一网打尽：文件夹 {}", crate::records::folder_names(c)?),
         "drawing" => format!("随意画画：课程 {}", joined(drawing::courses(c)?.into_iter().map(|x| x.name).collect())),
         "packing" => format!(
             "出门走走：模板 {}；还没出发的出行 {}",
@@ -275,7 +266,7 @@ fn names(c: &Connection, module: &str, today: &str) -> Result<String, String> {
 /// The part of the system message about writing: what may be proposed, the calendar and the names
 /// of the modules this model may write (empty when none).
 pub fn instructions(conn: &Connection, access: &Access, today: &str) -> Result<String, String> {
-    let writable: Vec<&Act> = ACTS.iter().filter(|a| (a.tool == delete::TOOL && delete::definition(access).is_some()) || (a.tool == made::TOOL && access.made.iter().any(|m| access.allows(&m.key))) || access.allows(cloud_key(a.tool, a.module)) || (is_work(a.tool) && access.allows("films"))).collect();
+    let writable: Vec<&Act> = ACTS.iter().filter(|a| (a.tool == delete::TOOL && delete::definition(access).is_some()) || (a.tool == made::TOOL && access.made.iter().any(|m| access.allows(&m.key))) || access.allows(cloud_key(a.tool, a.module)) || (is_work(a.tool) && (access.allows("films") || access.allows("games")))).collect();
     if writable.is_empty() {
         return Ok(String::new());
     }
@@ -314,7 +305,7 @@ pub fn instructions(conn: &Connection, access: &Access, today: &str) -> Result<S
     );
     let mut modules: Vec<&str> = writable.iter().map(|a| cloud_key(a.tool, a.module)).collect();
     if writable.iter().any(|a| is_work(a.tool)) {
-        modules.push("films");
+        modules.extend(["films", "games"]);
     }
     modules.extend(access.made.iter().map(|m| m.key.as_str()));
     modules.dedup();
@@ -399,12 +390,21 @@ fn trial(c: &Connection, op: &Op, extra: Vec<Field>, today: &str) -> Result<(Cho
 
 /// Checks a call against the module's own rules (rolled-back trials); what the card will show.
 pub fn propose(conn: &Connection, tool: &str, arguments: &str, question: &str, today: &str) -> Result<Proposal, String> {
+    // a name from before (its action comes with it)
+    let current = if act(tool).is_none() { super::tools::current_call(tool, arguments) } else { None };
+    let (tool, arguments) = current.as_ref().map_or((tool, arguments), |(t, a)| (t.as_str(), a.as_str()));
     act(tool).ok_or("没有这个工具")?;
     let args: Value = serde_json::from_str(arguments).map_err(|_| "参数不是有效的 JSON".to_string())?;
     if !args.is_object() {
         return Err("参数要是一个 JSON 对象".into());
     }
-    super::tools::unsupported_act(tool, &args)?;
+    let mut args = record::aliased(tool, args);
+    if crate::records::write::is(tool) {
+        // (their fields are checked by what they write: records/write.rs; `replace` is the card's)
+        args.as_object_mut().map(|o| o.remove("replace"));
+    } else {
+        super::tools::unsupported_act(tool, &args)?;
+    }
     let mut plan = make::plan(conn, tool, &args, question, today)?;
     // a date the model worked out differently: say which one counts (else it argues with the card)
     if let Some(d) = read::date_in(question, today) {
@@ -499,11 +499,12 @@ pub fn refused(access: &Access, tool: &str, arguments: &str) -> Option<Answer> {
 
 /// A 新书影 call to look up first (书单 / 影单检索): (module, title, creator hint).
 pub fn work_to_look_up(tool: &str, arguments: &str) -> Option<(&'static str, String, Option<String>)> {
-    if tool != ADD_WORK {
+    let args: Value = serde_json::from_str(arguments).ok()?;
+    if !is_work(tool) || args["action"] != "add" {
         return None;
     }
     let args: Value = serde_json::from_str(arguments).ok()?;
-    let module = module_for(tool, &args, &[])?;
+    let module = module_for(tool, &args, &[]).filter(|m| *m != "games")?;
     let title = args["title"].as_str()?.trim().trim_matches(|c| c == '《' || c == '》').to_string();
     (!title.is_empty()).then(|| (module, title, args["creator"].as_str().map(String::from)))
 }

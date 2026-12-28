@@ -173,7 +173,7 @@ fn writes_and_deletes_over_http_by_grant() {
         let v: Value = serde_json::from_str(r.body.as_deref().unwrap()).unwrap();
         (v["result"]["content"][0]["text"].as_str().unwrap().to_string(), v["result"]["isError"].as_bool().unwrap())
     };
-    let (text, err) = call(&one, "pomelo_update_media", json!({ "kind": "game", "action": "add", "title": "山谷" }));
+    let (text, err) = call(&one, "pomelo_write_work", json!({ "kind": "game", "action": "add", "title": "山谷" }));
     assert!(!err && text.contains("〔game 1〕"), "{text}");
     let items = json!([{ "kind": "game", "id": 1 }]);
     let (text, err) = call(&one, "pomelo_delete", json!({ "items": items }));
@@ -186,6 +186,6 @@ fn writes_and_deletes_over_http_by_grant() {
     let c = crate::db::open(&dir.join("pomelo.db")).unwrap();
     assert_eq!(c.query_row("SELECT count(*) FROM games", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
     // without a token nothing is written
-    assert_eq!(h.route(&req("POST", "/mcp", &[], r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pomelo_update_media","arguments":{"kind":"game","action":"add","title":"x"}}}"#)).status, 401);
+    assert_eq!(h.route(&req("POST", "/mcp", &[], r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"pomelo_write_work","arguments":{"kind":"game","action":"add","title":"x"}}}"#)).status, 401);
     let _ = std::fs::remove_dir_all(&dir);
 }

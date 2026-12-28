@@ -1,20 +1,19 @@
-//! 一网打尽: a link or a folder, new or changed (moved, on the 首页).
+//! 一网打尽: a link or a folder, new or changed (record.rs; how it reads on the card is here).
 
-use super::make::{Plan};
+use super::ops::{line, Line};
 use super::*;
+use crate::modules::bookmarks;
 
-pub const TOOL: &str = "pomelo_write_bookmark";
+pub const TOOL: &str = crate::records::write::BOOKMARK;
 
-/// None: not offered.
-pub fn definition(_access: &Access) -> Option<Value> {
-    None
-}
-
-pub fn plan(_c: &Connection, _a: &Value, _question: &str, _today: &str) -> Result<Plan, String> {
-    Err("还没做好".into())
-}
-
-/// Writes it through the module's own functions.
-pub fn apply(_c: &Connection, _op: &Op, _today: &str) -> Result<ops::Written, String> {
-    Err("还没做好".into())
+pub fn show(c: &Connection, id: i64) -> Result<Vec<Line>, String> {
+    let all = bookmarks::list(c)?;
+    let (b, path) = bookmarks::in_order(&all).into_iter().find(|(b, _)| b.id == id).ok_or("找不到这一条，可能已经被删除了")?;
+    let at = if path.is_empty() { "最外层".into() } else { path.join(" / ") };
+    let mut v = vec![line("名称", Some(b.title.clone())), line("在", Some(at))];
+    if !b.is_folder() {
+        v.insert(1, line("网址", Some(b.url.clone())));
+        v.push(line("首页", b.on_home.then(|| "是".into())));
+    }
+    Ok(v)
 }

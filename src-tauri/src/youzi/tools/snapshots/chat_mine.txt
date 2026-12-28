@@ -552,7 +552,7 @@
   },
   {
     "function": {
-      "description": "提议记一笔或改一笔收支",
+      "description": "提议记或改收支（默认 entry）\n- 退款跟随原支出分类\n- 固定收支用 fixed、name、rule",
       "name": "pomelo_write_entry",
       "parameters": {
         "properties": {
@@ -564,47 +564,76 @@
             "type": "string"
           },
           "amount": {
-            "description": "金额（元）",
+            "description": "元",
             "type": "number"
           },
           "currency": {
-            "description": "CNY/SGD/HKD/USD/JPY，没说不写",
             "type": "string"
           },
           "day": {
-            "description": "日期",
+            "type": "string"
+          },
+          "end_day": {
             "type": "string"
           },
           "find": {
-            "description": "改时用来找的旧备注或分类，都没有就不写",
+            "description": "原备注、分类或固定名称",
             "type": "string"
           },
           "flow": {
-            "description": "收支方向",
             "enum": [
               "out",
               "in"
             ],
             "type": "string"
           },
+          "id": {
+            "type": "integer"
+          },
           "kind": {
-            "description": "分类，编辑时不改就不写",
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "next_day": {
             "type": "string"
           },
           "note": {
-            "description": "新备注，编辑时空串清空",
+            "description": "空串清空",
+            "type": "string"
+          },
+          "object": {
+            "enum": [
+              "entry",
+              "fixed"
+            ],
             "type": "string"
           },
           "on": {
-            "description": "改时原日期",
+            "description": "原日期",
             "type": "string"
+          },
+          "refund_of": {
+            "description": "原支出编号，新增也可用备注",
+            "type": [
+              "integer",
+              "string"
+            ]
           },
           "replace": {
             "description": "待确认项编号",
             "type": "string"
           },
+          "rule": {
+            "description": "monthly:日 或 yearly:MM-DD",
+            "type": "string"
+          },
+          "stopped": {
+            "type": "boolean"
+          },
           "was": {
-            "description": "改时原金额",
+            "description": "原金额",
             "type": "number"
           }
         },
@@ -650,59 +679,132 @@
   },
   {
     "function": {
-      "description": "提议新建任务、子任务\n改任务、完成、打卡、记进度也用它",
+      "description": "提议新加或改一条待办：分组 → 目标 → 任务 → 子任务\n- add 新加，edit 只写要改的字段\n- 只给任务的\n  - done 完成、打卡、完成重复的这一次，undone 取消\n  - log 记进度，skip 跳过重复的这一次",
       "name": "pomelo_write_task",
       "parameters": {
         "properties": {
           "action": {
             "enum": [
               "add",
-              "edit"
+              "edit",
+              "done",
+              "undone",
+              "log",
+              "skip"
             ],
             "type": "string"
           },
           "amount": {
-            "description": "改时进度记几",
-            "type": "number"
+            "description": "log 记几，默认 1",
+            "type": "integer"
           },
-          "done": {
-            "description": "改时完成、今天打卡或进度 +1",
-            "type": "boolean"
+          "clear": {
+            "description": "edit 要清空的字段名",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "day": {
+            "description": "log、打卡的那天，默认今天",
+            "type": "string"
           },
           "due_date": {
-            "description": "截止或要做的那天",
+            "description": "截止或要做的那天，重复任务不写",
+            "type": "string"
+          },
+          "find": {
+            "description": "没有编号时写现在的名称",
             "type": "string"
           },
           "goal": {
-            "description": "目标",
+            "description": "目标名",
             "type": "string"
           },
           "group": {
-            "description": "分组",
+            "description": "分组名",
+            "type": "string"
+          },
+          "id": {
+            "description": "要改的编号",
+            "type": "integer"
+          },
+          "link": {
+            "type": "string"
+          },
+          "name": {
+            "description": "名称，去掉时间词",
             "type": "string"
           },
           "note": {
-            "description": "说明",
+            "description": "备注，整段换掉",
+            "type": "string"
+          },
+          "object": {
+            "description": "默认 task",
+            "enum": [
+              "task",
+              "goal",
+              "group"
+            ],
             "type": "string"
           },
           "parent": {
-            "description": "新加时上一层任务名",
+            "description": "上一层任务名",
             "type": "string"
+          },
+          "repeat": {
+            "description": "daily、weekly:1,3、monthly:1,15、yearly:10-01（每两年加 /2）、every:3d、every:2w\n- 做完再过多久 after:3d / 1w / 1m / 1y\n- 打卡只能 daily、weekly",
+            "type": "string"
+          },
+          "repeat_done": {
+            "description": "已做几次",
+            "type": "integer"
+          },
+          "repeat_start": {
+            "description": "after 从哪天起",
+            "type": "string"
+          },
+          "repeat_total": {
+            "description": "一共几次",
+            "type": "integer"
           },
           "replace": {
             "description": "待确认项编号",
             "type": "string"
           },
+          "review": {
+            "description": "目标的复盘",
+            "type": "string"
+          },
           "start_date": {
-            "description": "开始日",
+            "description": "YYYY-MM-DD，任务要同时有截止",
             "type": "string"
           },
-          "task": {
-            "description": "改时任务名",
+          "status": {
+            "description": "目标的状态",
+            "enum": [
+              "active",
+              "paused",
+              "done"
+            ],
             "type": "string"
           },
-          "title": {
-            "description": "标题，去掉时间词，编辑时写新标题",
+          "target": {
+            "description": "进度目标数",
+            "type": "integer"
+          },
+          "type": {
+            "description": "普通 / 重复 / 打卡 / 进度",
+            "enum": [
+              "normal",
+              "repeat",
+              "checkin",
+              "progress"
+            ],
+            "type": "string"
+          },
+          "unit": {
             "type": "string"
           }
         },
@@ -716,7 +818,7 @@
   },
   {
     "function": {
-      "description": "提议新建或改投递",
+      "description": "提议新建或改投递\n- status 加 day 改日期，undo 撤掉该步\n- follow_up 记今天跟进过",
       "name": "pomelo_write_job",
       "parameters": {
         "properties": {
@@ -728,35 +830,39 @@
             "type": "string"
           },
           "channel": {
-            "description": "渠道",
             "type": "string"
           },
           "company": {
-            "description": "公司",
             "type": "string"
           },
           "day": {
-            "description": "那一步的日期",
             "type": "string"
           },
+          "follow_up": {
+            "type": "boolean"
+          },
+          "id": {
+            "type": "integer"
+          },
           "job": {
-            "description": "改时原公司或岗位",
+            "description": "原公司或岗位",
+            "type": "string"
+          },
+          "link": {
             "type": "string"
           },
           "location": {
-            "description": "城市",
             "type": "string"
           },
           "new_note": {
-            "description": "编辑时整段替换备注，空串清空",
+            "description": "替换，空串清空",
             "type": "string"
           },
           "note": {
-            "description": "备注，编辑时是追加",
+            "description": "追加",
             "type": "string"
           },
           "position": {
-            "description": "岗位",
             "type": "string"
           },
           "replace": {
@@ -764,8 +870,11 @@
             "type": "string"
           },
           "status": {
-            "description": "走到哪一步，投了是第一步，只是想投不写",
+            "description": "走到哪一步",
             "type": "string"
+          },
+          "undo": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -778,74 +887,7 @@
   },
   {
     "function": {
-      "description": "提议新加或改书影",
-      "name": "pomelo_write_work",
-      "parameters": {
-        "properties": {
-          "action": {
-            "enum": [
-              "add",
-              "edit"
-            ],
-            "type": "string"
-          },
-          "country": {
-            "description": "国家",
-            "type": "string"
-          },
-          "creator": {
-            "description": "作者 / 导演",
-            "type": "string"
-          },
-          "kind": {
-            "enum": [
-              "book",
-              "film"
-            ],
-            "type": "string"
-          },
-          "new_title": {
-            "description": "编辑时新名称",
-            "type": "string"
-          },
-          "rating": {
-            "description": "1～5 星",
-            "type": "number"
-          },
-          "replace": {
-            "description": "待确认项编号",
-            "type": "string"
-          },
-          "status": {
-            "description": "todo 想，doing 在，done 完",
-            "type": "string"
-          },
-          "title": {
-            "description": "名称，编辑时原名称",
-            "type": "string"
-          },
-          "type": {
-            "description": "类型",
-            "type": "string"
-          },
-          "year": {
-            "description": "读完看完的年份",
-            "type": "string"
-          }
-        },
-        "required": [
-          "action",
-          "kind",
-          "title"
-        ],
-        "type": "object"
-      }
-    },
-    "type": "function"
-  },
-  {
-    "function": {
-      "description": "提议新建或改出行\n清单加物品、勾装好也用它",
+      "description": "提议新建或改出行\n- 加物品、装好、取消装好、去掉都写物品名",
       "name": "pomelo_write_trip",
       "parameters": {
         "properties": {
@@ -857,22 +899,30 @@
             "type": "string"
           },
           "add": {
-            "description": "改时要加的",
             "items": {
               "type": "string"
             },
             "type": "array"
           },
           "depart_on": {
-            "description": "出发日期",
             "type": "string"
           },
+          "id": {
+            "type": "integer"
+          },
           "name": {
-            "description": "目的地加天数，编辑时新名称",
+            "type": "string"
+          },
+          "note": {
             "type": "string"
           },
           "pack": {
-            "description": "改时装好的",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "remove": {
             "items": {
               "type": "string"
             },
@@ -883,12 +933,17 @@
             "type": "string"
           },
           "template": {
-            "description": "新加时模板",
             "type": "string"
           },
           "trip": {
-            "description": "改时出行，默认还没出发的",
+            "description": "原名称，默认未出发",
             "type": "string"
+          },
+          "unpack": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           }
         },
         "required": [
@@ -901,7 +956,7 @@
   },
   {
     "function": {
-      "description": "提议记或改随手笔记",
+      "description": "提议记或改随手笔记，全文用 content，局部用 old 换成 new",
       "name": "pomelo_write_note",
       "parameters": {
         "properties": {
@@ -913,20 +968,23 @@
             "type": "string"
           },
           "content": {
-            "description": "全文，新加时照原话",
             "type": "string"
           },
           "find": {
-            "description": "改时笔记里的字",
+            "description": "原文里的字",
             "type": "string"
           },
+          "id": {
+            "type": "integer"
+          },
           "new": {
-            "description": "改时换成",
             "type": "string"
           },
           "old": {
-            "description": "改时要换掉的原文",
             "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
           },
           "replace": {
             "description": "待确认项编号",
@@ -943,7 +1001,7 @@
   },
   {
     "function": {
-      "description": "提议新建、修改、润色或续写「见字如面」的文章\n- 随手记用 pomelo_write_note\n- 改前用 pomelo_articles 的 read 读原文，old、after 照抄",
+      "description": "提议写或改见字如面的文章\n- 全文用 Markdown，首行标题\n- 用 pomelo_articles 读原文，old、after 照抄",
       "name": "pomelo_write_article",
       "parameters": {
         "properties": {
@@ -955,36 +1013,40 @@
             "type": "string"
           },
           "after": {
-            "description": "改时接在哪段原文后，默认文末",
+            "description": "续写接在哪段后，默认文末",
             "type": "string"
           },
           "append": {
-            "description": "改时续写的 Markdown",
             "type": "string"
           },
+          "archived": {
+            "type": "boolean"
+          },
           "content": {
-            "description": "全文 Markdown，新加时首行是标题",
             "type": "string"
           },
           "find": {
-            "description": "改时标题里的字",
+            "description": "原标题",
             "type": "string"
           },
           "id": {
-            "description": "改时文章编号",
-            "type": "number"
+            "type": "integer"
           },
           "new": {
-            "description": "改时换成",
             "type": "string"
           },
           "old": {
-            "description": "改时要换掉的原文",
             "type": "string"
+          },
+          "pinned": {
+            "type": "boolean"
           },
           "replace": {
             "description": "待确认项编号",
             "type": "string"
+          },
+          "restore": {
+            "type": "boolean"
           }
         },
         "required": [
@@ -1289,7 +1351,7 @@
   },
   {
     "function": {
-      "description": "按名加载下列工具，下次请求起可用\npomelo_finish_lesson：提议把一节画画课标为完成\npomelo_janitor_info：查磁盘扫描结果和开发环境\npomelo_kb_add：提议往知识库添加文件夹或网页\npomelo_side_open：提议新建子对话\npomelo_schedule：新建、修改或管理定时任务\npomelo_qbank：依据资料生成或改写面试题\nweb_extract：从本地保存的网页原件提取正文、标题和日期\nweb_find：在本地或在线网页定位词句及上下文\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\nexcel_create：从表名、行数据和公式新建工作簿\nppt_template_info：看 PPT 模板的版式、占位符、配色字体和用途说明\nppt_create：照模板和逐页内容生成新的演示文稿\n已有 PPT、图片、录音转写和剪辑需要附件，没带进来就请 Elen 拖进对话，别说没有工具",
+      "description": "按名加载下列工具，下次请求起可用\npomelo_write_work：提议新增或修改书、影视、游戏记录\npomelo_finish_lesson：提议更新画画课节状态和备注\npomelo_write_bookmark：提议收一个网址、建文件夹或改动\npomelo_write_day：提议记一个日子或改动\npomelo_write_item：提议给自建清单、进度模块加改条目和课程\npomelo_delete：提议删除任何模块里的记录\npomelo_janitor_info：查磁盘扫描结果和开发环境\npomelo_kb_add：提议往知识库添加文件夹或网页\npomelo_side_open：提议新建子对话\npomelo_schedule：新建、修改或管理定时任务\npomelo_qbank：依据资料生成或改写面试题\nweb_extract：从本地保存的网页原件提取正文、标题和日期\nweb_find：在本地或在线网页定位词句及上下文\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\nexcel_create：从表名、行数据和公式新建工作簿\nppt_template_info：看 PPT 模板的版式、占位符、配色字体和用途说明\nppt_create：照模板和逐页内容生成新的演示文稿\n已有 PPT、图片、录音转写和剪辑需要附件，没带进来就请 Elen 拖进对话，别说没有工具",
       "name": "pomelo_tools",
       "parameters": {
         "properties": {
@@ -1331,7 +1393,12 @@
   }
 ]
 == 目录
-pomelo_finish_lesson：提议把一节画画课标为完成
+pomelo_write_work：提议新增或修改书、影视、游戏记录
+pomelo_finish_lesson：提议更新画画课节状态和备注
+pomelo_write_bookmark：提议收一个网址、建文件夹或改动
+pomelo_write_day：提议记一个日子或改动
+pomelo_write_item：提议给自建清单、进度模块加改条目和课程
+pomelo_delete：提议删除任何模块里的记录
 pomelo_janitor_info：查磁盘扫描结果和开发环境
 pomelo_kb_add：提议往知识库添加文件夹或网页
 pomelo_side_open：提议新建子对话
@@ -1360,6 +1427,7 @@ ppt_create：照模板和逐页内容生成新的演示文稿
 - 合计、平均、占比、变化、天数、预计完成这类数字直接引用查到的，不自己加总或推算
 - 查到的内容里没有的，就说没有记录，不编
 - 提到具体的记录时写出它的完整名称
+  - 结果里的〔task 12〕是种类和编号，只在调用工具时用，回答里不写
 - 推荐书、电影、剧或游戏时，推荐单子里还没有的新作品，不只列读过看过的
   - 先用 pomelo_media 的 view=taste 看口味
   - 支持检索的书影逐部用 pomelo_find_work 核对后再推荐
@@ -1378,10 +1446,12 @@ ppt_create：照模板和逐页内容生成新的演示文稿
 - 这些模块的数据不能发给现在用的云端模型：钱来钱往 · 资产
 - 问题涉及它们时不查，在回答开头写明「钱来钱往 · 资产不发给云端，这部分没看」
 == 记数据
-【记数据】你可以在柚儿园里新建、修改记录：记一笔收支、改一笔收支、新任务、改任务、新投递、改投递、新书影、改书影、画完一节、新出行、改出行清单、记一条笔记、改笔记、写一篇文章、改文章
+【记数据】你可以在柚儿园里提议：记一笔收支、改一笔收支、记待办、新投递、改投递、记书影游、画完一节、新出行、改出行清单、记一条笔记、改笔记、写一篇文章、改文章、收网址、记日子、记条目、删除
 - 用对应的工具提议，柚儿园检查后放进回复下面的确认卡片，点「确认」才会写进去
 - 提议后说明已经放进卡片、请确认，不说已经记好、改好
-- 记数据的工具只能新建、修改记录，不能删除
+- 明确要删才用 pomelo_delete，按 kind 和范围 in 分批，一批一条卡片项
+  - 优先写 where 条件让柚儿园查，不抄编号；范围内全删才写 all:true
+  - 只有需要你判断时才先查，再用 items 逐条写〔task 12〕里的编号和理由 why，说明是你判断的
 
 ## 什么时候提议
 - 明确要记、要改时才提议，「午饭 35」「想读《三体》」「甲公司进面试了」「交房租做完了」都是要记
@@ -1414,7 +1484,11 @@ ppt_create：照模板和逐页内容生成新的演示文稿
 - 摸鱼读读：类型 虚构、非虚构、漫画、其他
 - 随意画画：课程 （没有）
 - 出门走走：模板 （没有）；还没出发的出行 （没有）
+- 一网打尽：文件夹 
 - 好奇看看：类型 电影、剧集、动漫
+- 玩物有志：类型 动作、冒险、角色扮演、解谜、剧情、模拟经营、休闲；平台 Switch、PS5、PC、手机
+- 清单「想去的地方」字段 （没有）
+- 进度「钢琴课」课程 / 课节，类型 （没有）
 
 【自己做和缺了要问】你可以自己新建、修改、打开关掉、删掉定时任务，在窗口里打开柚儿园的某一页或某条记录，也可以提议把文件夹或网页加进知识库
 - 这些工具和记数据的工具缺了信息时，先问 Elen，不要自己编
@@ -1432,7 +1506,7 @@ ppt_create：照模板和逐页内容生成新的演示文稿
 
 【技能】查到的结果带编号 [n]，回答里用到时标出来，查不到的不编
 
-## general-book-lookup（pomelo_find_work，kind=book）
+## 书单检索（pomelo_find_work，kind=book）
 要补书的作者、国家、类型，或者推荐书的时候用
 - 推荐的每一本先查到再写进回答，真的有这本书、作者对得上才算
 - 查到的标出处
@@ -1440,14 +1514,14 @@ ppt_create：照模板和逐页内容生成新的演示文稿
 - 知道作者就带上，同名的书靠它分辨
 - 查不到的就说查不到，不凭印象补
 
-## general-film-lookup（pomelo_find_work，kind=film）
+## 影单检索（pomelo_find_work，kind=film）
 要补电影、剧集、动漫的导演、国家、类型，或者推荐片子的时候用
 - 推荐的每一部先查到再写进回答，真的有这部、导演对得上才算
 - 查到的标出处
 - 一次可以查几部，知道导演就带上
 - 查不到的就说查不到，不凭印象补
 
-## general-web-search（web_tavily）
+## 联网搜索（web_tavily）
 问到最近的事、你不知道的事、可能已经过时的事时用
 - 自己判断要不要搜
   - 答得准的不搜
@@ -1457,35 +1531,33 @@ ppt_create：照模板和逐页内容生成新的演示文稿
 - 第一次搜得不够，换个说法再搜一次
 - 用到的结果标出编号
 
-## general-word-toolkit（word_*）
+## Word 工具箱（word_*）
 看或改 Word、把写好的内容存成 Word 时用，这个问题带的和知识库里的都算
-- 先看结构，再按段落编号读，或者按字找
 - 回答写清是第几段
 - 要留痕、要逐条审时写成修订，其他时候直接改
 - 只问意见、没让改时，只回答，不动文件
 - 这次没有 Word 可读，只能用 word_create 新建
 
-## general-excel-toolkit（excel_*）
+## Excel 工具箱（excel_*）
 看或改表格（Excel、CSV、TSV）、把表格存成 Excel 时用，这个问题带的和知识库里的都算
-- 先看结构，再按行号读，或者按字找
 - 回答写清是哪张表、哪一格
 - 这次没有表格可读，只能用 excel_create 新建
 
-## seeker-toolkit（pomelo_seeker）
+## Seeker 资料（pomelo_seeker）
 问到个人简历、求职素材、cv/ 里的简历版本、导出过的简历、面试题库和练习时用
 - 这里的资料只读
 - 回答里引用原文，不改写成新的事实
 
-## rater-qbank-resume（pomelo_qbank，category=resume）
+## 简历题（pomelo_qbank，category=resume）
 要按经历出面试官会追问的题，或给简历题重写答案时用
 - 没说用哪段经历，就用简历草稿里的
 - 答案写成能直接说出口的口述稿，正常使用标点
 
-## rater-qbank-general（pomelo_qbank，category=general）
+## 通用题（pomelo_qbank，category=general）
 要出自我介绍、为什么投、优缺点、行为题、职业规划、反问这类通用题时用
 - 答案写成能直接说出口的口述稿，正常使用标点
 
-## rater-qbank-job（pomelo_qbank，category=job）
+## 突击题（pomelo_qbank，category=job）
 要为投石问路里的某个岗位准备突击题时用
 - 可以出新题
 - 也可以把已有的简历题、通用题按这家公司改写，原题不动

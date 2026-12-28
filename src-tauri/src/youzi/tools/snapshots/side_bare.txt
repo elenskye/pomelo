@@ -63,7 +63,7 @@
 == 技能
 【技能】查到的结果带编号 [n]，回答里用到时标出来，查不到的不编
 
-## general-knowledge-base（pomelo_kb）
+## 知识库（pomelo_kb）
 问到个人文件、文档里的内容时用
 - 找内容先用 search，问有哪些文件时用 files
 - 要读完整的一份，先 outline 再 read

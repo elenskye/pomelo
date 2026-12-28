@@ -544,12 +544,13 @@ fn old_names_are_today_s() {
     assert_eq!(current_call("pomelo_schedules", "").unwrap(), (super::super::own::SCHEDULE.to_string(), r#"{"action":"list"}"#.to_string()));
     assert_eq!(current_call("fetch_page", r#"{"url":"u"}"#).unwrap().0, pub2md::FETCH_PAGE);
     assert!(current_call("pomelo_todo", "{}").is_none());
-    let a = data::Access::default();
+    let a = access(&pomelo(), false, &[]);
     for spec in SPECS.iter().filter(|s| s.handler == Handler::Act && s.selector == Some(ACTION)) {
         let def = act::definition(spec.name, &a).unwrap();
         assert!(missing(spec.name, "{}", true).unwrap().starts_with("缺：做什么"));
         assert!(outside(spec.name, r#"{"action":"delete"}"#, &[def]).is_some());
-        assert!(write_operation(spec.name, r#"{"action":"delete"}"#).is_none());
+        // (one stored under its own name is refused by `outside` alone)
+        assert!(act::is_act(spec.name) || write_operation(spec.name, r#"{"action":"delete"}"#).is_none());
     }
     assert_eq!(current_call("pomelo_books", r#"{"kind":"films","view":"list"}"#).unwrap().1, r#"{"kind":"books","view":"list"}"#);
     // text: whole names only
