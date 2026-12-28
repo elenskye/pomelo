@@ -2,7 +2,7 @@
 [
   {
     "function": {
-      "description": "联网查一个具体的术语或专有名词怎么译、是什么意思（一次查一件事，写清楚要分辨什么）。结果只是材料。",
+      "description": "联网查一个术语或专有名词怎么译、是什么意思\n一次查一件事，写清要分辨什么\n结果只是参考材料",
       "name": "pomelo_terms_search",
       "parameters": {
         "properties": {
@@ -21,12 +21,12 @@
   },
   {
     "function": {
-      "description": "读搜索结果里某个网页的正文，核对定义或上下文。",
+      "description": "读搜索结果里某个网页的正文，核对定义或上下文",
       "name": "pomelo_page_fetch",
       "parameters": {
         "properties": {
           "url": {
-            "description": "网页的地址（搜索结果里的）",
+            "description": "搜索结果里的网页地址",
             "type": "string"
           }
         },

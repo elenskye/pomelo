@@ -37,7 +37,7 @@ fn done(label: String, text: String, rec: Rec) -> Answer {
 fn when_props() -> Value {
     json!({
         "every": { "type": "string", "enum": ["day", "week", "month", "year"], "description": "多久一次：day 每天，week 每周，month 每月，year 每年" },
-        "day": { "type": "integer", "description": "week：星期几，1 是周一，7 是周日；month / year：几号" },
+        "day": { "type": "integer", "description": "week：星期几，1 周一到 7 周日，month / year：几号" },
         "month": { "type": "integer", "description": "year：几月" },
         "at": { "type": "string", "description": "几点，24 小时制 HH:MM，如 20:00" },
     })
@@ -49,14 +49,14 @@ pub fn definition() -> Value {
         "id": { "type": "integer", "description": "edit / delete：定时任务的编号（list 列出的）" },
         "name": { "type": "string", "description": "add / edit：名称，30 字以内，如「下周计划」" },
         "prompt": { "type": "string", "description": "add / edit：到点时要做的事，写成对柚子说的话" },
-        "profile": { "type": "string", "description": "add / edit：预设名；默认柚子现在选的，edit 可用「柚子现在选的」取消指定" },
-        "into": { "type": "string", "description": "add / edit：子对话名，默认主对话；edit 可写「主对话」" },
+        "profile": { "type": "string", "description": "add / edit：预设名，默认柚子现在选的，edit 写「柚子现在选的」取消指定" },
+        "into": { "type": "string", "description": "add / edit：子对话名，默认主对话，edit 可写「主对话」" },
         "enabled": { "type": "boolean", "description": "edit：true 打开，false 关掉" },
     });
     if let (Some(p), Value::Object(w)) = (props.as_object_mut(), when_props()) {
         p.extend(w);
     }
-    json!({ "type": "function", "function": { "name": SCHEDULE, "description": "定时任务：到点时柚子照提示词自己跑一次（结果在「定时」里，今日简报照旧）。做了回复下面冒一行，我能撤销。\n- list：列出来（编号、名称、什么时候、开着没有、预设、提示词）；改、开关、删之前先列出来认编号。\n- add：新建，名称、什么时候（多久一次和几点）、提示词都要有。\n- edit：改一个，只写要改的（名称、什么时候、提示词、预设、写进哪），或者打开、关掉。\n- delete：删掉一个（它跑出来的对话留着），我明确要删时才用。", "parameters": { "type": "object", "properties": props, "required": ["action"] } } })
+    json!({ "type": "function", "function": { "name": SCHEDULE, "description": "管定时任务：到点时柚子照提示词自己跑一次\n结果在「定时」里，今日简报照旧\n做了回复下面冒一行，Elen 能撤销\n- list：列出编号、名称、时间、开关、预设、提示词\n  - 改、开关、删之前先列出来认编号\n- add：新建，名称、多久一次、几点、提示词都要有\n- edit：只写要改的几项，打开、关掉也用它\n- delete：Elen 明确要删时才用，跑出来的对话留着", "parameters": { "type": "object", "properties": props, "required": ["action"] } } })
 }
 
 fn profile_text(c: &Connection, model: &Option<String>) -> String {
@@ -293,7 +293,7 @@ pub fn open_definition(access: &Access) -> Value {
     let named: Vec<String> = list.iter().map(|(p, n)| format!("{p}={n}")).collect();
     json!({ "type": "function", "function": {
         "name": OPEN,
-        "description": "打开柚儿园页面或记录（find 取首条）；芝麻开门不可打开。",
+        "description": "打开柚儿园的页面或记录，find 打开第一条\n芝麻开门打不开",
         "parameters": { "type": "object", "properties": {
             "page": { "type": "string", "description": named.join("，") },
             "find": { "type": "string", "description": "记录标题里的字" },

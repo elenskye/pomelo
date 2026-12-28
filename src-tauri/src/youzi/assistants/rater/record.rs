@@ -164,12 +164,12 @@ fn table_json(r: &Review) -> String {
 
 pub fn tool() -> Value {
     let s = |d: &str| json!({ "type": "string", "description": d });
-    json!({ "type": "function", "function": { "name": TOOL, "description": "把这场面试的复盘表写进去（整张表：已记的照抄，items 写全部问题，按问的顺序）。用户确认表填齐了，ready 写 true。", "parameters": { "type": "object", "properties": {
+    json!({ "type": "function", "function": { "name": TOOL, "description": "写这场面试的复盘表，每次给整张\n- 已记的照抄，items 写全部问题，按问的顺序\n- 用户确认表填齐了，ready 写 true", "parameters": { "type": "object", "properties": {
         "form": s("形式，如「视频 · 技术面」"),
         "result": { "type": "string", "enum": [RESULTS[1], RESULTS[2], RESULTS[3]], "description": "结果，还不知道写待定" },
         "items": { "type": "array", "description": "问了什么，按顺序", "items": { "type": "object", "properties": { "question": s("问题"), "answer": s("用户当时怎么答的，尽量原话"), "feedback": s("面试官当场的反应") }, "required": ["question"] } },
-        "feedback": s("面试官的整体反馈（发生的事实）"),
-        "thoughts": s("用户自己的判断（个人看法）"),
+        "feedback": s("面试官的整体反馈，只写发生的事实"),
+        "thoughts": s("用户自己的判断和看法"),
         "ready": { "type": "boolean", "description": "用户确认表填齐了" }
     }, "required": ["items"] } } })
 }

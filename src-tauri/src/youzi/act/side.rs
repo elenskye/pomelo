@@ -35,16 +35,16 @@ pub fn definition() -> Value {
     let groups: Vec<&str> = SIDE_GROUPS.iter().map(|g| g.label()).collect();
     json!({ "type": "function", "function": {
         "name": TOOL,
-        "description": "提议开一个子对话（放进确认卡片，我可以改了再开）：一个专门做一件事的对话，比如练口语、改简历。新开的什么都不带：要它像柚子一样说话、读写记忆本、用技能、查知识库，就写出来。可以从一个子对话模板开（template 写模板名），写了的参数盖过模板。",
+        "description": "提议开一个子对话，专做一件事，如练口语、改简历\n放进确认卡片，Elen 可以改了再开\n- 新开的什么都不带\n  - 要它像柚子一样说话、读写记忆本、用技能、查知识库，就写出来\n- 可以从子对话模板开，写了的参数盖过模板",
         "parameters": { "type": "object", "properties": {
             "name": { "type": "string", "description": "子对话的名字，几个字" },
             "prompt": { "type": "string", "description": "它的提示词：扮演谁、做什么、怎么回答" },
-            "template": { "type": "string", "description": "从哪个子对话模板开：模板名" },
+            "template": { "type": "string", "description": "子对话模板名" },
             "persona": { "type": "boolean", "description": "带柚子的人格" },
             "memo_read": { "type": "boolean", "description": "读记忆本里常驻的" },
             "memo_write": { "type": "boolean", "description": "能往记忆本里记" },
-            "tools": { "type": "array", "items": { "type": "string" }, "description": format!("能用的技能：{}；也能写我的技能的名字", groups.join("、")) },
-            "libraries": { "type": "array", "items": { "type": "string" }, "description": "能查的知识库：库的名字（Inbox 本来就能查）" },
+            "tools": { "type": "array", "items": { "type": "string" }, "description": format!("能用的技能：{}，也能写「我的技能」里的名字", groups.join("、")) },
+            "libraries": { "type": "array", "items": { "type": "string" }, "description": "能查的知识库名，Inbox 本来就能查" },
             "replace": { "type": "string", "description": super::REPLACE },
         }, "required": ["name"] },
     } })

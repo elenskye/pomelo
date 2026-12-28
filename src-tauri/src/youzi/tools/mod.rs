@@ -405,7 +405,7 @@ const F_SCHEDULE: &[Field] = &[
     need(ACTION, "做什么", ""),
     need("name", "名称", "").on("add"),
     need("every", "多久一次", "问每天、每周几还是每月几号").on("add"),
-    need("at", "几点", "问几点（给 08:00、20:00 这样的选项，或用填空题）").on("add"),
+    need("at", "几点", "问几点，给 08:00、20:00 这样的选项或用填空题").on("add"),
     need("prompt", "到点做什么", "").on("add"),
     need("id", "哪个定时任务", "先用 action=list 认编号").on("edit|delete"),
     may("name", "名称").on("edit"),

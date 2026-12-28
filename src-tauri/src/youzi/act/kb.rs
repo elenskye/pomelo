@@ -41,10 +41,10 @@ pub struct Item {
 pub fn definition() -> Value {
     json!({ "type": "function", "function": {
         "name": TOOL,
-        "description": "提议把一个文件夹或一个网页加进知识库（放进确认卡片，我点了才加）。写明加到哪个库；我没说加到哪个库、库又不止一个时，先问我。",
+        "description": "提议把一个文件夹或网页加进知识库\n放进确认卡片，Elen 点了才加\n库不止一个、Elen 又没说时先问",
         "parameters": { "type": "object", "properties": {
-            "library": { "type": "string", "description": "加到哪个库：库的名字" },
-            "folder": { "type": "string", "description": "文件夹的完整路径（可以 ~/ 开头）" },
+            "library": { "type": "string", "description": "库的名字" },
+            "folder": { "type": "string", "description": "文件夹的完整路径，可以 ~/ 开头" },
             "url": { "type": "string", "description": "网页的地址" },
         } },
     } })

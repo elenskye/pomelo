@@ -105,7 +105,7 @@ fn access_with(hidden: Vec<String>, made: Vec<data::Made>, youzi: &Connection) -
 }
 
 /// pomelo_search's description here: by words only, no conversations.
-const SEARCH_DESCRIPTION: &str = "按字跨模块搜索用户在柚儿园里的记录（待办、书影、绘画、出行、记账、投递、笔记、文章、重要的日子，自己建的清单 list 和进度 progress）。适合「关于某件事记过什么」「有没有提到过某某」这类内容分散在各处的问题；只按字找，换几个关键词多搜几次。结果带编号 [n]；要看某条的全部内容用 pomelo_read。";
+const SEARCH_DESCRIPTION: &str = "按字跨模块搜 Elen 在柚儿园里的记录\n内容分散在各处时用，如「有没有提到过某某」\n- 范围：待办、书影、绘画、出行、记账、投递、笔记、文章\n  - 重要的日子、收藏的网址、自建的清单 list 和进度 progress\n- 只按字找，换几个关键词多搜几次\n- 结果带编号 [n]，看某条的全部内容用 pomelo_read";
 
 /// The tools as MCP lists them.
 pub fn list(access: &data::Access) -> Vec<Value> {

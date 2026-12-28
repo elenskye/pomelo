@@ -27,14 +27,14 @@ pub fn is_greeting(question: &str) -> bool {
 /// The tool, with the groups that may be filed into.
 pub fn definition(groups: &[String]) -> Value {
     let id = json!({ "type": "integer", "description": "edit / move / delete：记忆的编号" });
-    json!({ "type": "function", "function": { "name": TOOL, "description": "记忆本。add 新记，edit 改写，merge 合并，move 挪层，delete 删，find 搜档案，tidy 后台整理", "parameters": { "type": "object", "properties": {
+    json!({ "type": "function", "function": { "name": TOOL, "description": "读写记忆本\n- add 新记，edit 改写，merge 合并\n- move 挪层，delete 删\n- find 搜档案，tidy 后台整理", "parameters": { "type": "object", "properties": {
         "action": { "type": "string", "enum": ACTIONS },
         "group": { "type": "string", "enum": groups, "description": "add / edit / merge：记忆组" },
         "content": { "type": "string", "description": "add / edit / merge：记忆正文" },
         "id": id,
         "ids": { "type": "array", "items": { "type": "integer" }, "description": "merge：要合并的编号，两个以上" },
         "layer": { "type": "string", "enum": ["archive", "pinned"], "description": "move：archive 档案，pinned 常驻" },
-        "query": { "type": "string", "description": "find：自然语言查询" }
+        "query": { "type": "string", "description": "find：要找的事，用自然的说法" }
     }, "required": ["action"] } } })
 }
 

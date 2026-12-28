@@ -205,13 +205,13 @@ pub const RULES: &str = "【委派】不用先问就可委派，同时最多 3 �
 pub fn definition() -> Value {
     json!({ "type": "function", "function": {
         "name": TOOL,
-        "description": "后台委派：translate 翻译；pub2md 把 PDF、Word、图片或 MD / TXT 转 Markdown 并翻译；janitor 查磁盘、开发环境、备份；worker 只读文件、联网、查柚儿园数据并写结论。",
+        "description": "把活交给后台的子代理\n- translate：翻译\n- pub2md：PDF、Word、图片或 MD / TXT 转 Markdown 并翻译\n- janitor：查磁盘、开发环境、备份\n- worker：只读文件、联网、查柚儿园数据，写出结论",
         "parameters": { "type": "object", "properties": {
             "agent": { "type": "string", "enum": AGENTS.iter().map(|(a, _)| *a).collect::<Vec<_>>(), "description": "交给谁" },
-            "task": { "type": "string", "description": "任务与交付要求" },
-            "text": { "type": "string", "description": "文字材料（含翻译原文）" },
+            "task": { "type": "string", "description": "做什么、交什么结果" },
+            "text": { "type": "string", "description": "文字材料，要翻译的原文也放这里" },
             "files": { "type": "array", "items": { "type": "string" }, "description": "本问附件名" },
-            "to": { "type": "string", "enum": translate::LANGS.iter().map(|l| l.code).collect::<Vec<_>>(), "description": "Translator：译成什么语言；不写照它自己的设置" }
+            "to": { "type": "string", "enum": translate::LANGS.iter().map(|l| l.code).collect::<Vec<_>>(), "description": "Translator 译成什么语言，不写照它自己的设置" }
         }, "required": ["agent", "task"] }
     }})
 }

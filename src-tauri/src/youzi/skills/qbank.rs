@@ -44,16 +44,16 @@ pub fn tool(keys: &[&str]) -> Value {
     let lines: Vec<String> = have
         .iter()
         .map(|c| match c.1 {
-            "resume" => "- resume：按简历上的经历出（materials 写经历名称，不写是简历草稿里的）",
+            "resume" => "- resume：按简历上的经历出\n  - materials 写经历名称，不写就用简历草稿里的",
             "general" => "- general：自我介绍、行为题这类通用题",
-            _ => "- job：按投递岗位的 JD 出突击题（job 写岗位的公司或岗位名）",
+            _ => "- job：按投递岗位的 JD 出突击题",
         }.to_string())
         .collect();
     let mut props = json!({
         "category": { "type": "string", "enum": have.iter().map(|c| c.1).collect::<Vec<_>>() },
         "count": { "type": "integer", "description": "几道" },
-        "question": s("给已有的题重写答案：那道题里的字"),
-        "request": s("用户原话，不加别的"),
+        "question": s("重写答案时写那道题里的字"),
+        "request": s("要求的原话，不加别的"),
         "replace": s(act::REPLACE)
     });
     if has(super::QBANK_RESUME) {
@@ -62,7 +62,7 @@ pub fn tool(keys: &[&str]) -> Value {
     if has(super::QBANK_JOB) {
         props["job"] = s("job：岗位的公司或岗位名");
     }
-    json!({ "type": "function", "function": { "name": TOOL, "description": format!("出面试题（或给已有的题重写答案），进确认卡片。\n{}", lines.join("\n")), "parameters": { "type": "object", "properties": props, "required": [SELECTOR] } } })
+    json!({ "type": "function", "function": { "name": TOOL, "description": format!("出面试题，或给已有的题重写答案，进确认卡片\n{}", lines.join("\n")), "parameters": { "type": "object", "properties": props, "required": [SELECTOR] } } })
 }
 
 fn failed(label: &str, text: String) -> Answer {

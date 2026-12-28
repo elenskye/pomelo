@@ -602,31 +602,31 @@ pub fn tools() -> Vec<Value> {
 fn base_tools() -> Vec<Value> {
     let s = |d: &str| json!({ "type": "string", "description": d });
     vec![
-        json!({ "type": "function", "function": { "name": LOOK, "description": "看这台 Mac 的磁盘（只读，只看名字、大小、时间）。", "parameters": { "type": "object", "properties": {
-            "view": { "type": "string", "enum": ["overview", "folder", "find", "envs", "cleanup"], "description": "overview 总的情况；folder 一个文件夹里的东西；find 在一个文件夹里找文件；envs 开发环境；cleanup 清理页的清单（一键清理每一类有哪些、只列出来的）" },
-            "path": s("folder / find 的文件夹（完整路径，可以用 ~）"),
+        json!({ "type": "function", "function": { "name": LOOK, "description": "看这台 Mac 的磁盘，只读\n只看名字、大小、时间", "parameters": { "type": "object", "properties": {
+            "view": { "type": "string", "enum": ["overview", "folder", "find", "envs", "cleanup"], "description": "overview 总的情况，folder 一个文件夹里的东西，find 在一个文件夹里找文件，envs 开发环境，cleanup 清理页的清单，含一键清理各类和只列出来的" },
+            "path": s("folder / find：文件夹的完整路径，可以用 ~"),
             "name": s("find：文件名里有这些字"),
             "ext": s("find：扩展名，如 dmg"),
             "minMb": { "type": "number", "description": "find：至少多少 MB" },
             "olderDays": { "type": "integer", "description": "find：至少这么多天没改过" }
         }, "required": ["view"] } } }),
-        json!({ "type": "function", "function": { "name": RUN, "description": "跑一条只读的命令看情况（不改任何东西），马上看到输出。只认只读清单里的：du、ls、stat、find（不带 -delete、-exec）、mdls、mdfind、df、ps、lsof、brew list / info / outdated / leaves / deps / --cache / cleanup -n、conda info / list / env list / clean --dry-run、pip list / show / cache dir、npm ls / root / config get、pnpm store path、docker system df / images / ps、java -version、/usr/libexec/java_home -V、xcrun simctl list、rustup show、nvm ls 这类。一条普通命令，不接管道、重定向、变量。会改东西的用 pomelo_janitor_command 提议。", "parameters": { "type": "object", "properties": {
-            "command": s("一条只读命令（不换行）")
+        json!({ "type": "function", "function": { "name": RUN, "description": "跑一条只读命令看情况，不改任何东西，马上看到输出\n只认只读清单里的这类：\n  - du、ls、stat、mdls、mdfind、df、ps、lsof\n  - find，不带 -delete、-exec\n  - brew list / info / outdated / leaves / deps / --cache / cleanup -n\n  - conda info / list / env list / clean --dry-run，pip list / show / cache dir\n  - npm ls / root / config get，pnpm store path，docker system df / images / ps\n  - java -version，/usr/libexec/java_home -V\n  - xcrun simctl list，rustup show，nvm ls\n一条普通命令，不接管道、重定向、变量\n会改东西的用 pomelo_janitor_command 提议", "parameters": { "type": "object", "properties": {
+            "command": s("一条只读命令，不换行")
         }, "required": ["command"] } } }),
-        json!({ "type": "function", "function": { "name": TRASH, "description": "提议把一些文件或文件夹移到废纸篓（用户在卡片上勾选、点了才移；能从废纸篓放回去）。", "parameters": { "type": "object", "properties": {
+        json!({ "type": "function", "function": { "name": TRASH, "description": "提议把一些文件或文件夹移到废纸篓\n用户在卡片上勾选、点了才移\n移走的能从废纸篓放回去", "parameters": { "type": "object", "properties": {
             "title": s("这张卡片说什么，如「旧的安装包」"),
-            "items": { "type": "array", "items": { "type": "object", "properties": { "path": s("完整路径（可以用 ~）"), "why": s("为什么能删") }, "required": ["path", "why"] } }
+            "items": { "type": "array", "items": { "type": "object", "properties": { "path": s("完整路径，可以用 ~"), "why": s("为什么能删") }, "required": ["path", "why"] } }
         }, "required": ["items"] } } }),
-        json!({ "type": "function", "function": { "name": COMMAND, "description": "提议跑一条终端命令（一次一条；用户在卡片上点了才跑，用用户的终端环境，nvm、conda 能用）。", "parameters": { "type": "object", "properties": {
-            "command": s("一条命令（不换行）"),
+        json!({ "type": "function", "function": { "name": COMMAND, "description": "提议跑一条终端命令，一次一条\n用户在卡片上点了才跑\n在用户的终端环境里跑，nvm、conda 能用\n带 sudo 的照样提，只给命令让用户自己跑", "parameters": { "type": "object", "properties": {
+            "command": s("一条命令，不换行"),
             "what": s("做什么"),
             "deletes": s("会删掉什么"),
             "recoverable": s("能不能恢复、怎么恢复"),
             "frees": s("大概腾出多少，如「约 3 GB」")
         }, "required": ["command", "what", "deletes", "recoverable"] } } }),
-        json!({ "type": "function", "function": { "name": RULE, "description": "提议把一类以后每次都能直接删、删了能重建的文件夹加进一键清理（用户确认后才加）。", "parameters": { "type": "object", "properties": {
+        json!({ "type": "function", "function": { "name": RULE, "description": "提议把一类文件夹加进一键清理，用户确认后才加\n只提以后每次都能直接删、删了能重建的", "parameters": { "type": "object", "properties": {
             "name": s("这一类叫什么，如「Whisper 的模型缓存」"),
-            "path": s("在哪：完整路径，* 代表一个文件夹名里的任意字（如 ~/Library/Caches/com.foo.*）"),
+            "path": s("完整路径，* 代表一个文件夹名里的任意字，如 ~/Library/Caches/com.foo.*"),
             "recognize": s("怎么认出来"),
             "rebuild": s("删了怎么重建"),
             "checked": { "type": "boolean", "description": "在一键清理里要不要默认勾上" }
@@ -743,8 +743,8 @@ fn tail_of(output: &str) -> String {
 // ---- 柚子's look at DevJanitor ----
 
 pub fn info_tool() -> Value {
-    json!({ "type": "function", "function": { "name": INFO, "description": "看 DevJanitor（电脑管家）扫描的结果（只读）：磁盘、一键清理能清多少、开发环境。", "parameters": { "type": "object", "properties": {
-        "view": { "type": "string", "enum": ["overview", "envs"], "description": "overview 磁盘和能清多少；envs 开发环境" }
+    json!({ "type": "function", "function": { "name": INFO, "description": "看 DevJanitor 电脑管家的扫描结果，只读\n磁盘、一键清理能清多少、开发环境", "parameters": { "type": "object", "properties": {
+        "view": { "type": "string", "enum": ["overview", "envs"], "description": "overview 磁盘和能清多少，envs 开发环境" }
     }, "required": ["view"] } } })
 }
 

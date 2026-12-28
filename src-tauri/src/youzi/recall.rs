@@ -166,11 +166,11 @@ pub fn of_run(conn: &Connection, run: i64) -> Result<(Vec<Recalled>, Option<Stri
 pub fn tool() -> Value {
     json!({ "type": "function", "function": {
         "name": TOOL,
-        "description": "翻以前和 Elen 聊过的话（主对话和不私密的子对话），按字和按意思一起找。系统消息里的摘要不够细、或想确认当时的原话时用；可以限定日期。结果带编号 [n]：回答里用到时标出编号；要看某条前后的原话用 pomelo_read。",
+        "description": "翻以前和 Elen 聊过的话，按字和按意思一起找\n系统消息里的摘要不够细、或要核对当时原话时用\n- 范围是主对话和不私密的子对话\n- 结果带编号 [n]，回答里用到时标出\n- 看某条前后的原话用 pomelo_read",
         "parameters": { "type": "object", "properties": {
-            "query": { "type": "string", "description": "要找的事，用自然的说法（比如「雅思目标」「租房预算」）" },
-            "since": { "type": "string", "description": "从哪天起，YYYY-MM-DD；不填就不限" },
-            "until": { "type": "string", "description": "到哪天为止，YYYY-MM-DD；不填就不限" },
+            "query": { "type": "string", "description": "要找的事，用自然的说法，如「雅思目标」「租房预算」" },
+            "since": { "type": "string", "description": "从哪天起，YYYY-MM-DD，不填不限" },
+            "until": { "type": "string", "description": "到哪天为止，YYYY-MM-DD，不填不限" },
         }, "required": ["query"] },
     } })
 }

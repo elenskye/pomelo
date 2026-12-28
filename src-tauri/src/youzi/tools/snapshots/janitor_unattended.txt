@@ -2,7 +2,7 @@
 [
   {
     "function": {
-      "description": "看这台 Mac 的磁盘（只读，只看名字、大小、时间）。",
+      "description": "看这台 Mac 的磁盘，只读\n只看名字、大小、时间",
       "name": "pomelo_janitor_look",
       "parameters": {
         "properties": {
@@ -23,11 +23,11 @@
             "type": "integer"
           },
           "path": {
-            "description": "folder / find 的文件夹（完整路径，可以用 ~）",
+            "description": "folder / find：文件夹的完整路径，可以用 ~",
             "type": "string"
           },
           "view": {
-            "description": "overview 总的情况；folder 一个文件夹里的东西；find 在一个文件夹里找文件；envs 开发环境；cleanup 清理页的清单（一键清理每一类有哪些、只列出来的）",
+            "description": "overview 总的情况，folder 一个文件夹里的东西，find 在一个文件夹里找文件，envs 开发环境，cleanup 清理页的清单，含一键清理各类和只列出来的",
             "enum": [
               "overview",
               "folder",
@@ -48,12 +48,12 @@
   },
   {
     "function": {
-      "description": "跑一条只读的命令看情况（不改任何东西），马上看到输出。只认只读清单里的：du、ls、stat、find（不带 -delete、-exec）、mdls、mdfind、df、ps、lsof、brew list / info / outdated / leaves / deps / --cache / cleanup -n、conda info / list / env list / clean --dry-run、pip list / show / cache dir、npm ls / root / config get、pnpm store path、docker system df / images / ps、java -version、/usr/libexec/java_home -V、xcrun simctl list、rustup show、nvm ls 这类。一条普通命令，不接管道、重定向、变量。会改东西的用 pomelo_janitor_command 提议。",
+      "description": "跑一条只读命令看情况，不改任何东西，马上看到输出\n只认只读清单里的这类：\n  - du、ls、stat、mdls、mdfind、df、ps、lsof\n  - find，不带 -delete、-exec\n  - brew list / info / outdated / leaves / deps / --cache / cleanup -n\n  - conda info / list / env list / clean --dry-run，pip list / show / cache dir\n  - npm ls / root / config get，pnpm store path，docker system df / images / ps\n  - java -version，/usr/libexec/java_home -V\n  - xcrun simctl list，rustup show，nvm ls\n一条普通命令，不接管道、重定向、变量\n会改东西的用 pomelo_janitor_command 提议",
       "name": "pomelo_janitor_run",
       "parameters": {
         "properties": {
           "command": {
-            "description": "一条只读命令（不换行）",
+            "description": "一条只读命令，不换行",
             "type": "string"
           }
         },
@@ -67,7 +67,7 @@
   },
   {
     "function": {
-      "description": "提议把一些文件或文件夹移到废纸篓（用户在卡片上勾选、点了才移；能从废纸篓放回去）。",
+      "description": "提议把一些文件或文件夹移到废纸篓\n用户在卡片上勾选、点了才移\n移走的能从废纸篓放回去",
       "name": "pomelo_janitor_trash",
       "parameters": {
         "properties": {
@@ -75,7 +75,7 @@
             "items": {
               "properties": {
                 "path": {
-                  "description": "完整路径（可以用 ~）",
+                  "description": "完整路径，可以用 ~",
                   "type": "string"
                 },
                 "why": {
@@ -106,12 +106,12 @@
   },
   {
     "function": {
-      "description": "提议跑一条终端命令（一次一条；用户在卡片上点了才跑，用用户的终端环境，nvm、conda 能用）。",
+      "description": "提议跑一条终端命令，一次一条\n用户在卡片上点了才跑\n在用户的终端环境里跑，nvm、conda 能用\n带 sudo 的照样提，只给命令让用户自己跑",
       "name": "pomelo_janitor_command",
       "parameters": {
         "properties": {
           "command": {
-            "description": "一条命令（不换行）",
+            "description": "一条命令，不换行",
             "type": "string"
           },
           "deletes": {
@@ -144,7 +144,7 @@
   },
   {
     "function": {
-      "description": "提议把一类以后每次都能直接删、删了能重建的文件夹加进一键清理（用户确认后才加）。",
+      "description": "提议把一类文件夹加进一键清理，用户确认后才加\n只提以后每次都能直接删、删了能重建的",
       "name": "pomelo_janitor_rule",
       "parameters": {
         "properties": {
@@ -157,7 +157,7 @@
             "type": "string"
           },
           "path": {
-            "description": "在哪：完整路径，* 代表一个文件夹名里的任意字（如 ~/Library/Caches/com.foo.*）",
+            "description": "完整路径，* 代表一个文件夹名里的任意字，如 ~/Library/Caches/com.foo.*",
             "type": "string"
           },
           "rebuild": {
@@ -182,16 +182,16 @@
   },
   {
     "function": {
-      "description": "看备份（只读，只看名字、大小、修改时间，看不到文件内容）。硬盘上的路径都相对移动硬盘的根目录写。",
+      "description": "看备份，只读\n只看名字、大小、修改时间，看不到文件内容\n硬盘上的路径都相对移动硬盘的根目录写",
       "name": "pomelo_janitor_backup",
       "parameters": {
         "properties": {
           "drive": {
-            "description": "compare：硬盘上的文件夹（相对根目录）",
+            "description": "compare：硬盘上的文件夹，相对根目录",
             "type": "string"
           },
           "group": {
-            "description": "diff：new 新加的、changed 改过的、moved 改名或挪了的、held 不覆盖的、recent 电脑上刚删的、archived 只在硬盘上的",
+            "description": "diff：new 新加的，changed 改过的，moved 改名或挪了的，held 不覆盖的，recent 电脑上刚删的，archived 只在硬盘上的",
             "enum": [
               "new",
               "changed",
@@ -203,19 +203,19 @@
             "type": "string"
           },
           "mac": {
-            "description": "compare：电脑上的文件夹（完整路径，可以用 ~）",
+            "description": "compare：电脑上的文件夹，完整路径，可以用 ~",
             "type": "string"
           },
           "path": {
-            "description": "drive：硬盘上的文件夹（相对根目录，空是根目录）",
+            "description": "drive：硬盘上的文件夹，相对根目录，空是根目录",
             "type": "string"
           },
           "task": {
-            "description": "diff：文件夹的编号（「现在的情况」里 # 后面的数）",
+            "description": "diff：文件夹编号，即「现在的情况」里 # 后面的数",
             "type": "integer"
           },
           "view": {
-            "description": "overview 移动硬盘、清单、每个勾了的 Downloads 文件夹的对比和程序对出来的线索；diff 一个文件夹对比出来的一组；drive 移动硬盘上一个文件夹里有什么；compare 电脑上一个文件夹和硬盘上一个文件夹比一比（不改任何东西）",
+            "description": "overview 移动硬盘、清单、每个勾了的 Downloads 文件夹的对比和线索，diff 一个文件夹对比出的一组，drive 硬盘上一个文件夹里有什么，compare 电脑和硬盘各一个文件夹比一比，不改任何东西",
             "enum": [
               "overview",
               "diff",
@@ -235,7 +235,7 @@
   },
   {
     "function": {
-      "description": "提议在移动硬盘上改名或挪位置（用户勾了、点了才做；不复制、不删；挪空的旧文件夹会删掉）。整个文件夹改了名就提这个文件夹，不用一个个文件提。",
+      "description": "提议在移动硬盘上改名或挪位置\n用户勾了、点了才做，不复制、不删\n挪空的旧文件夹会删掉\n整个文件夹改了名就提这个文件夹，不用逐个文件提",
       "name": "pomelo_janitor_backup_move",
       "parameters": {
         "properties": {
@@ -243,11 +243,11 @@
             "items": {
               "properties": {
                 "from": {
-                  "description": "硬盘上现在的路径（相对根目录）",
+                  "description": "硬盘上现在的路径，相对根目录",
                   "type": "string"
                 },
                 "to": {
-                  "description": "改成的路径（相对根目录，照电脑上的名字和位置）",
+                  "description": "改成的路径，相对根目录，照电脑上的名字和位置",
                   "type": "string"
                 },
                 "why": {

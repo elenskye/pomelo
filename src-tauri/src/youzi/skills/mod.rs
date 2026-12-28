@@ -529,20 +529,20 @@ fn works_tool(books: bool, films: bool) -> Value {
     let mut lines = vec![];
     if books {
         kinds.push("book");
-        lines.push("- book：书的作者、国家、类型、出版年（Wikidata、Open Library）");
+        lines.push("- book：书的作者、国家、类型、出版年，来自 Wikidata、Open Library");
     }
     if films {
         kinds.push("film");
-        lines.push("- film：电影、剧集、动漫的导演、国家、类型、年份（Wikidata、TMDb、Jikan）");
+        lines.push("- film：电影、剧集、动漫的导演、国家、类型、年份，来自 Wikidata、TMDb、Jikan");
     }
-    let mut props = json!({ "kind": { "type": "string", "enum": kinds }, "titles": { "type": "array", "items": { "type": "string" }, "description": "名称（中文名或原名），最多 5 个" } });
+    let mut props = json!({ "kind": { "type": "string", "enum": kinds }, "titles": { "type": "array", "items": { "type": "string" }, "description": "中文名或原名，最多 5 个" } });
     if books {
-        props["author"] = s("book：作者（知道的话，帮着分辨同名的）");
+        props["author"] = s("book：知道作者就写，帮着分辨同名的");
     }
     if films {
-        props["director"] = s("film：导演（知道的话）");
+        props["director"] = s("film：知道导演就写");
     }
-    json!({ "type": "function", "function": { "name": WORKS_TOOL, "description": format!("按名称查书或影视的信息。补信息、核对推荐的书和片子时用，一次可以查几个。\n{}", lines.join("\n")), "parameters": { "type": "object", "properties": props, "required": ["kind", "titles"] } } })
+    json!({ "type": "function", "function": { "name": WORKS_TOOL, "description": format!("按名称查书或影视的信息，一次可以查几个\n补信息、核对推荐的书和片子时用\n{}", lines.join("\n")), "parameters": { "type": "object", "properties": props, "required": ["kind", "titles"] } } })
 }
 
 /// The part of the system message about skills (empty when none is offered), from the built-in SKILL.md (tests; a

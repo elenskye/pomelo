@@ -286,7 +286,7 @@ pub fn extend_reads(tools: &mut [Value], access: &Access) {
         let more = |t: &mut Value, text: &str| t["description"] = json!(format!("{}{text}", t["description"].as_str().unwrap_or("")));
         match t["name"].as_str().unwrap_or("") {
             super::TODO_READ if access.allows(todo::KEY) => {
-                more(t, "tree 全部分组和目标；写了 group 或 goal 就列出那里的全部任务（做完的、子任务都有）。");
+                more(t, "\n- tree：全部分组和目标\n  - 写了 group 或 goal 就列出那里的全部任务，含做完的和子任务");
                 let props = &mut t["inputSchema"]["properties"];
                 if let Some(views) = props["view"]["enum"].as_array_mut() {
                     views.push(json!("tree"));

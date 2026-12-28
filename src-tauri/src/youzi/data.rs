@@ -359,12 +359,12 @@ pub fn media_definition(access: &Access) -> Option<Value> {
     if kinds.is_empty() {
         return None;
     }
-    let mut def = tool(MEDIA_TOOL, "书影游。view：taste 高分（4 星以上）、偏好类型和国家、单中全部名称；list 列出作品（作者 / 导演 / 平台、国家、类型、状态、星级、完成年份、重读 / 重看 / 周目、备注）；stats 按状态、年份、星级统计。", &["taste", "list", "stats"], json!({
+    let mut def = tool(MEDIA_TOOL, "查书、影视、游戏的记录和口味\n- taste：4 星以上的、偏好的类型和国家、单中全部名称\n- list：列出作品\n  - 作者、导演或平台，国家、类型、状态、星级\n  - 完成年份、重读、重看、周目、备注\n- stats：按状态、年份、星级统计", &["taste", "list", "stats"], json!({
         "kind": { "type": "string", "enum": kinds },
-        "status": { "type": "string", "enum": ["todo", "doing", "done", "unmarked"], "description": "todo 想，doing 在，done 完，unmarked 待标记（书影）" },
+        "status": { "type": "string", "enum": ["todo", "doing", "done", "unmarked"], "description": "todo 想，doing 在，done 完，unmarked 待标记，只有书影有" },
         "min_rating": { "type": "integer", "description": "最低星级 1～5" },
-        "year": text("完成年份（含重读、重看、周目），YYYY"),
-        "keyword": text("名称、作者 / 导演 / 平台、国家、类型或备注里的字")
+        "year": text("完成年份 YYYY，重读、重看、周目也算"),
+        "keyword": text("名称、作者、导演、平台、国家、类型或备注里的字")
     }));
     def["function"]["parameters"]["required"] = json!(["kind", "view"]);
     Some(def)
@@ -375,68 +375,68 @@ pub(crate) fn definition(m: &Module) -> Value {
     match m.key {
         "todo" => tool(
             m.tool,
-            "一步一步（待办）：分组 → 目标 → 任务。view：today 今天要做的（含已过期）和今天做完的；done 一段时间里做完的（含每次重复、打卡、进度记录，默认最近 7 天）；stuck 拖着的任务（过期的、加了很久还没做的）和最近没动的目标；open 所有没完成的任务（截止日期、过期天数、加入日期、所在分组和目标）；goals 目标（状态、时间段、进度、最近一次有完成的日子）。",
+            "查「一步一步」的待办，层级是分组 → 目标 → 任务\n- today：今天要做的和今天做完的，含已过期\n- done：一段时间里做完的，默认最近 7 天\n  - 每次重复、打卡、进度记录都算\n- stuck：过期或加了很久还没做的任务，最近没动的目标\n- open：全部没完成的任务\n  - 截止日期、过期天数、加入日期、分组和目标\n- goals：目标的状态、时间段、进度、最近一次有完成的日子",
             &["today", "done", "stuck", "open", "goals"],
-            json!({ "from": date_param("开始日期（done 用）"), "to": date_param("结束日期（done 用）"), "keyword": text("open：标题或内容里的字") }),
+            json!({ "from": date_param("done：开始日期"), "to": date_param("done：结束日期"), "keyword": text("open：标题或内容里的字") }),
         ),
         "finance" => tool(
             m.tool,
-            "钱来钱往（记账）。金额按币种分开（人民币、新加坡元、港币、美元、日元），只有总资产折成人民币。view：assets 总资产在一段时间里的变化（每次更新余额那天的总数、各账户余额、持仓市值，默认最近半年）；entries 收支明细和按分类的合计（默认本月）；months 每月按币种、分类的收支合计（默认最近 6 个月）；budgets 某月的预算和已用（默认本月）；fixed 固定支出和订阅。",
+            "查「钱来钱往」的账\n金额按币种分开：人民币、新加坡元、港币、美元、日元\n只有总资产折成人民币\n- assets：总资产的变化，默认最近半年\n  - 每次更新余额那天的总数、各账户余额、持仓市值\n- entries：收支明细和分类合计，默认本月\n- months：每月按币种、分类的收支合计，默认最近 6 个月\n- budgets：某月的预算和已用，默认本月\n- fixed：固定支出和订阅",
             &["assets", "entries", "months", "budgets", "fixed"],
             json!({
                 "from": date_param("开始日期"),
                 "to": date_param("结束日期"),
-                "flow": { "type": "string", "enum": ["out", "in"], "description": "entries：out 支出，in 收入，不填是两种都要" },
+                "flow": { "type": "string", "enum": ["out", "in"], "description": "entries：out 支出，in 收入，不填两种都要" },
                 "keyword": text("entries：备注或分类里的字"),
             }),
         ),
         "jobs" => tool(
             m.tool,
-            "投石问路（求职投递）。等回音满 14 天就该跟进。view：follow_up 现在该跟进的和本周内会到期的；moves 一段时间里的进展（哪天哪份投递走到了哪一步，默认最近 14 天）；list 投递列表（现在的状态、时间线、渠道、备注；可按状态、关键词、投递日期筛选）；stats 统计（投出、本周投了、进行中、拿到、漏斗、最近 12 周每周投了几份、现在的状态分布）。",
+            "查「投石问路」的求职投递，等回音满 14 天就该跟进\n- follow_up：现在该跟进的和本周内到期的\n- moves：哪天哪份投递走到哪一步，默认最近 14 天\n- list：投递的现在状态、时间线、渠道、备注\n  - 可按状态、关键词、投递日期筛\n- stats：投出、本周投了、进行中、拿到、漏斗\n  - 最近 12 周每周投了几份、现在的状态分布",
             &["follow_up", "moves", "list", "stats"],
-            json!({ "status": text("list：状态名称，比如 面试"), "keyword": text("list：公司、岗位、地点或备注里的字"), "from": date_param("moves / list：从（list 按投递日期）"), "to": date_param("moves / list：到") }),
+            json!({ "status": text("list：状态名称，如 面试"), "keyword": text("list：公司、岗位、地点或备注里的字"), "from": date_param("moves / list：开始日期，list 按投递日期"), "to": date_param("moves / list：结束日期") }),
         ),
         "drawing" => tool(
             m.tool,
-            "随意画画（绘画课）：课程 → 课节。view：courses 各门课和全部的进度（完成几节、还剩几节、下一节、最近 6 个月的速度、照这个速度预计哪个月画完）；lessons 某门课的课节（course 填课程名里的字；可按状态筛选）。",
+            "查「随意画画」的绘画课，课程下面是课节\n- courses：各门课和全部的进度、下一节\n  - 完成几节、剩几节、最近 6 个月的速度、预计哪个月画完\n- lessons：某门课的课节，可按状态筛",
             &["courses", "lessons"],
             json!({ "course": text("lessons：课程名里的字"), "status": { "type": "string", "enum": ["todo", "doing", "done"], "description": "todo 未开始，doing 进行中，done 已完成" } }),
         ),
         "packing" => tool(
             m.tool,
-            "出门走走（出行清单）。view：trips 每次出行（出发日期、装好几件）；trip 某次出行的清单，和模板、以前的出行里常带但这次没有的（name 填出行名里的字，不填就是最近要出发的那次）；templates 场景模板和里面的物品。",
+            "查「出门走走」的出行清单\n- trips：每次出行的出发日期、装好几件\n- trip：某次出行的清单，不填 name 就是最近要出发的\n  - 带上模板和以前出行常带、这次没有的\n- templates：场景模板和里面的物品",
             &["trips", "trip", "templates"],
             json!({ "name": text("trip：出行名里的字") }),
         ),
         "notes" => tool(
             m.tool,
-            "念念不忘（随手记的笔记，正文里写 #标签）。view：search 找和某件事有关的笔记（keyword 必填，可以写几个相关的词、用空格隔开，含任意一个就算，命中多的排前面）；recent 一段时间里的笔记全文和常用的标签（默认最近 30 天）；tags 全部标签和各有几条笔记。",
+            "查「念念不忘」的随手笔记，正文里写 #标签\n- search：找和某件事有关的笔记，keyword 必填\n  - 含任意一个词就算，命中多的在前\n- recent：一段时间里的笔记全文和常用标签，默认最近 30 天\n- tags：全部标签和各有几条笔记",
             &["search", "recent", "tags"],
-            json!({ "keyword": text("search：几个相关的词，空格隔开（比如找读书相关的写「读书 书 阅读 摘抄」）"), "tag": text("只看这个标签（含下一级）"), "from": date_param("开始日期"), "to": date_param("结束日期") }),
+            json!({ "keyword": text("search：几个相关的词，空格隔开，如找读书的写「读书 书 阅读 摘抄」"), "tag": text("只看这个标签，含下一级"), "from": date_param("开始日期"), "to": date_param("结束日期") }),
         ),
         "articles" => tool(
             m.tool,
-            "见字如面（Markdown 文章和长笔记，#标签）。view：search 按词找标题或正文，命中多的在前；recent 最近改过的（默认 30 天）；list 按 list、tag 筛选，置顶在前；tags 标签及篇数；read 按 id 读全文，长文用 start 接读。其余只给标题、标签、日期、开头。",
+            "查「见字如面」的 Markdown 文章和长笔记\n- search：按词找标题或正文，命中多的在前\n- recent：最近改过的，默认 30 天\n- list：按 list、tag 筛，置顶在前\n- tags：标签和各有几篇\n- read：按 id 读全文，长文用 start 接着读\nread 以外只给标题、标签、日期、开头",
             &["search", "recent", "list", "tags", "read"],
             json!({
                 "keyword": text("search：几个相关的词，空格隔开"),
-                "tag": text("只看这个标签（含下一级）"),
-                "list": { "type": "string", "enum": ["all", "pinned", "untagged", "archived"], "description": "all 全部（不含归档），pinned 置顶，untagged 没标签的，archived 归档；不填是全部加归档的" },
-                "from": date_param("最后修改的日期从"),
-                "to": date_param("最后修改的日期到"),
+                "tag": text("只看这个标签，含下一级"),
+                "list": { "type": "string", "enum": ["all", "pinned", "untagged", "archived"], "description": "all 不含归档的全部，pinned 置顶，untagged 没标签，archived 归档，不填是全部加归档" },
+                "from": date_param("最后修改日期的起点"),
+                "to": date_param("最后修改日期的终点"),
                 "id": { "type": "integer", "description": "read：文章的编号" },
-                "start": { "type": "integer", "description": "read：从第几行读起（默认 1）" },
+                "start": { "type": "integer", "description": "read：从第几行读起，默认 1" },
             }),
         ),
         "days" => tool(
             m.tool,
-            "来日方长（重要的日子：纪念日和倒数日、亲友的生日、证件到期）。天数、第几周年、几岁都已算好。view：soon 快到的（到了提前提醒的天数的、过期的证件）和接下来 60 天里的；list 全部日子（日期、下一次、还有 / 已经几天、重复、提醒、备注；生日还有礼物点子和送过的礼物；可按类型、关键词筛选）。",
+            "查「来日方长」的日子：纪念日、倒数日、亲友生日、证件到期\n天数、第几周年、几岁都已算好\n- soon：进了提醒期的、过期的证件、接下来 60 天里的\n- list：全部日子，可按类型、关键词筛\n  - 日期、下一次、还有或已经几天、重复、提醒、备注\n  - 生日还有礼物点子和送过的礼物",
             &["soon", "list"],
             json!({ "kind": { "type": "string", "enum": ["day", "birthday", "document"], "description": "list：day 纪念日和倒数日，birthday 生日，document 证件" }, "keyword": text("list：名称、备注或礼物里的字") }),
         ),
         "bookmarks" => tool(
             m.tool,
-            "一网打尽（网址收藏夹：文件夹里套文件夹，里面是网址）。view：tree 全部文件夹和网址（按文件夹分层：名称、网址、放没放首页）；search 找网址（keyword 必填：名称、网址或所在文件夹里的字，空格隔开的都要有）。",
+            "查「一网打尽」的网址收藏夹，文件夹可以套文件夹\n- tree：按文件夹分层列出全部\n  - 名称、网址、放没放首页\n- search：按名称、网址或文件夹名找，keyword 必填\n  - 空格隔开的词都要有",
             &["tree", "search"],
             json!({ "keyword": text("search：名称、网址或文件夹名里的字") }),
         ),
@@ -452,13 +452,13 @@ pub(crate) fn made_definition(t: Template) -> Value {
     match t {
         Template::List => tool(
             LISTS_TOOL,
-            "五花八门（用户自己建的清单，比如游戏、想去的地方；每个清单有自己的字段）。view：lists 全部清单（名称、字段和类型、条数）；items 某个清单的全部条目和每个字段的值（list 填清单名里的字；keyword 只看名称或文字里含这些字的）。",
+            "查「五花八门」里 Elen 自建的清单，如游戏、想去的地方\n每个清单有自己的字段\n- lists：全部清单的名称、字段和类型、条数\n- items：某个清单的条目和每个字段的值",
             &["lists", "items"],
             json!({ "list": text("items：清单名里的字"), "keyword": text("items：名称或文字里的字") }),
         ),
         Template::Progress => tool(
             PROGRESS_TOOL,
-            "循序渐进（用户自己建的进度，分两层，比如课程 → 课节、季 → 集，每个进度叫法不同）。view：overview 全部进度：每一项完成了几节、进行中的、下一节、最近 6 个月的速度和照这个速度哪个月完成；lessons 某一项里的每一节（name 填那一项的名字里的字，可以在前面加上进度的名字；可按状态筛选）。",
+            "查「循序渐进」里 Elen 自建的进度\n分两层，如课程 → 课节、季 → 集，各进度叫法不同\n- overview：每一项完成几节、进行中的、下一节\n  - 最近 6 个月的速度和照此哪个月完成\n- lessons：某一项的每一节，可按状态筛\n  - name 前面可以加进度的名字",
             &["overview", "lessons"],
             json!({ "name": text("lessons：那一项的名字里的字"), "status": { "type": "string", "enum": ["todo", "doing", "done"], "description": "todo 未开始，doing 进行中，done 已完成" } }),
         ),

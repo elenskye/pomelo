@@ -56,17 +56,17 @@ pub fn tools() -> Vec<Value> {
     let s = |d: &str| json!({ "type": "string", "description": d });
     let items = |props: Value, req: Value| json!({ "type": "array", "items": { "type": "object", "properties": props, "required": req } });
     vec![
-        json!({ "type": "function", "function": { "name": BACKUP, "description": "看备份（只读，只看名字、大小、修改时间，看不到文件内容）。硬盘上的路径都相对移动硬盘的根目录写。", "parameters": { "type": "object", "properties": {
-            "view": { "type": "string", "enum": ["overview", "diff", "drive", "compare"], "description": "overview 移动硬盘、清单、每个勾了的 Downloads 文件夹的对比和程序对出来的线索；diff 一个文件夹对比出来的一组；drive 移动硬盘上一个文件夹里有什么；compare 电脑上一个文件夹和硬盘上一个文件夹比一比（不改任何东西）" },
-            "task": { "type": "integer", "description": "diff：文件夹的编号（「现在的情况」里 # 后面的数）" },
-            "group": { "type": "string", "enum": ["new", "changed", "moved", "held", "recent", "archived"], "description": "diff：new 新加的、changed 改过的、moved 改名或挪了的、held 不覆盖的、recent 电脑上刚删的、archived 只在硬盘上的" },
-            "path": s("drive：硬盘上的文件夹（相对根目录，空是根目录）"),
-            "mac": s("compare：电脑上的文件夹（完整路径，可以用 ~）"),
-            "drive": s("compare：硬盘上的文件夹（相对根目录）")
+        json!({ "type": "function", "function": { "name": BACKUP, "description": "看备份，只读\n只看名字、大小、修改时间，看不到文件内容\n硬盘上的路径都相对移动硬盘的根目录写", "parameters": { "type": "object", "properties": {
+            "view": { "type": "string", "enum": ["overview", "diff", "drive", "compare"], "description": "overview 移动硬盘、清单、每个勾了的 Downloads 文件夹的对比和线索，diff 一个文件夹对比出的一组，drive 硬盘上一个文件夹里有什么，compare 电脑和硬盘各一个文件夹比一比，不改任何东西" },
+            "task": { "type": "integer", "description": "diff：文件夹编号，即「现在的情况」里 # 后面的数" },
+            "group": { "type": "string", "enum": ["new", "changed", "moved", "held", "recent", "archived"], "description": "diff：new 新加的，changed 改过的，moved 改名或挪了的，held 不覆盖的，recent 电脑上刚删的，archived 只在硬盘上的" },
+            "path": s("drive：硬盘上的文件夹，相对根目录，空是根目录"),
+            "mac": s("compare：电脑上的文件夹，完整路径，可以用 ~"),
+            "drive": s("compare：硬盘上的文件夹，相对根目录")
         }, "required": ["view"] } } }),
-        json!({ "type": "function", "function": { "name": cards::MOVE, "description": "提议在移动硬盘上改名或挪位置（用户勾了、点了才做；不复制、不删；挪空的旧文件夹会删掉）。整个文件夹改了名就提这个文件夹，不用一个个文件提。", "parameters": { "type": "object", "properties": {
+        json!({ "type": "function", "function": { "name": cards::MOVE, "description": "提议在移动硬盘上改名或挪位置\n用户勾了、点了才做，不复制、不删\n挪空的旧文件夹会删掉\n整个文件夹改了名就提这个文件夹，不用逐个文件提", "parameters": { "type": "object", "properties": {
             "title": s("这张卡片说什么，如「照片里改了名的文件夹」"),
-            "items": items(json!({ "from": s("硬盘上现在的路径（相对根目录）"), "to": s("改成的路径（相对根目录，照电脑上的名字和位置）"), "why": s("为什么") }), json!(["from", "to", "why"]))
+            "items": items(json!({ "from": s("硬盘上现在的路径，相对根目录"), "to": s("改成的路径，相对根目录，照电脑上的名字和位置"), "why": s("为什么") }), json!(["from", "to", "why"]))
         }, "required": ["items"] } } }),
     ]
 }

@@ -112,13 +112,13 @@ pub fn definition(name: &str) -> Option<Value> {
     match name {
         SEARCH_TERMS => Some(json!({ "type": "function", "function": {
             "name": SEARCH_TERMS,
-            "description": "联网查一个具体的术语或专有名词怎么译、是什么意思（一次查一件事，写清楚要分辨什么）。结果只是材料。",
+            "description": "联网查一个术语或专有名词怎么译、是什么意思\n一次查一件事，写清要分辨什么\n结果只是参考材料",
             "parameters": { "type": "object", "properties": { "query": { "type": "string", "description": "要查的术语或专有名词，和要分辨的意思" } }, "required": ["query"] }
         }})),
         FETCH_PAGE => Some(json!({ "type": "function", "function": {
             "name": FETCH_PAGE,
-            "description": "读搜索结果里某个网页的正文，核对定义或上下文。",
-            "parameters": { "type": "object", "properties": { "url": { "type": "string", "description": "网页的地址（搜索结果里的）" } }, "required": ["url"] }
+            "description": "读搜索结果里某个网页的正文，核对定义或上下文",
+            "parameters": { "type": "object", "properties": { "url": { "type": "string", "description": "搜索结果里的网页地址" } }, "required": ["url"] }
         }})),
         _ => None,
     }

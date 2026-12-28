@@ -138,32 +138,32 @@ pub fn definition(tool: &str, access: &Access) -> Option<Value> {
     let kinds: Vec<&str> = [("books", "book"), ("films", "film")].iter().filter(|(m, _)| offered.contains(m)).map(|(_, k)| *k).collect();
     let kind = json!({ "type": "string", "enum": kinds });
     let (module, description, props, required): (&str, &str, Value, Vec<&str>) = match tool {
-        "pomelo_write_entry" => ("finance", "记 / 改收支", json!({
-            "flow": { "type": "string", "enum": ["out", "in"], "description": "收支方向" }, "amount": n("金额（元）"), "currency": s("CNY/SGD/HKD/USD/JPY，没说不写"), "day": s("日期"), "kind": s("分类，编辑时不改不写"), "note": s("新备注，编辑时空串清空"),
-            "find": s("查找用的旧备注或分类，都没有（未分类）不写"), "on": s("改时原日期"), "was": n("改时原金额")
+        "pomelo_write_entry" => ("finance", "提议记一笔或改一笔收支", json!({
+            "flow": { "type": "string", "enum": ["out", "in"], "description": "收支方向" }, "amount": n("金额（元）"), "currency": s("CNY/SGD/HKD/USD/JPY，没说不写"), "day": s("日期"), "kind": s("分类，编辑时不改就不写"), "note": s("新备注，编辑时空串清空"),
+            "find": s("改时用来找的旧备注或分类，都没有就不写"), "on": s("改时原日期"), "was": n("改时原金额")
         }), vec!["action"]),
-        SET_BALANCE => ("finance", "更新账户余额", json!({ "account": s("账户"), "amount": n("余额（元）"), "day": s("日期") }), vec!["account", "amount"]),
-        "pomelo_write_task" => ("todo", "新建任务、子任务；改任务、完成、打卡或记进度", json!({
-            "title": s("标题，去掉时间词；编辑时新标题"), "due_date": s("截止或要做的那天"), "start_date": s("开始日"), "group": s("分组"), "goal": s("目标"), "parent": s("新加时上一层任务名"), "note": s("说明"),
-            "task": s("改时任务名"), "done": { "type": "boolean", "description": "改时完成 / 今天打卡 / 进度 +1" }, "amount": n("改时进度记几")
+        SET_BALANCE => ("finance", "提议更新账户余额", json!({ "account": s("账户"), "amount": n("余额（元）"), "day": s("日期") }), vec!["account", "amount"]),
+        "pomelo_write_task" => ("todo", "提议新建任务、子任务\n改任务、完成、打卡、记进度也用它", json!({
+            "title": s("标题，去掉时间词，编辑时写新标题"), "due_date": s("截止或要做的那天"), "start_date": s("开始日"), "group": s("分组"), "goal": s("目标"), "parent": s("新加时上一层任务名"), "note": s("说明"),
+            "task": s("改时任务名"), "done": { "type": "boolean", "description": "改时完成、今天打卡或进度 +1" }, "amount": n("改时进度记几")
         }), vec!["action"]),
-        "pomelo_write_job" => ("jobs", "新建 / 改投递", json!({
+        "pomelo_write_job" => ("jobs", "提议新建或改投递", json!({
             "company": s("公司"), "position": s("岗位"), "location": s("城市"), "channel": s("渠道"),
-            "status": s("走到哪一步：投了是第一步，想投不写"), "day": s("那一步的日期"), "note": s("新加时备注，编辑时追加"), "new_note": s("编辑时整段替换，空串清空"), "job": s("改时原公司或岗位")
+            "status": s("走到哪一步，投了是第一步，只是想投不写"), "day": s("那一步的日期"), "note": s("备注，编辑时是追加"), "new_note": s("编辑时整段替换备注，空串清空"), "job": s("改时原公司或岗位")
         }), vec!["action"]),
-        "pomelo_write_work" => ("books", "新加 / 改书影", json!({
-            "kind": kind, "title": s("名称，编辑时原名称"), "new_title": s("编辑时新名称"), "creator": s("作者 / 导演"), "country": s("国家"), "type": s("类型"), "status": s("todo / doing / done"), "rating": n("1～5 星"), "year": s("读完看完的年份")
+        "pomelo_write_work" => ("books", "提议新加或改书影", json!({
+            "kind": kind, "title": s("名称，编辑时原名称"), "new_title": s("编辑时新名称"), "creator": s("作者 / 导演"), "country": s("国家"), "type": s("类型"), "status": s("todo 想，doing 在，done 完"), "rating": n("1～5 星"), "year": s("读完看完的年份")
         }), vec!["action", "kind", "title"]),
-        FINISH_LESSON => ("drawing", "勾上画完的一节课", json!({ "course": s("课程"), "lesson": s("课节编号或名称，默认下一节") }), vec![]),
-        "pomelo_write_trip" => ("packing", "新 / 改出行；清单加物品或勾装好", json!({
-            "name": s("目的地加天数；编辑时新名称"), "depart_on": s("出发日期"), "template": s("新加时模板"),
+        FINISH_LESSON => ("drawing", "提议勾上画完的一节课", json!({ "course": s("课程"), "lesson": s("课节编号或名称，默认下一节") }), vec![]),
+        "pomelo_write_trip" => ("packing", "提议新建或改出行\n清单加物品、勾装好也用它", json!({
+            "name": s("目的地加天数，编辑时新名称"), "depart_on": s("出发日期"), "template": s("新加时模板"),
             "trip": s("改时出行，默认还没出发的"), "add": words("改时要加的"), "pack": words("改时装好的")
         }), vec!["action"]),
-        "pomelo_write_note" => ("notes", "新记 / 改笔记", json!({
-            "content": s("全文，新加时用户原话"), "find": s("改时笔记里的字"), "old": s("改时要换掉的原文"), "new": s("改时换成")
+        "pomelo_write_note" => ("notes", "提议记或改随手笔记", json!({
+            "content": s("全文，新加时照 Elen 原话"), "find": s("改时笔记里的字"), "old": s("改时要换掉的原文"), "new": s("改时换成")
         }), vec!["action"]),
-        "pomelo_write_article" => ("articles", "新建 / 修改 / 润色 / 续写文章（随手记用 pomelo_write_note）。改前用 pomelo_articles 的 read 读原文，old、after 照抄", json!({
-            "content": s("全文 Markdown，新加时首行为标题"), "id": n("改时文章编号"), "find": s("改时标题里的字"), "old": s("改时要换掉的原文"), "new": s("改时换成"), "append": s("改时续写 Markdown"), "after": s("改时接在哪段原文后，默认文末")
+        "pomelo_write_article" => ("articles", "提议新建、修改、润色或续写「见字如面」的文章\n- 随手记用 pomelo_write_note\n- 改前用 pomelo_articles 的 read 读原文，old、after 照抄", json!({
+            "content": s("全文 Markdown，新加时首行是标题"), "id": n("改时文章编号"), "find": s("改时标题里的字"), "old": s("改时要换掉的原文"), "new": s("改时换成"), "append": s("改时续写的 Markdown"), "after": s("改时接在哪段原文后，默认文末")
         }), vec!["action"]),
         _ => return None,
     };

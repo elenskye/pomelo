@@ -13,9 +13,9 @@ pub fn name(tool: &Value) -> &str {
 
 pub fn definition(directory: &str) -> Value {
     let description = if directory.is_empty() {
-        "按名加载按需工具，下次请求起可用。".to_string()
+        "按名加载按需工具，下次请求起可用".to_string()
     } else {
-        format!("按名加载下列工具，下次请求起可用。\n{directory}")
+        format!("按名加载下列工具，下次请求起可用\n{directory}")
     };
     serde_json::json!({"type":"function","function":{
         "name":TOOL,"description":description,
@@ -54,12 +54,12 @@ pub fn summary_of(n: &str) -> Option<&'static str> {
         "pomelo_finance" => "查收支明细、预算、固定支出和资产",
         "pomelo_jobs" => "查求职投递、进展和跟进",
         "pomelo_notes" => "查笔记和标签",
-        "pomelo_articles" => "查文章和目录",
+        "pomelo_articles" => "查文章和长笔记",
         "pomelo_days" => "查生日、纪念日和证件到期",
         "pomelo_bookmarks" => "查收藏的网址和分类",
         "pomelo_lists" => "查自建清单模块的内容",
         "pomelo_progress" => "查自建进度模块的进展",
-        "pomelo_recall" => "翻更早的对话片段",
+        "pomelo_recall" => "翻以前聊过的话",
         "pomelo_write_entry" => "提议记一笔或改一笔收支",
         "pomelo_set_balance" => "提议更新资产余额",
         "pomelo_write_task" => "提议新建或修改待办任务",
@@ -76,7 +76,7 @@ pub fn summary_of(n: &str) -> Option<&'static str> {
         "pomelo_side_open" => "提议新建子对话",
         "pomelo_kb_add" => "提议往知识库添加文件夹或网页",
         "pomelo_qbank" => "依据资料生成或改写面试题",
-        "pomelo_skill" => "读取我自建的技能全文",
+        "pomelo_skill" => "读「我的技能」全文",
         _ => return None,
     })
 }

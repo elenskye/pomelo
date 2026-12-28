@@ -53,11 +53,11 @@ pub struct Ask {
 pub fn tool() -> Value {
     json!({ "type": "function", "function": {
         "name": TOOL,
-        "description": "把选择题、判断题或填空题发给我，显示成卡片，等我回答后再继续。只在缺了我的决定或信息就做不下去、而且查不到时才用（比如几种做法要我选一个，要我确认一个判断，工具缺了我没说的几点、哪个库）；能自己定的、查得到的不要问，闲聊时也不要问。一次最多 4 题。调用后你就暂停，我回答了你再接着做。",
+        "description": "用卡片问选择题、判断题或填空题，等到回答再继续\n只在缺了决定或信息就做不下去、又查不到时用\n  - 几种做法要挑一个，要确认一个判断\n  - 工具缺了没说过的几点、哪个库\n能自己定的、查得到的不问，闲聊时不问\n一次最多 4 题",
         "parameters": { "type": "object", "properties": { "questions": { "type": "array", "minItems": 1, "maxItems": MAX_QUESTIONS, "items": { "type": "object", "properties": {
             "question": { "type": "string", "description": "要问的话，一句说清，不超过 200 字" },
-            "kind": { "type": "string", "enum": ["single", "multi", "judge", "fill"], "description": "single 单选，multi 多选，judge 判断题（是 / 否，不用写 options），fill 填空（我写一行字，不用写 options）" },
-            "options": { "type": "array", "items": { "type": "string" }, "description": "选项，2 到 6 个，每个不超过 60 字。不用写「其他」，卡片自带" },
+            "kind": { "type": "string", "enum": ["single", "multi", "judge", "fill"], "description": "single 单选，multi 多选，judge 是否题，fill 填一行字，后两种不用写 options" },
+            "options": { "type": "array", "items": { "type": "string" }, "description": "2 到 6 个选项，每个不超过 60 字，「其他」卡片自带不用写" },
         }, "required": ["question", "kind"] } } }, "required": ["questions"] },
     } })
 }

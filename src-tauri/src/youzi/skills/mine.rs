@@ -197,7 +197,7 @@ pub fn instructions(used: &[Mine]) -> String {
 }
 
 pub fn tool() -> Value {
-    json!({ "type": "function", "function": { "name": TOOL, "description": "读我的技能的做法（SKILL.md 的正文）。要用某个我的技能时先读。", "parameters": { "type": "object", "properties": { "name": { "type": "string", "description": "技能名" } }, "required": ["name"] } } })
+    json!({ "type": "function", "function": { "name": TOOL, "description": "读「我的技能」里一个技能的做法，即 SKILL.md 正文\n要用它之前先读", "parameters": { "type": "object", "properties": { "name": { "type": "string", "description": "技能名" } }, "required": ["name"] } } })
 }
 
 /// `pomelo_skill`: a skill's body, among those this reply has. Err: there is none of that name.

@@ -364,29 +364,29 @@ pub fn images_note(conn: &Connection, dir: &std::path::Path, mats: &[Material]) 
 pub const IMAGE_SEGMENT: i64 = 1_000_000;
 
 /// What 读文件 and 查知识库 say of the views they share (one file's segments, its images).
-pub const VIEWS: &str = "view=outline 看目录（每段的段号和开头），view=read 按段号读（from、to），view=find 按字找段落（keyword）";
-pub const IMAGES: &str = "Word、PowerPoint、PDF 里的图片：view=images 列出，view=look 看一张（image 写图号，PDF 用 page 写第几页；一次一张，只有云端模型能看）";
+pub const VIEWS: &str = "- view=outline 看目录，给每段的段号和开头\n- view=read 按段号读，用 from、to\n- view=find 按字找段落，用 keyword";
+pub const IMAGES: &str = "- view=images 列出 Word、PowerPoint、PDF 里的图片\n- view=look 看一张，image 写图号，PDF 用 page 写第几页\n  - 一次一张，只有云端模型能看";
 
 /// The parameters of those views (`file`: what names a file there).
 pub fn view_params(file: &str) -> serde_json::Map<String, Value> {
     let int = |d: &str| serde_json::json!({ "type": "integer", "description": d });
     let mut p = serde_json::Map::new();
     p.insert("file".into(), serde_json::json!({ "type": "string", "description": file }));
-    p.insert("from".into(), int("read：从第几段（段号，1 开始）"));
-    p.insert("to".into(), int("read：到第几段（段号，默认同 from）"));
-    p.insert("keyword".into(), serde_json::json!({ "type": "string", "description": "find：要找的字（空格隔开的几个字都要有）" }));
-    p.insert("image".into(), int("look：图号（images 列出的）"));
+    p.insert("from".into(), int("read：起始段号，从 1 开始"));
+    p.insert("to".into(), int("read：结束段号，默认同 from"));
+    p.insert("keyword".into(), serde_json::json!({ "type": "string", "description": "find：要找的字，空格隔开的都要有" }));
+    p.insert("image".into(), int("look：images 列出的图号"));
     p.insert("page".into(), int("look：PDF 的第几页"));
     p
 }
 
 /// The tool definition.
 pub fn tool() -> Value {
-    let mut props = view_params("文件名（只有一个文件时可以不写）");
+    let mut props = view_params("文件名，只有一个文件时可以不写");
     props.insert("view".into(), serde_json::json!({ "type": "string", "enum": ["outline", "read", "find", "images", "look"] }));
     serde_json::json!({ "type": "function", "function": {
         "name": TOOL,
-        "description": format!("读这个问题带的文件（附件），资料太长没有全部给你时用它补读：{VIEWS}。{IMAGES}。"),
+        "description": format!("读这个问题带的附件\n资料太长、没有全部给到时用它补读\n{VIEWS}\n{IMAGES}"),
         "parameters": { "type": "object", "properties": props, "required": ["view"] }
     } })
 }

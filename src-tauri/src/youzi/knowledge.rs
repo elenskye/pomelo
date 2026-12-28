@@ -132,12 +132,12 @@ pub const TOOL: &str = "pomelo_kb";
 pub fn tool() -> serde_json::Value {
     use super::skills::files::{view_params, IMAGES, VIEWS};
     use serde_json::json;
-    let mut props = view_params("outline / read / find / images / look：文件的路径（files 列出的）");
+    let mut props = view_params("outline / read / find / images / look：files 列出的文件路径");
     props.insert("view".into(), json!({ "type": "string", "enum": ["search", "files", "outline", "read", "find", "images", "look"] }));
-    props.insert("query".into(), json!({ "type": "string", "description": "search：要找的事，用自然的说法（一句话说清）" }));
-    props.insert("keyword".into(), json!({ "type": "string", "description": "files：路径里的字；find：要找的字（空格隔开的几个字都要有）" }));
+    props.insert("query".into(), json!({ "type": "string", "description": "search：要找的事，用一句自然的话说清" }));
+    props.insert("keyword".into(), json!({ "type": "string", "description": "files：路径里的字，find：要找的字，空格隔开的都要有" }));
     props.insert("page".into(), json!({ "type": "integer", "description": "look：PDF、TIFF 的第几页" }));
-    let description = format!("查用户的知识库（自己的文件夹和保存的网页）。view=search（默认）：按意思找和问题有关的段落，重排后最多 6 段；问到用户自己的资料、文档里的内容时先用它，可以换个说法再查。view=files：列出库里有哪些文件（keyword 按路径里的字筛）。要读完整的一份（file 写 files 列出的路径）：{VIEWS}。图片里的字在这台 Mac 上认过（出处标「本机识别」），能找能读；要看样子用 view=look 看一张（要看几张就调用几次）。{IMAGES}。");
+    let description = format!("查 Elen 的知识库：自己的文件夹和保存的网页\n问到 Elen 的资料、文档内容时先用它，可以换个说法再查\n- view=search（默认）按意思找相关段落，重排后最多 6 段\n- view=files 列出库里的文件，keyword 按路径里的字筛\n读一份时 file 写 files 列出的路径\n{VIEWS}\n图片里的字在这台 Mac 上认过，能找能读，出处标「本机识别」\n{IMAGES}");
     json!({ "type": "function", "function": { "name": TOOL, "description": description, "parameters": { "type": "object", "properties": props, "required": ["view"] } } })
 }
 

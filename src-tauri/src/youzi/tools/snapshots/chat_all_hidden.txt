@@ -2,20 +2,20 @@
 [
   {
     "function": {
-      "description": "翻以前和 Elen 聊过的话（主对话和不私密的子对话），按字和按意思一起找。系统消息里的摘要不够细、或想确认当时的原话时用；可以限定日期。结果带编号 [n]：回答里用到时标出编号；要看某条前后的原话用 pomelo_read。",
+      "description": "翻以前和 Elen 聊过的话，按字和按意思一起找\n系统消息里的摘要不够细、或要核对当时原话时用\n- 范围是主对话和不私密的子对话\n- 结果带编号 [n]，回答里用到时标出\n- 看某条前后的原话用 pomelo_read",
       "name": "pomelo_recall",
       "parameters": {
         "properties": {
           "query": {
-            "description": "要找的事，用自然的说法（比如「雅思目标」「租房预算」）",
+            "description": "要找的事，用自然的说法，如「雅思目标」「租房预算」",
             "type": "string"
           },
           "since": {
-            "description": "从哪天起，YYYY-MM-DD；不填就不限",
+            "description": "从哪天起，YYYY-MM-DD，不填不限",
             "type": "string"
           },
           "until": {
-            "description": "到哪天为止，YYYY-MM-DD；不填就不限",
+            "description": "到哪天为止，YYYY-MM-DD，不填不限",
             "type": "string"
           }
         },
@@ -29,7 +29,7 @@
   },
   {
     "function": {
-      "description": "把选择题、判断题或填空题发给我，显示成卡片，等我回答后再继续。只在缺了我的决定或信息就做不下去、而且查不到时才用（比如几种做法要我选一个，要我确认一个判断，工具缺了我没说的几点、哪个库）；能自己定的、查得到的不要问，闲聊时也不要问。一次最多 4 题。调用后你就暂停，我回答了你再接着做。",
+      "description": "用卡片问选择题、判断题或填空题，等到回答再继续\n只在缺了决定或信息就做不下去、又查不到时用\n  - 几种做法要挑一个，要确认一个判断\n  - 工具缺了没说过的几点、哪个库\n能自己定的、查得到的不问，闲聊时不问\n一次最多 4 题",
       "name": "pomelo_ask_user",
       "parameters": {
         "properties": {
@@ -37,7 +37,7 @@
             "items": {
               "properties": {
                 "kind": {
-                  "description": "single 单选，multi 多选，judge 判断题（是 / 否，不用写 options），fill 填空（我写一行字，不用写 options）",
+                  "description": "single 单选，multi 多选，judge 是否题，fill 填一行字，后两种不用写 options",
                   "enum": [
                     "single",
                     "multi",
@@ -47,7 +47,7 @@
                   "type": "string"
                 },
                 "options": {
-                  "description": "选项，2 到 6 个，每个不超过 60 字。不用写「其他」，卡片自带",
+                  "description": "2 到 6 个选项，每个不超过 60 字，「其他」卡片自带不用写",
                   "items": {
                     "type": "string"
                   },
@@ -79,16 +79,16 @@
   },
   {
     "function": {
-      "description": "按名称查书或影视的信息。补信息、核对推荐的书和片子时用，一次可以查几个。\n- book：书的作者、国家、类型、出版年（Wikidata、Open Library）\n- film：电影、剧集、动漫的导演、国家、类型、年份（Wikidata、TMDb、Jikan）",
+      "description": "按名称查书或影视的信息，一次可以查几个\n补信息、核对推荐的书和片子时用\n- book：书的作者、国家、类型、出版年，来自 Wikidata、Open Library\n- film：电影、剧集、动漫的导演、国家、类型、年份，来自 Wikidata、TMDb、Jikan",
       "name": "pomelo_find_work",
       "parameters": {
         "properties": {
           "author": {
-            "description": "book：作者（知道的话，帮着分辨同名的）",
+            "description": "book：知道作者就写，帮着分辨同名的",
             "type": "string"
           },
           "director": {
-            "description": "film：导演（知道的话）",
+            "description": "film：知道导演就写",
             "type": "string"
           },
           "kind": {
@@ -99,7 +99,7 @@
             "type": "string"
           },
           "titles": {
-            "description": "名称（中文名或原名），最多 5 个",
+            "description": "中文名或原名，最多 5 个",
             "items": {
               "type": "string"
             },
@@ -117,7 +117,7 @@
   },
   {
     "function": {
-      "description": "后台委派：translate 翻译；pub2md 把 PDF、Word、图片或 MD / TXT 转 Markdown 并翻译；janitor 查磁盘、开发环境、备份；worker 只读文件、联网、查柚儿园数据并写结论。",
+      "description": "把活交给后台的子代理\n- translate：翻译\n- pub2md：PDF、Word、图片或 MD / TXT 转 Markdown 并翻译\n- janitor：查磁盘、开发环境、备份\n- worker：只读文件、联网、查柚儿园数据，写出结论",
       "name": "pomelo_delegate",
       "parameters": {
         "properties": {
@@ -139,15 +139,15 @@
             "type": "array"
           },
           "task": {
-            "description": "任务与交付要求",
+            "description": "做什么、交什么结果",
             "type": "string"
           },
           "text": {
-            "description": "文字材料（含翻译原文）",
+            "description": "文字材料，要翻译的原文也放这里",
             "type": "string"
           },
           "to": {
-            "description": "Translator：译成什么语言；不写照它自己的设置",
+            "description": "Translator 译成什么语言，不写照它自己的设置",
             "enum": [
               "zh",
               "zh-Hant",
@@ -176,7 +176,7 @@
   },
   {
     "function": {
-      "description": "打开柚儿园页面或记录（find 取首条）；芝麻开门不可打开。",
+      "description": "打开柚儿园的页面或记录，find 打开第一条\n芝麻开门打不开",
       "name": "pomelo_open",
       "parameters": {
         "properties": {
@@ -273,7 +273,7 @@
   },
   {
     "function": {
-      "description": "按名加载下列工具，下次请求起可用。\npomelo_kb_add：提议往知识库添加文件夹或网页\npomelo_side_open：提议新建子对话\npomelo_schedule：新建、修改或管理定时任务\nweb_extract：从本地保存的网页原件提取正文、标题和日期\nweb_find：在本地或在线网页定位词句及上下文\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\nexcel_create：从表名、行数据和公式新建工作簿\nPPT、图片、录音的工具带上那种文件才给。用户说了文件或路径却没带进来：请他把文件拖进对话，别说没有工具。",
+      "description": "按名加载下列工具，下次请求起可用\npomelo_kb_add：提议往知识库添加文件夹或网页\npomelo_side_open：提议新建子对话\npomelo_schedule：新建、修改或管理定时任务\nweb_extract：从本地保存的网页原件提取正文、标题和日期\nweb_find：在本地或在线网页定位词句及上下文\nword_create：从 Markdown 或文档 JSON 新建带样式文稿\nexcel_create：从表名、行数据和公式新建工作簿\nPPT、图片、录音的工具带上那种文件才给。用户说了文件或路径却没带进来：请他把文件拖进对话，别说没有工具。",
       "name": "pomelo_tools",
       "parameters": {
         "properties": {

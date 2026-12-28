@@ -23,10 +23,10 @@ const ROUNDS: usize = 10;
 
 pub fn tool() -> Value {
     let s = |d: &str| json!({ "type": "string", "description": d });
-    json!({ "type": "function", "function": { "name": TOOL, "description": "读用户的求职资料（Seeker 写简历、Rater 面试题库），只读。view=materials：简历素材和基本信息（lang 选中文 cn / 英文 en，不填两种都看；keyword 按字筛）；view=resume：现在的简历草稿；view=exports：导出过的 Word 和它们用在哪个岗位（正文用 view=cv 读）；view=questions：面试题库和练习记录（category 选类别，keyword 按字筛）；view=practice：最近几轮卡片练习；view=interviews：面试准备和复盘；view=files：cv/ 的简历和 material/ 的文件名；view=cv：读 cv/ 一份简历（keyword 写文件名）。", "parameters": { "type": "object", "properties": {
+    json!({ "type": "function", "function": { "name": TOOL, "description": "读 Elen 的求职资料，只读\n含 Seeker 的简历和 Rater 的面试题库\n- materials：简历素材和基本信息，keyword 按字筛\n- resume：现在的简历草稿\n- exports：导出过的 Word 和用在哪个岗位，正文用 cv 读\n- questions：题库和练习记录，category 选类别，keyword 按字筛\n- practice：最近几轮卡片练习\n- interviews：面试准备和复盘\n- files：cv/ 的简历和 material/ 的文件名\n- cv：读 cv/ 里一份简历", "parameters": { "type": "object", "properties": {
         "view": { "type": "string", "enum": VIEWS },
-        "lang": { "type": "string", "enum": ["cn", "en"], "description": "materials / resume / exports：只看中文或英文" },
-        "keyword": s("materials / questions：要有的字（空格隔开的几个都要有）"),
+        "lang": { "type": "string", "enum": ["cn", "en"], "description": "materials / resume / exports：cn 中文，en 英文，不填都看" },
+        "keyword": s("materials / questions：要有的字，空格隔开的都要有，cv：文件名"),
         "category": { "type": "string", "enum": rater::CATEGORIES }
     }, "required": ["view"] } } })
 }
