@@ -92,7 +92,7 @@ fn added_values_are_checked() {
     assert_eq!(line(&work(r#"{"kind": "film", "title": "沙丘", "status": "看完", "rating": 4}"#), "看完"), Some(format!("{year} 年"))); // finished, no year: this one
     assert_eq!(line(&work(r#"{"kind": "film", "title": "沙丘", "status": "todo", "year": "2026"}"#), "看完"), None); // a year only once finished
     let task = |args: &str| line(&said(ADD_TASK, args), "时间");
-    assert_eq!(task(r#"{"title": "x", "start_date": "2026-11-01", "due_date": "2026-10-20"}"#).as_deref(), Some("截止 2026/10/20")); // a start after the end is dropped
+    assert!(propose(&c, ADD_TASK, r#"{"title": "x", "start_date": "2026-11-01", "due_date": "2026-10-20"}"#, "", today).unwrap_err().contains("不能晚于")); // said, not dropped
     assert_eq!(task(r#"{"title": "x", "start_date": "2026-10-13"}"#).as_deref(), Some("截止 2026/10/13")); // one day: the day it's due
 }
 
