@@ -7,6 +7,8 @@ import { pkb } from "./youziKbMock";
 import type { PItem } from "./packingMock";
 import type { TTask } from "./todoMock";
 import type { Row } from "./mockCore";
+import { bm } from "./bookmarksMock";
+import { dy } from "./daysMock";
 import { type PSetup, pTickName, pWork } from "./youziBookMock";
 export type PQuery = { module: string | null; label: string; state: string; result: string; records: { module: string; kind: string; id: number; title: string; day?: string }[] };
 export const P_MODULES: [string, string, boolean][] = [
@@ -49,7 +51,7 @@ export const pMcpInfo = () => {
     log: [
       { at: `${d} 15:06:30`, tool: "pomelo_delete", label: "摸鱼读读 · 删除书《长夜》", state: "deleted", via: "muse" },
       { at: `${d} 15:05:12`, tool: "pomelo_delete", label: "摸鱼读读 · 删除书《长夜》", state: "asked", via: "muse" },
-      { at: `${d} 15:03:20`, tool: "pomelo_update_todo", label: "一步一步 · 新任务「交房租」", state: "wrote", via: "muse" },
+      { at: `${d} 15:03:20`, tool: "pomelo_write_task", label: "一步一步 · 新任务「交房租」", state: "wrote", via: "muse" },
       { at: `${d} 15:02:48`, tool: "pomelo_todo", label: "一步一步 · 今天（1 件要做，过期 0 件）", state: "ok", via: "muse" },
       { at: `${d} 14:46:12`, tool: "pomelo_media", label: "玩物有志 · 统计（3 个）", state: "ok" },
       { at: `${d} 14:40:11`, tool: "pomelo_books", label: "摸鱼读读 · 全部（3 本）", state: "ok" },
@@ -202,6 +204,8 @@ type POp = { op: string } & Record<string, unknown>;
 export type PChoice = { title: string; fields: PField[]; op: POp };
 export type PSideItem = { name: string; prompt: string; icon: string | null; setup: PSetup };
 type PCardItem = { position: number; tool: string; module: string; label: string; title: string; fields: PField[]; options: PChoice[] | null; chosen: number | null; checked: boolean; written: PWritten | null; op: POp; side?: PSideItem };
+/** act/delete.rs `One`; a delete's op holds them with judged and notes. */
+type PDoom = { kind: string; id: number; title: string; why?: string; along?: string };
 /** act/side.rs `fields` */
 export const pSideFields = (x: PSideItem): PField[] => {
   const on = [x.setup.persona && "柚子的人格", x.setup.memoRead && "读记忆", x.setup.memoWrite && "写记忆"].filter(Boolean).join("、");
@@ -221,20 +225,30 @@ const ACTS: Record<string, [string, string]> = {
   pomelo_add_task: ["todo", "新任务"], pomelo_edit_task: ["todo", "改任务"], pomelo_add_job: ["jobs", "新投递"], pomelo_edit_job: ["jobs", "改投递"],
   pomelo_add_work: ["books", "新书影"], pomelo_edit_work: ["books", "改书影"], pomelo_finish_lesson: ["drawing", "画完一节"],
   pomelo_add_trip: ["packing", "新出行"], pomelo_edit_trip: ["packing", "改出行清单"], pomelo_add_note: ["notes", "记一条笔记"], pomelo_edit_note: ["notes", "改笔记"], pomelo_kb_add: ["kb", "加进知识库"], pomelo_side_open: ["side", "开子对话"], talk_side_open: ["side", "开子对话"],
+  pomelo_write_bookmark: ["bookmarks", "收网址"], pomelo_write_day: ["days", "记日子"], pomelo_write_item: ["", "记条目"], pomelo_delete: ["", "删除"],
 };
 // The mock's model uses write_*; the card and operation use their stored names.
 export const pWriteOperation = (tool: string, args: Record<string, unknown>) =>
-  tool.startsWith("pomelo_write_") ? tool.replace("pomelo_write_", `pomelo_${args.action}_`) : tool;
+  tool.startsWith("pomelo_write_") && !ACTS[tool] ? tool.replace("pomelo_write_", `pomelo_${args.action}_`) : tool;
 const P_MAX = 5;
 const isWork = (tool: string) => tool === "pomelo_add_work" || tool === "pomelo_edit_work";
-export const pActModule = (tool: string, a: Record<string, unknown>) => (isWork(tool) ? (a.kind === "film" ? "films" : "books") : ACTS[tool][0]);
+const P_WORK: Record<string, [string, string, string]> = { book: ["books", "书", "摸鱼读读"], film: ["films", "影视", "好奇看看"], game: ["games", "游戏", "玩物有志"] };
+const pWorkOf = (module: string) => Object.values(P_WORK).find(([m]) => m === module)!;
+const pWorkKind = (module: unknown) => Object.keys(P_WORK).find((k) => P_WORK[k][0] === module)!;
+const pMade = (name: unknown) => ipc.cm.mods.find((m) => m.name === name);
+export const pActModule = (tool: string, a: Record<string, unknown>) => {
+  if (isWork(tool)) return (P_WORK[String(a.kind)] ?? P_WORK.book)[0];
+  if (tool === "pomelo_delete") return pModuleOf[String(a.kind)] ?? "";
+  const made = tool === "pomelo_write_item" ? pMade(a.module) : undefined;
+  return made ? ipc.cKey(made) : ACTS[tool][0];
+};
 export const pActLabel = (tool: string, module: string, op?: POp) =>
   tool === "pomelo_add_task" && (op?.patch as Args | undefined)?.parentId
     ? "加子任务"
     : tool === "pomelo_add_work"
-      ? module === "books" ? "新书" : "新影视"
+      ? `新${pWorkOf(module)[1]}`
       : tool === "pomelo_edit_work"
-        ? module === "books" ? "改书" : "改影视"
+        ? `改${pWorkOf(module)[1]}`
         : ACTS[tool][1];
 /** act/read.rs date_in: one date word (more than one: none). */
 const pDateIn = (s: string, today: string): string | null => {
@@ -288,7 +302,22 @@ export const pActCalls = (q0: string): [string, Record<string, unknown>][] => {
     }
 
   }
-  let m = q.match(/^给(.+?)加个子任务[：:]?(.+)$/);
+  // deletes: by a condition (Rust looks them up), or 「重复的」: named one by one, each with a why
+  let m = q.match(/^(?:删掉|删除|删了)(.+)$/) ?? q.match(/^把(.+)(?:删掉|删除|删了)$/);
+  if (m) {
+    const said = m[1].trim();
+    if (/重复/.test(said)) return keep([["pomelo_delete", { kind: "entry", items: pTwins() }]]);
+    const kind = P_DOOM_WORDS.find(([re]) => re.test(said))?.[1] ?? "entry";
+    const text = pNoDates(said.replace(/[《》]/g, "")).replace(/^(所有|全部)的?/, "").replace(/^(任务|投递|笔记|日子|网址|文件夹|出行|书|影视|游戏|条目)[：:]?/, "").replace(/的?(那笔|那条|那个|这笔|这条|收支|支出|收入|记录|任务|投递|笔记|网址|文件夹|日子|条目)$/, "").trim();
+    return keep([["pomelo_delete", { kind, where: { ...(text ? { text } : /所有|全部/.test(said) ? { all: true } : {}), ...(date ? { from: date, to: date } : {}), ...(kind === "entry" && /支出|收入/.test(said) ? { flow: said.includes("支出") ? "out" : "in" } : {}) } }]]);
+  }
+  m = q.match(/^(?:收个?网址|收藏)[：:]?\s*(?:(.*?)\s+)?(\S+\.\S+?)(?:\s*(?:放|存)?[到进](.+))?$/);
+  if (m) return keep([["pomelo_write_bookmark", { action: "add", url: m[2], ...(m[1] ? { title: m[1] } : {}), ...(m[3] ? { folder: m[3].trim() } : {}) }]]);
+  m = q.match(/^记个(日子|生日|证件)[：:]?\s*(.+?)\s*(\d{4}-\d{2}-\d{2})?$/);
+  if (m) return keep([["pomelo_write_day", { action: "add", kind: { 日子: "day", 生日: "birthday", 证件: "document" }[m[1]], name: pNoDates(m[2]), date: m[3] ?? date ?? today }]]);
+  m = q.match(/^(.+?)里?加一?[条节][：:]?\s*(.+)$/);
+  if (m && pMade(m[1])) return keep([["pomelo_write_item", { action: "add", module: m[1], name: m[2].trim() }]]);
+  m = q.match(/^给(.+?)加个子任务[：:]?(.+)$/);
   if (m) return keep([["pomelo_write_task", { action: "add", parent: m[1].trim(), title: m[2].trim() }]]);
   const trigger = ["提醒我", "新任务", "加个任务", "加一个任务", "添加任务", "加个待办", "记个待办"].find((w) => q.includes(w));
   if (trigger) {
@@ -311,13 +340,14 @@ export const pActCalls = (q0: string): [string, Record<string, unknown>][] => {
   // 改卡片: 「《X》是Y写的」 — the pending item of that book again (`replace` found by the run), with that author
   m = q.match(/《(.+?)》是(.+)写的$/);
   if (m) return keep([["pomelo_write_work", { action: "add", kind: "book", title: m[1], creator: m[2].trim(), replaceTitle: m[1] }]]);
-  const title = /想读|想看|在读|在看|完了|星/.test(q) ? q.match(/《(.+?)》/)?.[1] : undefined;
+  const title = /想读|想看|想玩|在读|在看|在玩|完了|通关|星/.test(q) ? q.match(/《(.+?)》/)?.[1] : undefined;
   if (title) {
-    const v: Record<string, unknown> = { kind: q.includes("看") ? "film" : "book", title };
+    const v: Record<string, unknown> = { kind: /玩|通关/.test(q) ? "game" : q.includes("看") ? "film" : "book", title };
     const star = q.match(/([1-5一二三四五两])星/)?.[1];
     if (star) v.rating = { 一: 1, 两: 2, 二: 2, 三: 3, 四: 4, 五: 5 }[star as "一"] ?? Number(star);
-    if (/想读|想看/.test(q)) return keep([["pomelo_write_work", { action: "add", ...v, status: "todo" }]]);
-    if (q.includes("完了")) v.status = "done";
+    if (/想读|想看|想玩/.test(q)) return keep([["pomelo_write_work", { action: "add", ...v, status: "todo" }]]);
+    if (/完了|通关/.test(q)) v.status = "done";
+    else if (/在读|在看|在玩/.test(q)) v.status = "doing";
     return keep([["pomelo_write_work", { ...v, action: "edit" }]]);
   }
   const drawn = after("画完了");
@@ -568,11 +598,11 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       const module = pActModule(tool, a);
       const title = pStr(a, "title")?.replace(/[《》]/g, "");
       if (!title) throw "没说名称";
-      if (pWorks(module).some((w) => pNorm(w.title) === pNorm(title))) throw `「${title}」已经在${module === "books" ? "摸鱼读读" : "好奇看看"}里了：要改状态、星级就用 pomelo_write_work（action=edit）`;
+      if (pWorks(module).some((w) => pNorm(w.title) === pNorm(title))) throw `「${title}」已经在${pWorkOf(module)[2]}里了：要改状态、星级就用 pomelo_write_work（action=edit）`;
       const status = ({ todo: "todo", doing: "doing", done: "done" } as Record<string, string>)[String(a.status)];
       const year = /^\d{4}$/.test(String(a.year ?? "")) ? a.year : null;
       const w = pWork(module, title); // 书单 / 影单检索 wins over the model's guesses
-      const patch = { title, [module === "books" ? "author" : "director"]: w?.creator ?? pStr(a, "creator"), country: w?.country ?? pStr(a, "country"), kindId: pPick(w?.kind ?? a.type, ipc.kinds.filter((k) => k.module === module)), ...(status ? { status } : {}), ...(typeof a.rating === "number" ? { rating: a.rating } : {}), ...(year ? { finishedYear: year } : {}) };
+      const patch = { title, ...(module === "games" ? {} : { [module === "books" ? "author" : "director"]: w?.creator ?? pStr(a, "creator") }), country: w?.country ?? pStr(a, "country"), kindId: pPick(w?.kind ?? a.type, ipc.kinds.filter((k) => k.module === module)), ...(status ? { status } : {}), ...(typeof a.rating === "number" ? { rating: a.rating } : {}), ...(year ? { finishedYear: year } : {}) };
       return pOne({ op: "add_work", module, patch });
     }
     case "pomelo_edit_work": {
@@ -586,10 +616,10 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       const type = pStr(a, "type");
       const kindId = pPick(type, ipc.kinds.filter((k) => k.module === module));
       if (type && !kindId) throw `没有叫「${type}」的类型`;
-      const patch = { ...(newTitle ? { title: newTitle } : {}), ...(creator ? { [module === "books" ? "author" : "director"]: creator } : {}), ...(country ? { country } : {}), ...(kindId ? { kindId } : {}), ...(status ? { status } : {}), ...(typeof a.rating === "number" && a.rating >= 1 && a.rating <= 5 ? { rating: a.rating } : {}), ...(/^\d{4}$/.test(String(a.year ?? "")) ? { finishedYear: a.year } : {}) };
+      const patch = { ...(newTitle ? { title: newTitle } : {}), ...(creator && module !== "games" ? { [module === "books" ? "author" : "director"]: creator } : {}), ...(country ? { country } : {}), ...(kindId ? { kindId } : {}), ...(status ? { status } : {}), ...(typeof a.rating === "number" && a.rating >= 1 && a.rating <= 5 ? { rating: a.rating } : {}), ...(/^\d{4}$/.test(String(a.year ?? "")) ? { finishedYear: a.year } : {}) };
       if (!Object.keys(patch).length) throw "没说要改什么（名称、作者或导演、国家、类型、状态、星级、年份）";
       const found = pFit(pWorks(module), (w) => w.title, title);
-      if (!found.length) throw `${module === "books" ? "摸鱼读读" : "好奇看看"}里没有「${title}」：要新加就用 pomelo_write_work（action=add），不确定就问 Elen`;
+      if (!found.length) throw `${pWorkOf(module)[2]}里没有「${title}」：要新加就用 pomelo_write_work（action=add），不确定就问 Elen`;
       return pSome(found.map((w) => ({ op: "edit_work", module, id: w.id, patch })));
     }
     case "pomelo_finish_lesson": {
@@ -651,6 +681,30 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       plan.ops = plan.ops.slice(0, P_MAX);
       return plan;
     }
+    case "pomelo_write_bookmark": {
+      const url = pStr(a, "url");
+      if (!url) throw "没说网址";
+      const folders = bm.rows.filter((b) => b.kind === "folder");
+      const said = pStr(a, "folder");
+      const parentId = said ? pPick(said, folders.map((f) => ({ id: f.id, name: f.title }))) : (folders.find((f) => f.parentId == null)?.id ?? null);
+      if (!parentId) throw `没有叫「${said}」的文件夹（有：${pNames(folders.map((f) => f.title))}）`;
+      return pOne({ op: "add_bookmark", input: { parentId, kind: "link", title: pStr(a, "title") ?? "", url } });
+    }
+    case "pomelo_write_day": {
+      const name = pStr(a, "name");
+      if (!name) throw "没说是什么日子";
+      return pOne({ op: "add_day", patch: { kind: a.kind, name, date: a.date } });
+    }
+    case "pomelo_write_item": {
+      const made = pMade(a.module);
+      if (!made) throw `没有叫「${String(a.module)}」的模块（有：${pNames(ipc.cm.mods.map((x) => x.name))}）`;
+      if (made.template === "list") return pOne({ op: "add_item", module: ipc.cKey(made), patch: { name: a.name } });
+      const course = ipc.cm.courses.find((c) => c.moduleId === made.id);
+      if (!course) throw "还没有课程";
+      return pOne({ op: "add_item", module: ipc.cKey(made), course: course.id, patch: { title: a.name } });
+    }
+    case "pomelo_delete":
+      return pDoomPlan(a);
     case "pomelo_add_note": {
       const content = pStr(a, "content");
       if (!content) throw "没说笔记写什么";
@@ -683,14 +737,28 @@ export const actTarget = (o: POp): [string, number] | null =>
   ({ edit_entry: "entry", set_balance: "account", edit_task: "task", edit_job: "job", edit_lesson: "lesson", edit_trip: "trip", edit_note: "note" } as Record<string, string>)[o.op]
     ? [({ edit_entry: "entry", set_balance: "account", edit_task: "task", edit_job: "job", edit_lesson: "lesson", edit_trip: "trip", edit_note: "note" } as Record<string, string>)[o.op], (o.op === "set_balance" ? o.account : o.id) as number]
     : o.op === "edit_work"
-      ? [o.module === "books" ? "book" : "film", o.id as number]
+      ? [pWorkKind(o.module), o.id as number]
       : null;
-const pModuleOf: Record<string, string> = { entry: "finance", account: "finance", task: "todo", job: "jobs", book: "books", film: "films", lesson: "drawing", trip: "packing", note: "notes" };
+const pModuleOf: Record<string, string> = { entry: "finance", account: "finance", task: "todo", job: "jobs", book: "books", film: "films", game: "games", lesson: "drawing", trip: "packing", note: "notes", bookmark: "bookmarks", day: "days" };
 const pRec = (kind: string, id: number, parent: number | null = null, day: string | null = null): PWritten => ({ module: pModuleOf[kind], kind, id, parent, day, gone: false });
 const pTaskRec = (t: TTask) => pRec("task", t.id, t.goalId ? -t.goalId : t.groupId, t.dueDate);
 export const pApply = (o: POp): PWritten => {
   const today = ipc.mockToday();
   switch (o.op) {
+    case "add_bookmark":
+      return pRec("bookmark", (H("bookmarks_create", { input: o.input }) as { id: number }).id);
+    case "add_day":
+      return pRec("day", (H("day_create", { patch: o.patch }) as { id: number }).id);
+    case "add_item": {
+      const list = !o.course;
+      const { id } = H(list ? "list_item_create" : "progress_lesson_create", { moduleId: Number(String(o.module).split("/")[1]), courseId: o.course, patch: o.patch }) as { id: number };
+      return { ...pRec(list ? "list_item" : "progress_lesson", id, (o.course as number | undefined) ?? null), module: String(o.module) };
+    }
+    case "delete": {
+      const gone = o.items as PDoom[];
+      gone.forEach((x) => P_DOOM[x.kind].drop(x.id));
+      return { module: pDoomModule(gone[0]), kind: "deleted", id: gone[0].id, parent: null, day: null, gone: false };
+    }
     case "add_entry":
     case "edit_entry": {
       const e = H(o.op === "add_entry" ? "fin_entry_create" : "fin_entry_update", { id: o.id, patch: o.patch }) as FEntry;
@@ -713,10 +781,10 @@ export const pApply = (o: POp): PWritten => {
     case "edit_job":
       return pRec("job", (H("job_update", { id: o.id, patch: o.patch }) as { id: number }).id);
     case "add_work":
-      return pRec(o.module === "books" ? "book" : "film", (H(`${o.module}_create`, { patch: o.patch }) as { id: number }).id);
+      return pRec(pWorkKind(o.module), (H(`${o.module}_create`, { patch: o.patch }) as { id: number }).id);
     case "edit_work":
       H(`${o.module}_update`, { id: o.id, patch: o.patch });
-      return pRec(o.module === "books" ? "book" : "film", o.id as number);
+      return pRec(pWorkKind(o.module), o.id as number);
     case "edit_lesson": {
       const l = H("drawing_lesson_update", { id: o.id, patch: o.patch }) as Row;
       return pRec("lesson", l.id, l.courseId as number);
@@ -759,6 +827,11 @@ export const pPrint = (kind: string, id: number): string | null => {
     job: () => [find(ipc.jb.jobs)],
     book: () => [find(ipc.colls.books.rows())],
     film: () => [find(ipc.colls.films.rows())],
+    game: () => [find(ipc.colls.games.rows())],
+    bookmark: () => [find(bm.rows)],
+    day: () => [find(dy)],
+    list_item: () => [find(ipc.cm.items)],
+    progress_lesson: () => [find(ipc.cm.lessons)],
     lesson: () => [find(ipc.lessons)],
     trip: () => [find(ipc.tripRows), ipc.tripItems.filter((i) => i.parentId === id)],
     note: () => [find(ipc.nt.notes)],
@@ -814,6 +887,32 @@ const actShow = (w: PWritten, fresh: boolean): PLine[] => {
         { label: "备注", value: j.note, long: true },
       ];
     }
+    case "bookmark": {
+      const b = bm.rows.find((x) => x.id === w.id)!;
+      return [{ label: "名称", value: b.title }, { label: "网址", value: b.url }, { label: "文件夹", value: bm.rows.find((x) => x.id === b.parentId)?.title ?? null }];
+    }
+    case "day": {
+      const d = dy.find((x) => x.id === w.id)!;
+      return [{ label: "名称", value: d.name }, { label: "日期", value: pSlash(d.date) }, { label: "备注", value: d.note, long: true }];
+    }
+    case "list_item": {
+      const i = ipc.cm.items.find((x) => x.id === w.id)!;
+      return [{ label: "名称", value: i.name }, ...ipc.cm.fields.filter((f) => f.moduleId === i.moduleId && i.values[f.id] != null).map((f) => ({ label: f.name, value: String(i.values[f.id]) }))];
+    }
+    case "progress_lesson": {
+      const l = ipc.cm.lessons.find((x) => x.id === w.id)!;
+      return [{ label: "课程", value: ipc.cm.courses.find((c) => c.id === l.courseId)?.name ?? null }, { label: "名称", value: l.title }];
+    }
+    case "game": {
+      const r = ipc.colls.games.rows().find((x) => x.id === w.id)!;
+      return [
+        { label: "名称", value: r.title },
+        { label: "类型", value: pKindName((r.kindId as number | null) ?? null) },
+        { label: "状态", value: ({ todo: "想玩", doing: "在玩", done: "玩完了" } as Record<string, string>)[String(r.status)] ?? null },
+        { label: "星级", value: r.rating ? `${r.rating} 星` : null },
+        { label: "玩完", value: r.finishedYear ? `${r.finishedYear} 年` : null },
+      ];
+    }
     case "book":
     case "film": {
       const module = w.kind === "book" ? "books" : "films";
@@ -845,7 +944,7 @@ const actShow = (w: PWritten, fresh: boolean): PLine[] => {
       return [{ label: "内容", value: ipc.nt.notes.find((x) => x.id === w.id)!.content, long: true }];
   }
 };
-const P_IDENTITY: Record<string, string[]> = { entry: ["日期", "备注", "金额"], account: ["账户"], task: ["任务"], job: ["公司", "岗位"], book: ["名称"], film: ["名称"], lesson: ["课程", "课节"], trip: ["出行"] };
+const P_IDENTITY: Record<string, string[]> = { entry: ["日期", "备注", "金额"], account: ["账户"], task: ["任务"], job: ["公司", "岗位"], book: ["名称"], film: ["名称"], game: ["名称"], lesson: ["课程", "课节"], trip: ["出行"] };
 const pVal = (lines: PLine[], l: string) => lines.find((x) => x.label === l)?.value ?? null;
 const pNameOf = (kind: string, lines: PLine[]) => {
   const v = (l: string) => pVal(lines, l);
@@ -898,6 +997,71 @@ const pTry = (op: POp, extra: PField[]): PChoice & { module: string } => {
   }
   return { title, fields: [...fields, ...extra], op, module: w.module };
 };
+// ---- act/delete.rs: what a condition finds, what goes along ----
+const pEntryName = (e: FEntry) => [pSlash(e.day).slice(5), e.note ?? pKindName(e.kindId), pMoney(e.amount, e.currency)].filter(Boolean).join(" ");
+const pInFolder = (id: number): number => bm.rows.filter((b) => b.parentId === id).reduce((n, b) => n + 1 + pInFolder(b.id), 0);
+const pSubtasks = (id: number): number => ipc.tTasks.filter((t) => t.parentId === id).reduce((n, t) => n + 1 + pSubtasks(t.id), 0);
+type PDoomRow = { id: number; title: string; text?: string; day?: string | null; flow?: string };
+/** Per kind: the unit, its rows, how one is deleted, what goes along. */
+const P_DOOM: Record<string, { unit: string; rows: () => PDoomRow[]; drop: (id: number) => void; along?: (id: number) => string | null }> = {
+  entry: { unit: "笔收支", rows: () => [...ipc.fin.entries].sort((x, y) => y.day.localeCompare(x.day) || y.id - x.id).map((e) => ({ id: e.id, title: pEntryName(e), text: `${e.note ?? ""} ${pKindName(e.kindId) ?? ""}`, day: e.day, flow: e.flow })), drop: (id) => {
+    H("fin_entry_delete", { id });
+    ipc.fin.entries.forEach((e) => e.refundOf === id && (e.refundOf = null)); // ON DELETE SET NULL
+  } },
+  task: { unit: "个任务", rows: () => ipc.tTasks.map((t) => ({ id: t.id, title: t.title, day: t.dueDate })), drop: (id) => void H("todo_task_delete", { id }), along: (id) => (pSubtasks(id) ? `连 ${pSubtasks(id)} 个子任务` : null) },
+  job: { unit: "条投递", rows: () => ipc.jb.jobs.map((j) => ({ id: j.id, title: [j.company, j.position].filter(Boolean).join(" · ") })), drop: (id) => void H("job_delete", { id }) },
+  book: { unit: "本书", rows: () => pWorks("books").map((w) => ({ id: w.id, title: `《${w.title}》` })), drop: (id) => void H("books_delete", { id }) },
+  film: { unit: "部影视", rows: () => pWorks("films").map((w) => ({ id: w.id, title: `《${w.title}》` })), drop: (id) => void H("films_delete", { id }) },
+  game: { unit: "个游戏", rows: () => pWorks("games").map((w) => ({ id: w.id, title: `《${w.title}》` })), drop: (id) => void H("games_delete", { id }) },
+  note: { unit: "条笔记", rows: () => ipc.nt.notes.map((n) => ({ id: n.id, title: n.content.split(/\s+/).join(" ").slice(0, 30), text: n.content })), drop: (id) => void H("note_delete", { id }) },
+  day: { unit: "个日子", rows: () => dy.map((d) => ({ id: d.id, title: d.name })), drop: (id) => void H("day_delete", { id }) },
+  trip: { unit: "次出行", rows: () => ipc.tripRows.map((t) => ({ id: t.id, title: t.name, day: t.departOn })), drop: (id) => void H("packing_trip_delete", { id }), along: (id) => `连 ${ipc.tripItems.filter((i) => i.parentId === id).length} 件物品` },
+  bookmark: { unit: "条网址", rows: () => bm.rows.map((b) => ({ id: b.id, title: b.title, text: `${b.title} ${b.url}` })), drop: (id) => void H("bookmarks_delete", { ids: [id] }), along: (id) => (pInFolder(id) ? `连里面 ${pInFolder(id)} 条` : null) },
+  list_item: { unit: "个条目", rows: () => ipc.cm.items.map((i) => ({ id: i.id, title: i.name })), drop: (id) => void H("list_item_delete", { id }) },
+};
+const P_DOOM_WORDS: [RegExp, string][] = [[/任务|待办/, "task"], [/投递/, "job"], [/笔记/, "note"], [/日子|生日|证件/, "day"], [/出行/, "trip"], [/网址|文件夹/, "bookmark"], [/条目/, "list_item"], [/游戏/, "game"], [/影视|电影|剧/, "film"], [/书|《/, "book"]];
+const pDoomModule = (x: PDoom) => (x.kind === "list_item" ? `list/${ipc.cm.items.find((i) => i.id === x.id)?.moduleId}` : pModuleOf[x.kind]);
+/** 「重复的」: the same note and amount again; none in the sample: the two newest. */
+const pTwins = (): { id: number; why: string }[] => {
+  const all = [...ipc.fin.entries].sort((x, y) => x.day.localeCompare(y.day) || x.id - y.id);
+  const twins = all.flatMap((e, i) => {
+    const first = all.slice(0, i).find((x) => x.note && x.note === e.note && x.amount === e.amount && x.currency === e.currency);
+    return first ? [{ id: e.id, why: `和 ${pSlash(first.day).slice(5)} 那笔一样` }] : [];
+  });
+  return twins.length ? twins.slice(0, 5) : all.slice(-2).map((e) => ({ id: e.id, why: "像是记了两次" }));
+};
+function pDoomPlan(a: Record<string, unknown>): PPlan {
+  const kind = String(a.kind);
+  const k = P_DOOM[kind];
+  if (!k) throw `不认识的种类 ${kind}`;
+  const rows = k.rows();
+  const named = a.items as { id: number; why: string }[] | undefined;
+  const where = (a.where ?? {}) as { text?: string; from?: string; to?: string; flow?: string; all?: boolean };
+  let found: PDoomRow[];
+  if (named) found = named.flatMap((n) => rows.filter((r) => r.id === n.id));
+  else {
+    if (!where.text && !where.from && !where.flow && !where.all) throw "没说删哪些";
+    found = rows.filter((r) => (!where.from || (r.day != null && r.day >= where.from && r.day <= (where.to ?? where.from))));
+    if (where.flow) found = found.filter((r) => r.flow === where.flow);
+    if (where.text) {
+      const t = pNorm(where.text);
+      found = found.filter((r) => pNorm(r.text ?? r.title).includes(t));
+    }
+  }
+  if (!found.length) throw `没找到${where.text ? `「${where.text}」` : "要删的"}`;
+  if (found.length > 200) throw `有 ${found.length} 条，一次最多 200 条`;
+  const items = found.map((r): PDoom => {
+    const along = k.along?.(r.id);
+    const why = named?.find((n) => n.id === r.id)?.why;
+    return { kind, id: r.id, title: r.title, ...(why ? { why } : {}), ...(along ? { along } : {}) };
+  });
+  return pOne({ op: "delete", items, judged: !!named, notes: pDoomNotes(items) });
+}
+export const pDoomNotes = (items: PDoom[]): string[] => {
+  const ids = new Set(items.filter((x) => x.kind === "entry").map((x) => x.id));
+  const refunds = ipc.fin.entries.filter((e) => e.refundOf != null && ids.has(e.refundOf) && !ids.has(e.id)).length;
+  return refunds ? [`${refunds} 笔退款会留下，不再关联原来那笔`] : [];
+};
 type PProposal = { tool: string; module: string; label: string; choices: PChoice[]; more: number; note: string | null };
 export const pPropose = (tool: string, args: Record<string, unknown>, question: string): PProposal | string => {
   let plan: PPlan;
@@ -905,6 +1069,12 @@ export const pPropose = (tool: string, args: Record<string, unknown>, question: 
     plan = actPlan(tool, args, question);
   } catch (e) {
     return String(e);
+  }
+  const doom = plan.ops[0]?.[0];
+  if (doom?.op === "delete") {
+    const items = doom.items as PDoom[];
+    const title = items.length > 1 ? `${items.length} ${P_DOOM[items[0].kind].unit}` : items[0].title;
+    return { tool, module: pDoomModule(items[0]), label: pActLabel(tool, ""), choices: [{ title, fields: [], op: doom }], more: 0, note: null };
   }
   const choices: PChoice[] = [];
   let module: string | null = null;
@@ -926,7 +1096,12 @@ export const pCardOut = (c: PCard | undefined) =>
   c && {
     runId: c.runId,
     state: c.state,
-    items: c.items.map(({ op: _o, options, written, ...i }) => {
+    items: c.items.map(({ op, options, written, ...i }) => {
+      if (op.op === "delete") {
+        const items = op.items as PDoom[];
+        // back again = taken back
+        return { ...i, options: null, doomed: { judged: !!op.judged, notes: op.notes as string[], items }, written: written && { ...written, gone: items.some((x) => pPrint(x.kind, x.id)) } };
+      }
       const now = written && pPrint(written.kind, written.id);
       return {
         ...i,

@@ -221,8 +221,11 @@ export type CardField = { label: string; before?: string | null; after: string; 
 type CardWritten = { module: string; kind: string; id: number; parent: number | null; day: string | null; gone: boolean };
 /** Several records fit an edit: pick one (after confirming: `chosen`, its title and fields on the item). */
 type CardOption = { title: string; fields: CardField[] };
-type CardItem = { position: number; tool: string; module: string; label: string; title: string; fields: CardField[]; options: CardOption[] | null; chosen: number | null; checked: boolean; written: CardWritten | null; side?: SideItem };
-type CardPick = { position: number; option: number | null };
+/** A delete (act/delete.rs): the records one by one; judged = the model picked them itself; notes = what else changes. */
+export type CardDoomed = { judged: boolean; notes: string[]; items: { kind: string; id: number; title: string; why?: string; along?: string }[] };
+type CardItem = { position: number; tool: string; module: string; label: string; title: string; fields: CardField[]; options: CardOption[] | null; chosen: number | null; checked: boolean; written: CardWritten | null; side?: SideItem; doomed?: CardDoomed | null };
+/** skip: a delete's records to keep (indexes in `doomed.items`). */
+type CardPick = { position: number; option: number | null; skip: number[] };
 export type Card = { runId: number; state: "pending" | "confirmed" | "cancelled"; items: CardItem[] };
 /** What a page tells the 小窗 (ids only; Rust fetches the content under its rules). */
 export type PageContextPayload = { module: string; page: string | null; filter: string | null; record: { kind: string; id: number } | null; selected: { kind: string; id: number }[] };
