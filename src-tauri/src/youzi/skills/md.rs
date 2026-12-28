@@ -53,7 +53,8 @@ pub fn default(skill: &str) -> &'static str {
 }
 
 /// A skill's body out of what I wrote: a SKILL.md's head (`---`, name, description, `---`) goes, anything else stays as it
-/// is. A body that starts with a line of its own (`---`) isn't taken for a head: one has a name or a description.
+/// is. A body that starts with a line of its own (`---`) isn't taken for a head: one is `key: value` lines only (or what
+/// goes on from one, indented), a name or a description among them.
 pub fn body(text: &str) -> &str {
     let t = text.trim();
     let mut lines = t.split_inclusive('\n');
@@ -66,7 +67,11 @@ pub fn body(text: &str) -> &str {
         if l.trim_end() == "---" {
             return if named { t[at..].trim() } else { t };
         }
-        named |= l.starts_with("name:") || l.starts_with("description:") || l.starts_with("name：") || l.starts_with("description：");
+        let key = l.find([':', '：']).map(|i| &l[..i]).filter(|k| !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'));
+        if key.is_none() && !l.trim().is_empty() && !(named && l.starts_with([' ', '\t'])) {
+            return t;
+        }
+        named |= matches!(key, Some("name" | "description"));
     }
     t
 }
@@ -93,8 +98,9 @@ mod tests {
         assert_eq!(body("---\r\nname: x\r\ndescription: y\r\n---\r\n- 一条"), "- 一条");
         // a head that no longer parses as one (no description) is still one
         assert_eq!(body("---\nname: x\n---\n- 一条\n\n---\n\n- 二条"), "- 一条\n\n---\n\n- 二条");
+        assert_eq!(body("---\nname: x\ndescription: >\n  很长的一段：\n  两行\n\nlicense: MIT\n---\n- 一条"), "- 一条");
         assert_eq!(body("---\nname: x\ndescription: y\n---\n"), "");
-        for own in ["- 一条", "---\n\n- 一条\n\n---\n\n- 二条", "---\nname: x\n没有收尾", "---", ""] {
+        for own in ["- 一条", "---\n\n- 一条\n\n---\n\n- 二条", "---\nname: x\n没有收尾", "---", "", "---\n下面是返回数据的例子\nname: 报告名称\n---\n- 保留标题", "---\nname: 报告名称\n下面是例子\n---\n- 保留标题"] {
             assert_eq!(body(own), own);
         }
     }
