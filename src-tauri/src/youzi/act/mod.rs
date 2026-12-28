@@ -5,6 +5,8 @@
 //!   → the model is told to ask). Each candidate runs through the module's own functions in a
 //!   transaction that is rolled back (ops.rs `apply`): what passes is exactly what confirming writes.
 //!   The proposal joins the reply's card (one card per reply, items in order).
+//! - 待办, 书影游 and 网址 are written with the tools Muse has too: fields and code in records/write.rs, what is
+//!   柚子's own (words → ids, dates, the card) in record.rs; the card keeps the call (`Op::Record`).
 //! - Confirming writes the ticked items (the picked candidate) with the same `apply` in one
 //!   `with_undo` step (one ⌘Z); cancelling writes nothing. The card, what was ticked and what got
 //!   written stay in youzi.db (card.rs), so reopening and exporting show them; a record that is gone or
@@ -15,7 +17,7 @@
 //! - Tool definitions carry no user data; the names to pick from and the calendar go in the system
 //!   message (`instructions`), only for modules this model may write.
 //! - A pending item can be changed (card.rs): the same tool again with `replace` = its 编号.
-//! - 书单 / 影单检索 fills a 新书影's creator / country / 类型, unless the model named a creator the
+//! - 书单 / 影单检索 fills a new book's or film's creator / country / 类型, unless the model named a creator the
 //!   found work doesn't have (another work of that title): then the model's arguments stay.
 //! - 见字如面: a new article, or 润色 (a passage swapped) / 续写 (text added) / the whole text of one 柚子 may
 //!   read (never a locked one or the trash); the card shows only the part that changes.

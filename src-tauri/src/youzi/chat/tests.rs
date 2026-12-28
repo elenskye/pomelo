@@ -1663,7 +1663,8 @@ fn writing_is_proposed_into_a_card_and_refused_for_the_cloud() {
     ask(&mut h, "午饭 35，昨天打车 20").unwrap();
     assert_eq!(h.proposals.len(), 2, "{}", h.content);
     let patch = |p: &act::Proposal| match &p.choices[0].op {
-        act::Op::AddEntry { patch } | act::Op::AddTask { patch } => patch.clone(),
+        act::Op::AddEntry { patch } => patch.clone(),
+        act::Op::Record { calls, .. } => calls[0].clone(),
         other => panic!("{other:?}"),
     };
     let (lunch, taxi) = (&h.proposals[0], &h.proposals[1]);
@@ -1676,7 +1677,7 @@ fn writing_is_proposed_into_a_card_and_refused_for_the_cloud() {
 
     ask(&mut h, "提醒我下周五前交开题报告").unwrap();
     let t = patch(h.proposals.last().unwrap());
-    assert_eq!((t["title"].as_str(), t["dueDate"].as_str()), (Some("交开题报告"), Some("2026-10-23")));
+    assert_eq!((t["name"].as_str(), t["due_date"].as_str()), (Some("交开题报告"), Some("2026-10-23")));
     // an edit nothing fits: told to ask
     ask(&mut h, "把晚饭改成 40").unwrap();
     assert!(h.content.contains("没找到") && h.content.contains("请问 Elen"), "{}", h.content);
