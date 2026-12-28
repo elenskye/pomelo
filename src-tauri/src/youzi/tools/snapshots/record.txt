@@ -929,7 +929,7 @@
             "type": "string"
           },
           "status": {
-            "description": "想 / 在 / 完 / 待标记",
+            "description": "想 / 在 / 完 / 待标记（游戏没有）",
             "enum": [
               "todo",
               "doing",
@@ -943,7 +943,6 @@
             "type": "string"
           },
           "type": {
-            "description": "类型",
             "type": "string"
           },
           "year": {
