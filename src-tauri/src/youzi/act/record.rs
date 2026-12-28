@@ -79,24 +79,23 @@ fn renamed(o: &mut Map<String, Value>, from: &str, to: &str) {
     }
 }
 
-/// A call's arguments under today's names, what says nothing left out (another tool's: as they are).
+/// A call's arguments under today's names, nulls left out (another tool's: as they are).
 pub fn aliased(tool: &str, args: Value) -> Value {
     let Value::Object(mut o) = args else { return args };
     if !write::is(tool) {
         return Value::Object(o);
     }
-    o.retain(|_, v| match v {
-        Value::Null => false,
-        Value::String(s) => !matches!(s.trim(), "" | "无" | "未知"),
-        Value::Array(a) => !a.is_empty(),
-        _ => true,
-    });
+    // (an empty value is the shared code's to refuse)
+    o.retain(|_, v| !v.is_null());
     let add = o.get("action").is_some_and(|a| a == "add");
     match tool {
         TASK => {
             renamed(&mut o, "task", "find");
             renamed(&mut o, "title", "name");
-            // 「done: true」 on an edit: what the list's circle does; `amount`: a log
+            // 「done: true」 on a task's edit: what the list's circle does; `amount`: a log
+            if !on_task(&o) {
+                return Value::Object(o);
+            }
             if o.get("done").is_some_and(|d| d == false) {
                 o.remove("done");
             }
@@ -131,6 +130,10 @@ pub fn media_kind(s: &str) -> Option<Kind> {
     })
 }
 
+fn on_task(o: &Map<String, Value>) -> bool {
+    o.get("object").is_none_or(|x| x == "task")
+}
+
 fn has(o: &Map<String, Value>, k: &str) -> bool {
     o.contains_key(k)
 }
@@ -139,13 +142,31 @@ fn word(o: &Map<String, Value>, k: &str) -> Option<String> {
     o.get(k).and_then(Value::as_str).map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
 }
 
-/// A name half said, as the one it can only be: its tag for what has ids here, else its whole name. One that fits none or
-/// several stays as said (`write::run` answers with what there is).
-fn whole(o: &mut Map<String, Value>, k: &str, kind: Option<Kind>, list: &[(i64, String)]) {
+/// A 类型 / 平台 half said, as its whole name. One that fits none stays as said (`write::run` answers with what there is).
+fn whole(o: &mut Map<String, Value>, k: &str, list: &[(i64, String)]) {
     let Some(w) = word(o, k).filter(|w| !list.iter().any(|x| x.1 == *w)) else { return };
-    if let Some((id, name)) = pick(Some(w), list).and_then(|id| list.iter().find(|x| x.0 == id)) {
-        o.insert(k.into(), json!(kind.map_or_else(|| name.clone(), |k| k.tag(*id))));
+    if let Some((_, name)) = pick(Some(w), list).and_then(|id| list.iter().find(|x| x.0 == id)) {
+        o.insert(k.into(), json!(name));
     }
+}
+
+/// A place said by name, as its tag: the card keeps the id, so a rename before confirming changes nothing. `find`: the
+/// shared look-up (whole name, path, tag); only when it has none of that name, the one of `list` it can only be half of.
+fn fixed(o: &mut Map<String, Value>, k: &str, kind: Kind, list: &[(i64, String)], find: impl Fn(&str) -> Result<i64, String>) -> Result<Option<i64>, String> {
+    let Some(w) = word(o, k) else { return Ok(None) };
+    let id = find(&w).or_else(|e| {
+        if w.starts_with('〔') || w.contains('/') || list.iter().any(|x| norm(&x.1) == norm(&w)) {
+            return Err(e);
+        }
+        let near = fit(list.to_vec(), |x| x.1.clone(), &w);
+        match near.as_slice() {
+            [one] => Ok(one.0),
+            [] => pick(Some(w.clone()), list).ok_or(e),
+            _ => Err(e),
+        }
+    })?;
+    o.insert(k.into(), json!(kind.tag(id)));
+    Ok(Some(id))
 }
 
 /// The question's date word in place of the model's day, when it gave one; what isn't a date stays, to be refused.
@@ -161,6 +182,9 @@ fn days(o: &mut Map<String, Value>, keys: &[&str], question: &str, today: &str) 
 pub fn plan(c: &Connection, tool: &str, args: &Value, question: &str, today: &str) -> Result<Plan, String> {
     let Value::Object(mut o) = args.clone() else { return Err("参数要是一个 JSON 对象".into()) };
     let add = word(&o, "action").ok_or("缺 action")? == "add";
+    if has(&o, TODAY) {
+        return Err(format!("没有 {TODAY} 这个字段：哪天写 day"));
+    }
     let mut left: Vec<String> = vec![];
     // (what a `find` means, its records by name in the order to try them)
     let (what, pools): (&str, Vec<Vec<(i64, String)>>) = match tool {
@@ -168,12 +192,17 @@ pub fn plan(c: &Connection, tool: &str, args: &Value, question: &str, today: &st
         WORK => work_args(c, &mut o, add, &mut left)?,
         _ => bookmark_args(c, &mut o)?,
     };
-    let find = o.remove("find").and_then(|f| f.as_str().map(|s| s.trim().trim_matches(['《', '》', '「', '」']).to_string()));
+    let find = o.remove("find").and_then(|f| f.as_str().map(|s| s.trim().trim_matches(['《', '》', '「', '」']).to_string())).filter(|f| !f.is_empty());
     let mut ids: Vec<i64> = vec![];
     if add && (find.is_some() || has(&o, "id")) {
         return Err("新加不写 id 和 find".into());
     }
-    if let (false, false, Some(f)) = (add, has(&o, "id"), &find) {
+    if find.is_some() && has(&o, "id") {
+        return Err("id 和 find 只写一个".into());
+    }
+    if let (false, Some(f)) = (add, &find) {
+        // a whole name anywhere goes before a part of one, then the pools' order
+        ids = pools.iter().map(|p| p.iter().filter(|x| !norm(f).is_empty() && norm(&x.1) == norm(f)).map(|x| x.0).collect::<Vec<_>>()).find(|v| !v.is_empty()).unwrap_or_default();
         for pool in pools {
             if ids.is_empty() {
                 ids = fit(pool, |x| x.1.clone(), f).into_iter().map(|x| x.0).collect();
@@ -199,7 +228,7 @@ pub fn plan(c: &Connection, tool: &str, args: &Value, question: &str, today: &st
             variants = parents.into_iter().take(MAX).map(|(id, _)| { let mut v = o.clone(); v.insert("parent".into(), json!(Kind::Task.tag(id))); v }).collect();
         }
     }
-    let ops: Vec<(Op, Vec<Field>)> = variants.into_iter().map(|v| Ok((Op::Record { tool: tool.into(), calls: calls_of(c, tool, v)? }, vec![]))).collect::<Result<_, String>>()?;
+    let ops: Vec<(Op, Vec<Field>)> = variants.into_iter().map(|v| Ok((Op::Record { tool: tool.into(), calls: calls_of(c, tool, v, today)? }, vec![]))).collect::<Result<_, String>>()?;
     // what the shared code has to say of it (a second one of that name or address)
     if let [(Op::Record { calls, .. }, _)] = ops.as_slice() {
         let tx = Tx::begin(c)?;
@@ -210,12 +239,24 @@ pub fn plan(c: &Connection, tool: &str, args: &Value, question: &str, today: &st
     Ok(Plan { ops, more: beyond, note: (!left.is_empty()).then(|| left.join("；")) })
 }
 
-/// One call, or an edit with 「done」 / 「amount」 along: the edit, then that.
-fn calls_of(c: &Connection, tool: &str, mut o: Map<String, Value>) -> Result<Vec<Value>, String> {
-    if tool != TASK {
+/// Kept in a call that means 「today」 without saying a day: the day it was proposed. Never the model's to write; `run`
+/// takes it out and runs the call as of that day.
+const TODAY: &str = "today";
+
+/// One call, or a task's edit with 「done」 / 「amount」 along: the edit, then that.
+fn calls_of(c: &Connection, tool: &str, mut o: Map<String, Value>, today: &str) -> Result<Vec<Value>, String> {
+    // (a goal or group with those: the shared code refuses them)
+    if tool != TASK || !on_task(&o) {
         return Ok(vec![Value::Object(o)]);
     }
-    let (done, action) = (o.remove("done").is_some(), word(&o, "action").unwrap_or_default());
+    let action = word(&o, "action").unwrap_or_default();
+    let done = matches!(action.as_str(), "edit" | "done" | "log") && o.get("done").is_some_and(|d| d == true) && o.remove("done").is_some();
+    let dated = |mut o: Map<String, Value>| {
+        if o.get("action").is_some_and(|a| a != "add" && a != "edit") && !has(&o, "day") {
+            o.insert(TODAY.into(), json!(today));
+        }
+        Value::Object(o)
+    };
     let id = o.get("id").cloned();
     let progress = match id.as_ref().and_then(Value::as_i64) {
         Some(id) if done => todo::task(c, id)?.task_type == todo::TaskType::Progress,
@@ -225,17 +266,13 @@ fn calls_of(c: &Connection, tool: &str, mut o: Map<String, Value>) -> Result<Vec
         o.insert("action".into(), json!("log"));
     }
     if action != "edit" || !(done || has(&o, "amount")) {
-        return Ok(vec![Value::Object(o)]);
+        return Ok(vec![dated(o)]);
     }
     let amount = o.remove("amount");
     let day = o.remove("day");
-    let mut then = json!({ "object": "task", "action": if progress || amount.is_some() { "log" } else { "done" }, "id": id });
-    for (k, v) in [("amount", amount), ("day", day)] {
-        if let Some(v) = v {
-            then[k] = v;
-        }
-    }
-    Ok(vec![Value::Object(o), then])
+    let mut then = Map::from_iter([("object".to_string(), json!("task")), ("action".into(), json!(if progress || amount.is_some() { "log" } else { "done" })), ("id".into(), json!(id))]);
+    then.extend([("amount", amount), ("day", day)].into_iter().filter_map(|(k, v)| Some((k.to_string(), v?))));
+    Ok(vec![Value::Object(o), dated(then)])
 }
 
 /// Tasks by completion, recently touched first: (id, title).
@@ -255,18 +292,18 @@ fn task_args(c: &Connection, o: &mut Map<String, Value>, add: bool, question: &s
     let groups: Vec<(i64, String)> = todo::groups(c)?.into_iter().map(|g| (g.id, g.name)).collect();
     let goals = todo::goals(c)?;
     let named = |active: bool| goals.iter().filter(|g| (g.status == todo::GoalStatus::Active) == active).map(|g| (g.id, g.name.clone())).collect::<Vec<_>>();
-    whole(o, "group", Some(Kind::Group), &groups);
-    whole(o, "goal", Some(Kind::Goal), &named(true));
+    let group = if object == "group" { None } else { fixed(o, "group", Kind::Group, &groups, |w| records::find_group(c, w).map(|g| g.id))? };
+    if object == "task" {
+        let there: Vec<(i64, String)> = goals.iter().filter(|g| g.status == todo::GoalStatus::Active && group.is_none_or(|x| x == g.group_id)).map(|g| (g.id, g.name.clone())).collect();
+        fixed(o, "goal", Kind::Goal, &there, |w| records::find_goal(c, w, group).map(|g| g.id))?;
+    }
     if object != "task" {
         return Ok(if object == "goal" { ("目标", vec![named(true), named(false)]) } else { ("分组", vec![groups]) });
     }
     if add {
-        // a 打卡 may only start; for the others one day said is the day it's due, and a start is before it
+        // a 打卡 may only start; for the others one day said is the day it's due
         if word(o, "type").as_deref() != Some("checkin") {
             renamed(o, "start_date", "due_date");
-            if word(o, "start_date") >= word(o, "due_date") {
-                o.remove("start_date");
-            }
         }
         if !["group", "goal", "parent"].iter().any(|k| has(o, k)) {
             let first = groups.first().ok_or("还没有分组：先用 object=group 建一个")?;
@@ -312,13 +349,13 @@ fn work_args(c: &Connection, o: &mut Map<String, Value>, add: bool, left: &mut V
         drop(o, "year", "完成了才有年份");
     }
     let types = kind_names(c, kind.module())?;
-    whole(o, "type", None, &types);
+    whole(o, "type", &types);
     // 书单检索 brings types of its own
     if add && word(o, "type").is_some_and(|t| !types.iter().any(|x| norm(&x.1) == norm(&t))) {
         drop(o, "type", "没有这个类型");
     }
     if kind == Kind::Game {
-        whole(o, "platform", None, &kind_names(c, games::PLATFORMS)?);
+        whole(o, "platform", &kind_names(c, games::PLATFORMS)?);
     }
     let all: Vec<(i64, String)> = records::works(c, kind, None)?.into_iter().map(|w| (w.id, w.title)).collect();
     if let Some(t) = word(o, "title").filter(|t| add && all.iter().any(|x| norm(&x.1) == norm(t))) {
@@ -330,9 +367,7 @@ fn work_args(c: &Connection, o: &mut Map<String, Value>, add: bool, left: &mut V
 fn bookmark_args(c: &Connection, o: &mut Map<String, Value>) -> Result<Pools, String> {
     let all = bookmarks::list(c)?;
     let folders: Vec<(i64, String)> = all.iter().filter(|b| b.is_folder()).map(|b| (b.id, b.title.clone())).collect();
-    if !word(o, "folder").is_some_and(|f| f.contains('/')) {
-        whole(o, "folder", Some(Kind::Bookmark), &folders);
-    }
+    fixed(o, "folder", Kind::Bookmark, &folders, |w| records::find_folder(c, w))?;
     let said = word(o, "object");
     let pool = |by: fn(&bookmarks::Bookmark) -> String| all.iter().filter(|b| said.as_deref().is_none_or(|s| (s == "folder") == b.is_folder())).map(|b| (b.id, by(b))).collect::<Vec<_>>();
     Ok((if said.as_deref() == Some("folder") { "文件夹" } else { "网址" }, vec![pool(|b| b.title.clone()), pool(|b| b.url.clone())]))
@@ -353,8 +388,9 @@ pub fn target(tool: &str, calls: &[Value]) -> Option<(Kind, i64)> {
 fn run(c: &Connection, tool: &str, calls: &[Value], today: &str) -> Result<((Kind, i64), Option<String>), String> {
     let mut out = None;
     for call in calls {
-        let a = args_of(call)?;
-        match write::run(c, tool, &a, today) {
+        let mut a = args_of(call)?;
+        let on = a.given.remove(TODAY).and_then(|d| d.as_str().map(String::from));
+        match write::run(c, tool, &a, on.as_deref().unwrap_or(today)) {
             Ok(d) => out = Some(((d.kind, d.id), d.note)),
             // as it was already: the card says so (or the other call changes something)
             Err(Stop::Same(_)) => out = Some((write::target(tool, &a)?.ok_or("没有可以写的")?, None)),
@@ -378,4 +414,112 @@ pub fn written(c: &Connection, kind: Kind, id: i64) -> Result<Written, String> {
         Kind::Bookmark => ops::rec(bookmarks::KEY, "bookmark", id, bookmarks::get(c, id)?.parent_id, None),
         _ => ops::rec(kind.module(), kind.key(), id, None, None),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAY: &str = "2027-02-16";
+
+    fn db() -> Connection {
+        let c = crate::db::tests::memory_db();
+        for (tool, args) in [
+            (TASK, json!({"object":"group","action":"add","name":"家务"})),
+            (TASK, json!({"object":"goal","action":"add","name":"搬家","group":"家务"})),
+            (TASK, json!({"action":"add","name":"跑步","group":"家务","type":"progress","target":100})),
+            (TASK, json!({"action":"add","name":"交租","group":"家务"})),
+            (TASK, json!({"action":"add","name":"交租提醒","group":"家务"})),
+            (TASK, json!({"action":"add","name":"早起","group":"家务","type":"checkin","repeat":"daily"})),
+        ] {
+            direct(&c, tool, args);
+        }
+        c
+    }
+
+    fn direct(c: &Connection, tool: &str, args: Value) -> i64 {
+        match write::run(c, tool, &Args::parse(&args.to_string()).unwrap(), DAY) {
+            Ok(d) => d.id,
+            Err(Stop::Bad(e) | Stop::Same(e)) => panic!("{args}: {e}"),
+        }
+    }
+
+    fn calls(c: &Connection, tool: &str, args: Value) -> Result<Vec<Vec<Value>>, String> {
+        let p = plan(c, tool, &aliased(tool, args), "", DAY)?;
+        Ok(p.ops.into_iter().map(|(op, _)| match op { Op::Record { calls, .. } => calls, _ => panic!() }).collect())
+    }
+
+    /// Proposed and tried, as a card is.
+    fn tried(c: &Connection, tool: &str, args: Value) -> Result<(), String> {
+        let all = calls(c, tool, args)?;
+        let tx = Tx::begin(c)?;
+        run(&tx, tool, &all[0], DAY).map(|_| ())
+    }
+
+    fn task_id(c: &Connection, title: &str) -> i64 {
+        c.query_row("SELECT id FROM todo_tasks WHERE title = ?1", [title], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_goal_or_group_takes_no_progress_or_done() {
+        let c = db();
+        let id = task_id(&c, "跑步");
+        for args in [json!({"object":"group","action":"edit","id":id,"name":"x","amount":3}), json!({"object":"goal","action":"edit","id":id,"amount":3}), json!({"object":"goal","action":"edit","id":1,"name":"x","done":true})] {
+            assert!(tried(&c, TASK, args.clone()).is_err(), "{args}");
+        }
+        assert_eq!(calls(&c, TASK, json!({"action":"edit","id":id,"name":"慢跑","amount":3})).unwrap()[0].len(), 2);
+    }
+
+    #[test]
+    fn places_are_kept_by_id_and_two_of_a_name_are_asked() {
+        let c = db();
+        let top = |t: &str| direct(&c, BOOKMARK, json!({"object":"folder","action":"add","title":t}));
+        let (a, b) = (top("甲"), top("乙"));
+        let one = direct(&c, BOOKMARK, json!({"object":"folder","action":"add","title":"Work","folder":Kind::Bookmark.tag(a)}));
+        direct(&c, BOOKMARK, json!({"object":"folder","action":"add","title":"Work","folder":Kind::Bookmark.tag(b)}));
+        let link = |f: &str| json!({"action":"add","url":"example.com","folder":f});
+        assert!(calls(&c, BOOKMARK, link("work")).unwrap_err().contains("对得上 2 个"));
+        assert_eq!(calls(&c, BOOKMARK, link("甲 / Work")).unwrap()[0][0]["folder"], Kind::Bookmark.tag(one));
+
+        // renamed before confirming, another one takes the name: still the one proposed; gone → refused
+        let all = calls(&c, TASK, json!({"action":"add","name":"订车","goal":"搬家"})).unwrap();
+        let goal: i64 = c.query_row("SELECT id FROM todo_goals WHERE name = '搬家'", [], |r| r.get(0)).unwrap();
+        direct(&c, TASK, json!({"object":"goal","action":"edit","id":goal,"name":"旧的"}));
+        direct(&c, TASK, json!({"object":"goal","action":"add","name":"搬家","group":"家务"}));
+        let ((_, id), _) = run(&c, TASK, &all[0], DAY).unwrap();
+        assert_eq!(todo::task(&c, id).unwrap().goal_id, Some(goal));
+        todo::delete_goal(&c, goal).unwrap();
+        assert!(run(&c, TASK, &all[0], DAY).is_err());
+    }
+
+    #[test]
+    fn a_whole_name_goes_before_a_part_and_id_excludes_find() {
+        let c = db();
+        let id = task_id(&c, "交租");
+        direct(&c, TASK, json!({"action":"done","id":id}));
+        let all = calls(&c, TASK, json!({"action":"edit","find":"交租","note":"x"})).unwrap();
+        assert_eq!((all.len(), all[0][0]["id"].as_i64()), (1, Some(id)));
+        assert!(calls(&c, TASK, json!({"action":"edit","id":id,"find":"跑步","note":"x"})).unwrap_err().contains("只写一个"));
+    }
+
+    #[test]
+    fn nothing_given_is_dropped_silently() {
+        let c = db();
+        let id = task_id(&c, "跑步");
+        assert_eq!(calls(&c, TASK, json!({"action":"edit","id":id,"note":"未知"})).unwrap()[0][0]["note"], "未知");
+        let book = direct(&c, WORK, json!({"kind":"book","action":"add","title":"山"}));
+        assert!(tried(&c, WORK, json!({"kind":"book","action":"edit","id":book,"note":"x","again":[]})).unwrap_err().contains("clear"));
+        assert!(tried(&c, TASK, json!({"action":"add","name":"反了","group":"家务","start_date":"2027-03-05","due_date":"2027-03-01"})).is_err());
+    }
+
+    #[test]
+    fn today_is_the_day_it_was_proposed() {
+        let c = db();
+        for (args, title) in [(json!({"action":"done","find":"早起"}), "早起"), (json!({"action":"log","find":"跑步","amount":5}), "跑步")] {
+            let all = calls(&c, TASK, args).unwrap();
+            run(&c, TASK, &all[0], "2027-02-17").unwrap();
+            assert_eq!(todo::logs(&c, task_id(&c, title)).unwrap()[0].day, DAY);
+        }
+        assert!(calls(&c, TASK, json!({"action":"done","find":"早起","today":"2027-01-01"})).is_err());
+    }
 }
