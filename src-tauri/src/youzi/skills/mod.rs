@@ -30,6 +30,7 @@ pub mod enginekit;
 pub mod qbank;
 pub mod seeker;
 pub mod toolbox;
+pub mod transcribe;
 pub mod web;
 pub mod works;
 
@@ -656,7 +657,7 @@ fn media_lines(cat: &enginekit::Catalog, has: &dyn Fn(&str) -> bool) -> String {
     if !looks.is_empty() {
         s.push_str(&format!("\n- 图片（image_*）：{looks}。file 写附件的文件名。{}", make("image")));
     }
-    let hears = named(&[("audio_info", "audio_info 看时长和有没有转好的逐字稿"), ("audio_transcribe", "audio_transcribe 在本机转成逐字稿（不花钱；长的一次转不完，照结果说的接着调）"), ("audio_read", "audio_read 读逐字稿"), ("audio_find", "audio_find 在逐字稿里找")]);
+    let hears = named(&[("audio_info", "audio_info 看时长和有没有转好的逐字稿"), ("audio_transcribe", "audio_transcribe 在本机转成逐字稿（不花钱；长的一次转不完，照结果说的接着调）"), (enginekit::CLOUD_TRANSCRIPTION, "audio_transcribe_cloud 送到云端转（要花钱，只在两种情形用：Elen 要分清谁说的，或本机转得不准、Elen 要重转；花钱前程序会先问 Elen，你不用另问）"), ("audio_read", "audio_read 读逐字稿"), ("audio_find", "audio_find 在逐字稿里找")]);
     if !hears.is_empty() {
         s.push_str(&format!("\n- 录音、视频和字幕（audio_*）：{hears}。file 写附件的文件名。{}", make("audio")));
     }

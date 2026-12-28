@@ -35,7 +35,7 @@ use super::assistants::rater::record;
 use super::cite;
 use super::data;
 use super::own;
-use super::skills::{self, enginekit, mine, qbank, Env, Skill};
+use super::skills::{self, enginekit, mine, qbank, transcribe, Env, Skill};
 use crate::modules::custom::Template;
 use rusqlite::Connection;
 use serde::Serialize;
@@ -456,6 +456,7 @@ fn janitor_tool(name: &str) -> Option<Value> {
 
 const TAVILY: Cost = Cost::Key("Tavily API Key");
 const MATHPIX: Cost = Cost::Asks("Mathpix：一次超过 $3 或 24 小时合计超过 $20 先问");
+const TRANSCRIPTION: Cost = Cost::Asks("百炼或 OpenAI：每次先问");
 
 pub mod load;
 
@@ -886,7 +887,7 @@ pub fn offer(youzi: &Connection, env: Env, access: &data::Access, scene: Scene, 
         let n = load::name(t);
         !enginekit::is_tool(n) || ticked.contains(&n) || s.has(skill_group(enginekit::skill_of(n)))
     });
-    keep_payable(env, &mut tools);
+    keep_payable(env, transcribe::SCENES.contains(&scene) && !s.unattended, &mut tools);
     if scene == Scene::Worker {
         // Worker: the toolboxes list and read only; nothing that costs money by the call (nobody to ask) but 联网搜索's
         // search, which it always had (a search the engine would ask about first fails: nobody can say yes)
@@ -1009,20 +1010,26 @@ pub fn with_writing(plan: &mut Plan, pomelo: &Connection, access: &data::Access,
 }
 
 /// The engine tools that cost money stay only in the real app (mock mode has no simulated service through the engine):
-/// Mathpix with its keys, Tavily's with 联网搜索's. Mock mode keeps web_tavily: Pomelo makes its results up (web.rs).
-fn keep_payable(env: Env, tools: &mut Vec<Value>) {
+/// Mathpix with its keys, Tavily's with 联网搜索's, 云端转写 with 设置's (Aliyun, OpenAI) and only where someone answers
+/// (`asks`). Mock mode keeps web_tavily: Pomelo makes its results up (web.rs).
+fn keep_payable(env: Env, asks: bool, tools: &mut Vec<Value>) {
     let keys = env.keys;
     let real = env.mode == super::Mode::Real;
     let mathpix = real && keys.has(enginekit::ID_ACCOUNT) && keys.has(enginekit::KEY_ACCOUNT);
     let tavily = real && keys.has(skills::web::ACCOUNT);
+    let transcription = transcribe::Saved::of(keys);
     tools.retain(|t| {
         let Some(n) = t["function"]["name"].as_str() else { return true };
         match enginekit::paid(n) {
             None => true,
             Some(enginekit::Paid::Mathpix) => mathpix,
             Some(enginekit::Paid::Tavily) => tavily || (!real && n == skills::web::TOOL),
+            Some(enginekit::Paid::Transcription) => real && asks && transcription.any(),
         }
     });
+    for t in tools.iter_mut().filter(|t| t["function"]["name"] == enginekit::CLOUD_TRANSCRIPTION) {
+        transcription.fit(t);
+    }
 }
 
 // ---------- the 手册 ----------
@@ -1122,11 +1129,12 @@ pub fn handbook(cat: &enginekit::Catalog) -> Vec<Listed> {
         let cost = match enginekit::paid(&spec.name) {
             Some(enginekit::Paid::Mathpix) => MATHPIX,
             Some(enginekit::Paid::Tavily) => TAVILY,
+            Some(enginekit::Paid::Transcription) => TRANSCRIPTION,
             None => Cost::Free,
         };
         let effect = if enginekit::writes(&spec.name) { Effect::Direct } else { Effect::Read };
         // its name in Chinese is the engine's own short name (`engine callers` shows the same)
-        out.push(listed(&spec.name, &spec.title, group, effect, cost, None, skill_scenes(skill), &[skill], &[], &def));
+        out.push(listed(&spec.name, &spec.title, group, effect, cost, None, if cost == TRANSCRIPTION { transcribe::SCENES } else { skill_scenes(skill) }, &[skill], &[], &def));
     }
     out
 }

@@ -3,7 +3,8 @@
 //! rewrites the past); never undone, not in the data file export (a log, like 柚子's storage figures).
 //! - Every model call goes through provider.rs `stream`; a cloud target (or a mock one standing for a cloud profile)
 //!   carries its model, so `Tally` there sees the usage and records it when the call ends, also when it's stopped or
-//!   cut (then estimated from what was sent and received, if nothing was reported: rather more than less).
+//!   cut (then estimated from what was sent and received, if nothing was reported: rather more than less). 云端转写 goes
+//!   through the engine with 设置's keys: skills/transcribe.rs asks `allow` and hands in what the engine says it cost.
 //! - Prices: DeepSeek and Aliyun in CNY (their China sites), the rest USD; the bill is in USD, CNY at `bill.fx`
 //!   (default 6.7, as Peck). DeepSeek costs twice in its peak hours (Beijing, weekdays 9–12 and 14–18, as Peck);
 //!   Anthropic writes its cache at 1.25× the input price. Above-a-size tiers aren't priced (the profiles keep under them).
@@ -66,8 +67,10 @@ pub struct Entry {
     pub model_name: String,
     pub profile: String,
     pub usage: Usage,
-    /// In the service's currency; None: not priced.
+    /// In `currency`; None: not priced.
     pub cost: Option<f64>,
+    /// CNY | USD
+    pub currency: &'static str,
     pub usd: f64,
     pub estimated: bool,
     pub mock: bool,
@@ -151,12 +154,18 @@ pub fn allow() -> Result<(), String> {
 pub fn record(model: &CloudModel, usage: Usage, estimated: bool, mock: bool) {
     let at = now_ms();
     let cost = cost(model, &usage, at);
+    let fx = meter().fx();
+    let (currency, usd) = if model.service.yuan() { ("CNY", cost.map_or(0.0, |c| c / fx)) } else { ("USD", cost.unwrap_or(0.0)) };
+    keep(Entry { service: model.service, model: model.api_model.clone(), model_name: model.name.clone(), profile: model.profile.clone(), usage, cost, currency, usd, estimated, mock });
+}
+
+/// Counts what is already priced (`record`'s, and the engine's 云端转写: transcribe.rs, in USD as it came). Less than
+/// nothing: an estimate counted before, put right.
+pub fn keep(e: Entry) {
     let month = this_month();
     let mut m = meter();
     m.turn(&month);
-    let usd = cost.map_or(0.0, |c| if model.service.yuan() { c / m.fx() } else { c });
-    m.usd += usd;
-    let e = Entry { service: model.service, model: model.api_model.clone(), model_name: model.name.clone(), profile: model.profile.clone(), usage, cost, usd, estimated, mock };
+    m.usd += e.usd;
     if let Some(s) = &m.sink {
         let _ = s.send(e);
     }
@@ -166,7 +175,7 @@ pub fn insert(conn: &Connection, e: &Entry) -> Result<(), String> {
     conn.execute(
         "INSERT INTO bill (at, service, model, model_name, profile, prompt, completion, cached, written, currency, cost, usd, estimated, mock)
          VALUES (strftime('%Y-%m-%d %H:%M:%S', 'now', 'localtime'), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)",
-        params![e.service.code(), e.model, e.model_name, e.profile, e.usage.prompt, e.usage.completion, e.usage.cached, e.usage.written, if e.service.yuan() { "CNY" } else { "USD" }, e.cost, e.usd, e.estimated, e.mock],
+        params![e.service.code(), e.model, e.model_name, e.profile, e.usage.prompt, e.usage.completion, e.usage.cached, e.usage.written, e.currency, e.cost, e.usd, e.estimated, e.mock],
     )
     .map(|_| ())
     .map_err(err)
@@ -385,7 +394,7 @@ mod tests {
     #[test]
     fn the_summary_adds_up_by_model_and_profile() {
         let c = memory_db();
-        let e = |name: &str, profile: &str, service: Service, cost: Option<f64>, usd: f64| Entry { service, model: name.to_lowercase(), model_name: name.into(), profile: profile.into(), usage: Usage { prompt: 100, completion: 10, cached: 40, written: 0 }, cost, usd, estimated: false, mock: false };
+        let e = |name: &str, profile: &str, service: Service, cost: Option<f64>, usd: f64| Entry { service, model: name.to_lowercase(), model_name: name.into(), profile: profile.into(), usage: Usage { prompt: 100, completion: 10, cached: 40, written: 0 }, cost, currency: if service.yuan() { "CNY" } else { "USD" }, usd, estimated: false, mock: false };
         insert(&c, &e("Flash", "Flash Max", Service::DeepSeek, Some(6.7), 1.0)).unwrap();
         insert(&c, &e("Flash", "Flash 快答", Service::DeepSeek, Some(0.67), 0.1)).unwrap();
         insert(&c, &e("Opus", "", Service::Anthropic, Some(2.0), 2.0)).unwrap();

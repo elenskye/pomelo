@@ -95,6 +95,7 @@ export function pHandbook() {
     pHbTool("pdf_split", "提取 PDF 页面", "PDF", "direct", { skill: "general-pdf-toolkit" }),
     pHbTool("image_ocr", "识别图片文字", "图片 · 录音", "read", { skill: "general-file-reader" }),
     pHbTool("audio_transcribe", "本机转写录音", "图片 · 录音", "read", { skill: "general-file-reader" }),
+    pHbTool("audio_transcribe_cloud", "云端转写录音", "图片 · 录音", "read", { cost: "百炼或 OpenAI：每次先问", who: chatOnly, skill: "general-file-reader" }),
     pHbTool("txt_read", "读文字文件的一段", "PPT · 文本", "read", { skill: "general-text-toolkit" }),
     pHbTool("txt_find", "在文字文件里找字", "PPT · 文本", "read", { skill: "general-text-toolkit" }),
     pHbTool("txt_edit", "改文字文件里的几处字", "PPT · 文本", "direct", { skill: "general-text-toolkit" }),

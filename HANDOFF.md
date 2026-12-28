@@ -5,7 +5,7 @@
 ## 现在
 
 - **正式版是 2.2.5**：见字如面只有原生的写字框，别处都用网页的，不再互换。
-- **引擎的开关**在引擎的共用账本里，不在仓库里（`engine callers` 看）。这台 Mac 上给 pomelo 打开了出文件的 17 个：`pdf_edit`、`pdf_redact`、`pdf_searchable`、`pdf_compose_images`、`pdf_assemble`、`pdf_split`、`txt_edit`、`word_format`、`word_style`、`word_clean`、`word_compare`、`word_note`、`word_ref`、`word_math_edit`、`image_prep`、`image_render_svg`、`audio_prep`。云端转写没接，付费的联网工具打开了也不给柚子。换机器、清了账本要重开（`engine callers set pomelo <工具> on`）。
+- **引擎的开关**在引擎的共用账本里，不在仓库里（`engine callers` 看）。这台 Mac 上给 pomelo 打开了出文件的 17 个：`pdf_edit`、`pdf_redact`、`pdf_searchable`、`pdf_compose_images`、`pdf_assemble`、`pdf_split`、`txt_edit`、`word_format`、`word_style`、`word_clean`、`word_compare`、`word_note`、`word_ref`、`word_math_edit`、`image_prep`、`image_render_svg`、`audio_prep`。付费的联网工具打开了也不给柚子；云端转写（`audio_transcribe_cloud`）引擎默认就开着，柚子有 Key 才有它。换机器、清了账本要重开（`engine callers set pomelo <工具> on`）。
 - **视觉方案** Pomelo `1.0.5`（atelier tag `pomelo-v1.0.5`；Atlas 的设计 Tabloid 1.1.2）。Design System「Pomelo 柚儿园」云端那份停在 1.0.1，之后的只在本地，站主说了再发。
 - **云端 MCP**：elenskye.com 的 DNS 在 Cloudflare，`mcp.elenskye.com` 指隧道 `pomelo`，用 Homebrew 的 `cloudflared` 和 `~/.cloudflared` 里的登录。
 

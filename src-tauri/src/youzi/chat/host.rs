@@ -176,7 +176,8 @@ impl AppHost<'_> {
     }
 
     /// 引擎工具 (skills/enginekit.rs): one `engine call` on the question's files, off the main thread. A paid call the
-    /// engine's spend rule asks about waits for a 问我 card first; no sends nothing.
+    /// engine's spend rule asks about waits for a 问我 card first; no sends nothing. 云端转写 is asked about whatever it
+    /// costs (skills/transcribe.rs).
     async fn engine(&mut self, call: &ToolCall, budget: i64) -> data::Answer {
         let from = data::from_files(&call.arguments, self.engine_files().iter().filter_map(|a| a.kb.as_ref().map(|k| (a.id.as_str(), k.source))));
         let a = self.engine_call(call, budget).await;
@@ -194,8 +195,10 @@ impl AppHost<'_> {
             Ok(a) => a,
             Err(e) => return failed(e),
         };
-        // a paid call goes out only while the month's bill allows (like a model request)
-        if enginekit::metered(&name) {
+        // a paid call goes out only while the month's bill allows (like a model request; 云端转写 looks once it knows
+        // that it costs something)
+        let cloud_transcription = name == enginekit::CLOUD_TRANSCRIPTION;
+        if enginekit::metered(&name) && !cloud_transcription {
             if let Err(e) = super::super::bill::allow() {
                 return failed(e);
             }
@@ -214,10 +217,14 @@ impl AppHost<'_> {
         let file = args["file"].as_str().and_then(|f| enginekit::resolve(&allowed, f).ok()).cloned();
         let st = self.app.state::<AppState>();
         let mode = st.youzi.mode;
+        if cloud_transcription {
+            return self.transcribe_cloud(args, &allowed, file, room, budget).await;
+        }
         let read = |account: &str| st.youzi.keys.read(account).ok().map(zeroize::Zeroizing::new);
         let keys = enginekit::Keys {
             mathpix: if enginekit::MATHPIX.contains(&name.as_str()) { read(enginekit::ID_ACCOUNT).zip(read(enginekit::KEY_ACCOUNT)) } else { None },
             tavily: if enginekit::paid(&name) == Some(enginekit::Paid::Tavily) { read(skills::web::ACCOUNT) } else { None },
+            transcription: None,
         };
         let run = |yes: bool| {
             let (a, n, k, keys, done) = (allowed.clone(), name.clone(), args.clone(), keys.clone(), self.shared.done.clone());
@@ -252,6 +259,37 @@ impl AppHost<'_> {
             Ok(Ok(engine_core::runtime::Called::Failed(e))) => enginekit::failed(&name, &e),
             Ok(Err(e)) => failed(e),
             Err(e) => failed(e.to_string()),
+        }
+    }
+
+    /// 云端转写 (skills/transcribe.rs): quoted, asked about, run and billed.
+    async fn transcribe_cloud(&mut self, args: serde_json::Value, allowed: &[skills::enginekit::Allowed], file: Option<skills::enginekit::Allowed>, room: usize, budget: i64) -> data::Answer {
+        use skills::{enginekit, transcribe};
+        let name = enginekit::CLOUD_TRANSCRIPTION;
+        let failed = |text: String| data::Answer::failed("录音 · 云端转写 · 没成", format!("没成：{text}"));
+        if !self.attended {
+            return failed("花钱前要先问 Elen，现在没人能答，没有上传".into());
+        }
+        let youzi = &self.app.state::<AppState>().youzi;
+        let args = match transcribe::Saved::of(&youzi.keys).settle(args) {
+            Ok(a) => a,
+            Err(e) => return failed(e),
+        };
+        let Some(file) = file else {
+            return failed(enginekit::resolve(allowed, args["file"].as_str().unwrap_or_default()).err().unwrap_or_default());
+        };
+        let desk = CloudDesk { host: self, allowed, keys: transcribe::route(&args).keys(&youzi.keys), who: enginekit::app_and_ledger(youzi.mode) };
+        match transcribe::go(&desk, self.shared.session_id, &file, &args, &transcribe::JOBS).await {
+            transcribe::Ended::Called(engine_core::runtime::Called::Done(out)) => {
+                let before = self.sources.0.len();
+                let (a, _) = enginekit::answer(name, Some(&file), allowed, &out, &mut self.sources, true, room, self.images.len(), budget);
+                publish(self.app, self.shared, &self.sources, before);
+                a
+            }
+            transcribe::Ended::Called(engine_core::runtime::Called::Failed(e)) => enginekit::failed(name, &e),
+            transcribe::Ended::Called(engine_core::runtime::Called::Quote { .. }) => failed("要先问花钱".into()),
+            transcribe::Ended::Refused => data::Answer::failed(format!("录音 · 云端转写《{}》· 你没同意", file.id), "Elen 没同意，录音没有上传，也没花钱\n别再试云端转写，要转就用 audio_transcribe 在本机转"),
+            transcribe::Ended::Failed(e) => failed(e),
         }
     }
 
@@ -476,6 +514,34 @@ impl AppHost<'_> {
             }
             Err(e) => act::side::answer(Err(e), run, false),
         }
+    }
+}
+
+/// 云端转写's call in this reply (skills/transcribe.rs `go`): the engine off the main thread, my answer from a 问我 card.
+struct CloudDesk<'a, 'b> {
+    host: &'a AppHost<'b>,
+    allowed: &'a [skills::enginekit::Allowed],
+    keys: skills::enginekit::Keys,
+    who: skills::enginekit::Who,
+}
+
+impl skills::transcribe::Desk for CloudDesk<'_, '_> {
+    fn allow(&self) -> Result<(), String> {
+        super::super::bill::allow()
+    }
+    async fn quote(&self, args: &serde_json::Value) -> Result<engine_core::runtime::Quoted, String> {
+        use skills::enginekit;
+        let (a, args, keys, who, done) = (self.allowed.to_vec(), args.clone(), self.keys.clone(), self.who.clone(), self.host.shared.done.clone());
+        tauri::async_runtime::spawn_blocking(move || enginekit::quote_with(&enginekit::catalog(), enginekit::CLOUD_TRANSCRIPTION, &args, &a, &keys, who, &|| done.load(Ordering::SeqCst))).await.map_err(|e| e.to_string())?
+    }
+    async fn ask(&self, q: ask::Question) -> Result<bool, String> {
+        self.host.ask_questions(&[q]).await.map(|said| said.yes())
+    }
+    async fn run(&self, args: &serde_json::Value, max_usd: f64) -> (Result<engine_core::runtime::Called, String>, f64) {
+        use skills::{enginekit, transcribe};
+        let (a, args, keys, who, done) = (self.allowed.to_vec(), args.clone(), self.keys.clone(), self.who.clone(), self.host.shared.done.clone());
+        // (billed in there: 停止 drops this task, not that thread)
+        tauri::async_runtime::spawn_blocking(move || transcribe::billed(&enginekit::catalog(), &args, &a, &keys, who, max_usd, &|| done.load(Ordering::SeqCst), &super::super::bill::keep)).await.unwrap_or_else(|e| (Err(e.to_string()), 0.0))
     }
 }
 

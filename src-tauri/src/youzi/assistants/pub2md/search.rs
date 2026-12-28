@@ -155,7 +155,7 @@ impl Runner {
 async fn tavily(key: &str, query: &str) -> Result<Vec<skills::web::Page>, String> {
     use engine_core::runtime::Called;
     crate::youzi::bill::allow()?;
-    let keys = skills::enginekit::Keys { mathpix: None, tavily: Some(key.to_string().into()) };
+    let keys = skills::enginekit::Keys { tavily: Some(key.to_string().into()), ..Default::default() };
     let args = json!({ "query": query });
     let called = tokio::task::spawn_blocking(move || skills::enginekit::call(skills::web::TOOL, &args, &[], &keys, crate::youzi::Mode::Real, false, &std::sync::atomic::AtomicBool::new(false))).await.map_err(|e| e.to_string())??;
     match called {

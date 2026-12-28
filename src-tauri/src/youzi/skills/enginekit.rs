@@ -10,8 +10,9 @@
 //!   Every write tool (`effects.writes == new_bytes`) lands through the reply's card (drafts.rs), decided by the
 //!   list's own facts: `revises` (changes that file; none: a new file), `result_schema.items`, `confirm`. Word's
 //!   author defaults to 「柚子」 where it signs changes, and drafts.rs uses that name when writing. The paid ones
-//!   (Mathpix, Tavily) only in the real app (mock mode has no simulated service here; web_tavily it makes up: web.rs),
-//!   Mathpix only with its keys (Pub2MD's), Tavily's with 联网搜索's key, and only while the month's bill allows.
+//!   (Mathpix, Tavily, 云端转写) only in the real app (mock mode has no simulated service here; web_tavily it makes up:
+//!   web.rs), Mathpix only with its keys (Pub2MD's), Tavily's with 联网搜索's key, 云端转写 with 设置's Aliyun or OpenAI
+//!   key (transcribe.rs), and only while the month's bill allows.
 //! - Borrowing this Mac's Excel or Word (`BORROWS`, and `recalc` on any tool) only in the real app: mock mode (the dev
 //!   app, tests, a `POMELO_DATA_DIR` build) never opens them. excel_pages', word_pages' and image_crop's images are like
 //!   pdf_render's: a cloud model's only, counted with the reply's others.
@@ -25,7 +26,8 @@
 //! - What a pdf_* tool reads is numbered as sources with the PDF place (cite.rs `pdf`: physical page, label, pdf_find's
 //!   boxes). Long text the engine put in a text attachment comes inline as far as the budget goes.
 //! - Paid calls: the engine's spend rule (engine-core `spend`) decides when to ask: the call comes back as a quote,
-//!   chat.rs asks with a 问我 card and calls again with yes (no sends nothing). Real uploads go into the engine's
+//!   chat.rs asks with a 问我 card and calls again with yes (no sends nothing). 云端转写 is quoted first and asked about
+//!   whatever it costs (transcribe.rs; `call_within` turns it down without a cap). Real uploads go into the engine's
 //!   ledger shared by every app, as 「Pomelo」 (the tests' real Mathpix as 「Pomelo（测试）」).
 //! - A call stops with the reply (停止: `stopped`) and after `CALL_TIMEOUT`. One that isn't done says how to go on
 //!   (`next`: a long recording's transcription, pages not read yet): that goes to the model whole, whatever else is cut
@@ -43,7 +45,7 @@ use crate::youzi::provider::Image;
 use crate::youzi::Mode;
 use engine_core::call::{Quote, ToolError, Zeroizing};
 use engine_core::overrides::{self, Override, Overrides};
-use engine_core::runtime::{Called, Context, Done, Engine, Manifest, Options};
+use engine_core::runtime::{Called, Context, Done, Engine, Manifest, Options, Quoted};
 use engine_core::tool::{Confirm, Cost, ToolSpec, Writes};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -54,12 +56,15 @@ use std::time::{Duration, Instant};
 pub const MATHPIX: [&str; 2] = ["pdf_mathpix_quote", "pdf_mathpix"];
 /// The tools that borrow this Mac's Excel or Word (only in the real app).
 pub const BORROWS: [&str; 4] = ["excel_calc", "excel_pages", "word_pages", "word_update"];
-/// 云端转写 costs money by the second and is never 柚子's, even with the engine's switch on: the user's choice (2026-12-24;
-/// this Mac's own transcription is free). To take it: its keys (OpenAI, 百炼), its 花费 in the 手册, a 问我 before it.
-const CLOUD_TRANSCRIPTION: &str = "audio_transcribe_cloud";
+/// 云端转写: by the second, at one of two services; asked about each time it costs anything (transcribe.rs).
+pub const CLOUD_TRANSCRIPTION: &str = "audio_transcribe_cloud";
 /// The paid services Pomelo has keys, a bill and a label for (`Cost::Metered`'s `service`).
 const MATHPIX_SERVICE: &str = "Mathpix";
 const TAVILY_SERVICE: &str = "tavily";
+/// 云端转写's (also the engine's names for their keys). Only that tool's: another one billed there has nothing here that
+/// asks first.
+pub const BAILIAN: &str = "bailian";
+pub const OPENAI: &str = "openai";
 /// What a transcription hands back besides its text (`answer` leaves it out).
 const SUBTITLES: &str = "text/vtt";
 /// The tools that hand back images to look at (a cloud model's only).
@@ -170,12 +175,13 @@ impl Catalog {
     }
 }
 
-/// What Pomelo takes from the list: not 云端转写, and nothing paid whose service it doesn't know (no key for it, nothing
-/// to bill it as).
+/// What Pomelo takes from the list: nothing paid whose service it doesn't know (no key for it, nothing to bill it as).
 fn taken(spec: &ToolSpec) -> bool {
-    spec.name != CLOUD_TRANSCRIPTION && match &spec.cost {
+    match &spec.cost {
+        Cost::Metered { service, .. } if spec.name == CLOUD_TRANSCRIPTION => [BAILIAN, OPENAI].contains(&service.as_str()),
         Cost::Metered { service, .. } => [MATHPIX_SERVICE, TAVILY_SERVICE].contains(&service.as_str()),
-        _ => true,
+        // (云端转写 without a price: nothing to ask with)
+        _ => spec.name != CLOUD_TRANSCRIPTION,
     }
 }
 
@@ -390,6 +396,8 @@ pub fn writes(name: &str) -> bool {
 pub enum Paid {
     Mathpix,
     Tavily,
+    /// 云端转写: 百炼 or OpenAI, by the call's arguments (transcribe.rs `route`).
+    Transcription,
 }
 
 /// The service a tool costs money at; None: it is free (one at any other service isn't in the list, `taken`).
@@ -397,11 +405,12 @@ pub fn paid(name: &str) -> Option<Paid> {
     match known().get(name).map(|(_, s)| &s.cost) {
         Some(Cost::Metered { service, .. }) if service == MATHPIX_SERVICE => Some(Paid::Mathpix),
         Some(Cost::Metered { service, .. }) if service == TAVILY_SERVICE => Some(Paid::Tavily),
+        Some(Cost::Metered { .. }) if name == CLOUD_TRANSCRIPTION => Some(Paid::Transcription),
         _ => None,
     }
 }
 
-/// A tool that costs money (Mathpix, Tavily).
+/// A tool that costs money (Mathpix, Tavily, 云端转写).
 pub fn metered(name: &str) -> bool {
     paid(name).is_some()
 }
@@ -549,11 +558,12 @@ pub fn resolve<'a>(all: &'a [Allowed], want: &str) -> Result<&'a Allowed, String
     }
 }
 
-/// The keys a call may use: Mathpix's pair, Tavily's.
+/// The keys a call may use: Mathpix's pair, Tavily's, 云端转写's (`BAILIAN` or `OPENAI`, and the key).
 #[derive(Clone, Default)]
 pub struct Keys {
     pub mathpix: Option<(Zeroizing<String>, Zeroizing<String>)>,
     pub tavily: Option<Zeroizing<String>>,
+    pub transcription: Option<(&'static str, Zeroizing<String>)>,
 }
 
 /// The model's arguments as this target may run them: a model that can't see images (the mock) reads without images and can't render a page; a
@@ -571,6 +581,9 @@ pub fn adjust(name: &str, mut args: Value, cloud: bool, room: usize, real: bool)
         }
         if let Some(o) = args.as_object_mut() {
             o.remove("recalc");
+        }
+        if name == CLOUD_TRANSCRIPTION {
+            return Err("开发版不做云端转写：用 audio_transcribe 在本机转。".into());
         }
         // mock mode never goes online: web_find only in a saved page
         if name == "web_find" && args["file"].as_str().is_none_or(|f| f.trim().is_empty()) {
@@ -619,6 +632,38 @@ pub fn call(name: &str, args: &Value, allowed: &[Allowed], keys: &Keys, mode: Mo
 /// `call` with a given list (tests: the installed engine's) and name in the ledger.
 #[allow(clippy::too_many_arguments)]
 pub fn call_with(cat: &Catalog, name: &str, args: &Value, allowed: &[Allowed], keys: &Keys, who: Who, yes: bool, stopped: &(dyn Fn() -> bool + Sync)) -> Result<Called, String> {
+    call_within(cat, name, args, allowed, keys, who, yes, None, stopped)
+}
+
+/// `call_with`, not run when it would cost more than `max_usd`. 云端转写 always comes with one (what its card said).
+#[allow(clippy::too_many_arguments)]
+pub fn call_within(cat: &Catalog, name: &str, args: &Value, allowed: &[Allowed], keys: &Keys, who: Who, yes: bool, max_usd: Option<f64>, stopped: &(dyn Fn() -> bool + Sync)) -> Result<Called, String> {
+    if name == CLOUD_TRANSCRIPTION && max_usd.is_none() {
+        return Err("云端转写要先报价、问过 Elen".into());
+    }
+    let (engine, args, context) = ready(cat, name, args, allowed, keys, who)?;
+    match engine.call(name, &args, &context, &Options { yes, max_usd, cancelled: Some(stopped), timeout: Some(CALL_TIMEOUT), ..Options::default() })? {
+        // ended by the time limit, not by 停止: say so
+        Called::Failed(e) if e.kind == "cancelled" && !stopped() => Ok(Called::Failed(late())),
+        other => Ok(other),
+    }
+}
+
+/// What a call would cost: worked out on this Mac, nothing sent.
+pub fn quote_with(cat: &Catalog, name: &str, args: &Value, allowed: &[Allowed], keys: &Keys, who: Who, stopped: &(dyn Fn() -> bool + Sync)) -> Result<Quoted, String> {
+    let (engine, args, context) = ready(cat, name, args, allowed, keys, who)?;
+    match engine.quote(name, &args, &context, &Options { cancelled: Some(stopped), timeout: Some(CALL_TIMEOUT), ..Options::default() })? {
+        Quoted::Failed(e) if e.kind == "cancelled" && !stopped() => Ok(Quoted::Failed(late())),
+        other => Ok(other),
+    }
+}
+
+fn late() -> ToolError {
+    ToolError::new("timeout", format!("跑了 {} 分钟还没完，停掉了", CALL_TIMEOUT.as_secs() / 60), "把范围缩小（少几页、短一点）再试", false)
+}
+
+/// A call as the engine gets it: the real paths in its arguments, and only those files, its own keys and the ledger.
+fn ready<'a>(cat: &'a Catalog, name: &str, args: &Value, allowed: &[Allowed], keys: &Keys, who: Who) -> Result<(&'a Engine, Value, Context), String> {
     let engine = cat.engine.as_ref().ok_or_else(|| cat.problem.clone().unwrap_or_else(|| "没有 engine".into()))?;
     let (_, spec) = cat.get(name).ok_or_else(|| format!("引擎里没有 {name}"))?;
     let mut args = args.clone();
@@ -637,11 +682,12 @@ pub fn call_with(cat: &Catalog, name: &str, args: &Value, allowed: &[Allowed], k
     if let Some(t) = &keys.tavily {
         context.keys.insert("tavily".into(), t.clone());
     }
-    match engine.call(name, &args, &context, &Options { yes, cancelled: Some(stopped), timeout: Some(CALL_TIMEOUT), ..Options::default() })? {
-        // ended by the time limit, not by 停止: say so
-        Called::Failed(e) if e.kind == "cancelled" && !stopped() => Ok(Called::Failed(ToolError::new("timeout", format!("跑了 {} 分钟还没完，停掉了", CALL_TIMEOUT.as_secs() / 60), "把范围缩小（少几页、短一点）再试", false))),
-        other => Ok(other),
+    if let Some((service, key)) = keys.transcription.as_ref().filter(|_| name == CLOUD_TRANSCRIPTION) {
+        context.keys.insert((*service).into(), key.clone());
+        // the Aliyun key is the China site's
+        context.audio.insert("bailian_region".into(), json!("beijing"));
     }
+    Ok((engine, args, context))
 }
 
 impl Catalog {
@@ -775,6 +821,11 @@ pub fn answer(name: &str, file: Option<&Allowed>, allowed: &[Allowed], out: &Don
             let usd = spent(out.usage.as_ref(), &out.extra_usage);
             label = format!("PDF · Mathpix 识别《{}》{} 页 · ${usd:.3}", file.map(Allowed::name).unwrap_or(""), data["pages"].as_array().map_or(0, Vec::len));
         }
+        CLOUD_TRANSCRIPTION => {
+            let usd = spent(out.usage.as_ref(), &out.extra_usage);
+            let cost = if usd > 0.0 { format!(" · ${usd:.3}") } else { String::new() };
+            label = format!("录音 · 云端转写《{}》· {}{cost}", file.map(Allowed::name).unwrap_or(""), if data["status"] == "partial" { progress(data) } else { "转完了".into() });
+        }
         "pdf_mathpix_quote" => label = format!("PDF · Mathpix 报价 · ${:.3}", data["usd"].as_f64().unwrap_or(0.0)),
         // what any other paid call spent (its own service and the others it fell back to)
         _ if spent(out.usage.as_ref(), &out.extra_usage) > 0.0 => label = format!("{label} · ${:.3}", spent(out.usage.as_ref(), &out.extra_usage)),
@@ -814,7 +865,7 @@ pub fn answer(name: &str, file: Option<&Allowed>, allowed: &[Allowed], out: &Don
     }
     // how to go on and the source numbers: kept whole, the text above them cut to what is left
     let mut tail = go_on(name, out, allowed);
-    if let Some(after) = data["read_after"].as_str().filter(|_| name == "audio_transcribe") {
+    if let Some(after) = data["read_after"].as_str().filter(|_| transcribes(name)) {
         tail.push_str(&format!("\n\n逐字稿后面的用 audio_read 接着读，after 填 {after}；按字找用 audio_find。"));
     }
     if !numbers.is_empty() {
@@ -828,10 +879,14 @@ pub fn answer(name: &str, file: Option<&Allowed>, allowed: &[Allowed], out: &Don
     (Answer { module: None, label, state: "ok", text, records: vec![] }, images)
 }
 
+fn transcribes(name: &str) -> bool {
+    name == "audio_transcribe" || name == CLOUD_TRANSCRIPTION
+}
+
 /// How to call again for the rest (the engine's `next`), for the model; empty: that was all.
 pub fn go_on(name: &str, out: &Done, allowed: &[Allowed]) -> String {
     match &out.next {
-        Some(next) if name == "audio_transcribe" => format!("\n\n还没转完（{}）：把这些参数并进原来的，再调用一次 {name}：{next}", progress(&out.data)),
+        Some(next) if transcribes(name) => format!("\n\n还没转完（{}）：把这些参数并进原来的，再调用一次 {name}：{next}", progress(&out.data)),
         Some(next) => format!("\n\n后面还有：接着读把这些参数原样并进原来的（空字符串也要带上），再调用一次 {name}：{}", back_to_names(&next.to_string(), allowed)),
         None => String::new(),
     }
@@ -852,7 +907,7 @@ fn progress(data: &Value) -> String {
 /// `next` and `read_after` go on after what the engine gave, not after what was kept here.
 fn shortened(name: &str, data: &Value, text: &str, chars: usize) -> String {
     let segments = data["segments"].as_array().map(Vec::as_slice).unwrap_or_default();
-    if !matches!(name, "audio_read" | "audio_transcribe") || segments.is_empty() {
+    if !(name == "audio_read" || transcribes(name)) || segments.is_empty() {
         return clip(text, chars);
     }
     let kept: String = text.chars().take(chars).collect();
@@ -876,7 +931,7 @@ pub fn ask_question(name: &str, file: &str, quote: Option<&Quote>, why: &str) ->
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
 
     fn allowed(dir: &Path) -> Vec<Allowed> {
@@ -933,17 +988,19 @@ mod tests {
             let names = with(o);
             assert!(names.iter().all(|n| n.starts_with(prefix)) && has.iter().all(|n| names.iter().any(|w| w == n)), "{names:?}");
         }
-        // a model that can't see: no image_crop; a Worker makes no file; never 云端转写
+        // a model that can't see: no image_crop; a Worker makes no file
         assert!(!with(Offer { images: true, cloud: false, ..offer }).contains(&"image_crop".to_string()));
         let worker = with(Offer { images: true, audio: true, writes: false, ..offer });
         assert!(worker.contains(&"audio_transcribe".into()) && ["image_prep", "image_render_svg", "audio_prep"].iter().all(|n| !worker.contains(&n.to_string())), "{worker:?}");
-        assert!(!with(Offer { audio: true, ..offer }).contains(&CLOUD_TRANSCRIPTION.to_string()));
+        // (who gets 云端转写: transcribe/tests.rs)
+        assert!(with(Offer { audio: true, ..offer }).contains(&CLOUD_TRANSCRIPTION.to_string()));
         assert_eq!((skill_of("ppt_read"), skill_of("image_ocr"), skill_of("audio_read")), (SLIDES, MEDIA, MEDIA));
         assert_eq!(skill_of("pdf_read"), PDF);
         assert!(metered("pdf_mathpix") && !metered("pdf_mathpix_quote"));
     }
 
-    /// 云端转写 never comes in, on or off; nor does a paid tool whose service Pomelo has no key and no bill for.
+    /// A paid tool whose service Pomelo has no key and no bill for doesn't come in; nor does another one billed where
+    /// 云端转写 is, or 云端转写 billed elsewhere.
     #[test]
     fn a_paid_service_pomelo_does_not_know_is_not_taken() {
         let list = built_in_manifest();
@@ -951,16 +1008,21 @@ mod tests {
         let mut m = manifest_without(&[]);
         let mut new = m.tools[0].spec.clone();
         (new.name, new.cost) = ("pdf_new".into(), Cost::Metered { service: "someone".into(), unit: "page".into(), usd_per_unit: 0.1 });
+        m.tools.push(engine_core::runtime::RemoteSpec { spec: new.clone(), engine: "pdf".into() });
+        (new.name, new.cost) = ("pdf_bailian".into(), Cost::Metered { service: BAILIAN.into(), unit: "page".into(), usd_per_unit: 0.1 });
         m.tools.push(engine_core::runtime::RemoteSpec { spec: new, engine: "pdf".into() });
         m.tools.extend(list.tools.into_iter().filter(|t| t.engine == "audio" || t.engine == "web"));
+        let mut elsewhere = m.clone();
+        elsewhere.tools.iter_mut().find(|t| t.spec.name == CLOUD_TRANSCRIPTION).unwrap().spec.cost = Cost::Metered { service: "someone".into(), unit: "second".into(), usd_per_unit: 0.1 };
+        assert!(!Catalog::from_manifest(None, &elsewhere).unwrap().has(CLOUD_TRANSCRIPTION));
         let cat = Catalog::from_manifest(None, &m).unwrap();
-        assert!(!cat.has("pdf_new") && !cat.has(CLOUD_TRANSCRIPTION) && cat.has("audio_transcribe") && cat.has("pdf_mathpix") && cat.has(crate::youzi::skills::web::TOOL));
-        assert_eq!((paid("pdf_mathpix"), paid(crate::youzi::skills::web::TOOL), paid("audio_transcribe"), paid("没有这个")), (Some(Paid::Mathpix), Some(Paid::Tavily), None, None));
+        assert!(!cat.has("pdf_new") && !cat.has("pdf_bailian") && cat.has(CLOUD_TRANSCRIPTION) && cat.has("audio_transcribe") && cat.has("pdf_mathpix") && cat.has(crate::youzi::skills::web::TOOL));
+        assert_eq!((paid("pdf_mathpix"), paid(crate::youzi::skills::web::TOOL), paid(CLOUD_TRANSCRIPTION), paid("audio_transcribe"), paid("没有这个")), (Some(Paid::Mathpix), Some(Paid::Tavily), Some(Paid::Transcription), None, None));
     }
 
     /// An `engine` that answers every call with `reply`, with the built-in list.
     #[cfg(unix)]
-    fn answering(dir: &Path, reply: &Value) -> Catalog {
+    pub fn answering(dir: &Path, reply: &Value) -> Catalog {
         use std::os::unix::fs::PermissionsExt;
         let bin = dir.join("engine");
         std::fs::write(dir.join("reply.json"), reply.to_string()).unwrap();

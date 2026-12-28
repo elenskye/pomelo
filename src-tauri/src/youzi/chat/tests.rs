@@ -605,7 +605,7 @@ impl TestHost {
             (zeroize::Zeroizing::new(lines[0].clone()), zeroize::Zeroizing::new(lines[1].clone()))
         });
         let who = if mathpix.is_some() { (enginekit::TEST_APP.to_string(), None) } else { enginekit::app_and_ledger(crate::youzi::Mode::Mock) };
-        match enginekit::call_with(&cat, name, &args, &allowed, &enginekit::Keys { mathpix, tavily: None }, who, false, &|| false) {
+        match enginekit::call_with(&cat, name, &args, &allowed, &enginekit::Keys { mathpix, ..Default::default() }, who, false, &|| false) {
             Ok(engine_core::runtime::Called::Done(out)) => {
                 let (a, images) = enginekit::answer(name, file.as_ref(), &allowed, &out, &mut self.sources, cloud, room, self.images.len(), budget);
                 self.looked += images.len();
