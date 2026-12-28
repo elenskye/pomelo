@@ -1,6 +1,6 @@
 use super::*;
 use crate::modules::{books, games};
-use crate::records::write::{BOOKMARK, TASK as TODO, WORK as MEDIA};
+use crate::records::write::{known, BOOKMARK, GOAL_FIELDS, TASK as TODO, TASK_FIELDS, WORK as MEDIA};
 use crate::db::tests::temp_dir;
 use crate::mcp::{recent, remote, sample, store, Server};
 use crate::undo::step_back;
@@ -68,7 +68,7 @@ fn code_in(text: &str) -> String {
 fn dump(app: &AppState) -> Vec<String> {
     app.with_db(|c| {
         let mut out = vec![];
-        for t in ["todo_groups", "todo_goals", "todo_tasks", "todo_logs", "books", "films", "games", "notes"] {
+        for t in ["todo_groups", "todo_goals", "todo_tasks", "todo_logs", "books", "films", "games", "notes", "bookmarks"] {
             let mut st = c.prepare(&format!("SELECT * FROM {t} ORDER BY id")).map_err(|e| e.to_string())?;
             let n = st.column_count();
             let rows = st.query_map([], |r| (0..n).map(|i| r.get::<_, rusqlite::types::Value>(i)).collect::<Result<Vec<_>, _>>()).map_err(|e| e.to_string())?;
@@ -411,7 +411,7 @@ fn the_switches_govern_writing() {
     let list = tools["result"]["tools"].as_array().unwrap();
     assert!(!list.iter().any(|t| t["name"] == TODO));
     assert_eq!(list.iter().find(|t| t["name"] == MEDIA).unwrap()["inputSchema"]["properties"]["kind"]["enum"], json!(["game"]));
-    assert_eq!(list.iter().find(|t| t["name"] == DELETE).unwrap()["inputSchema"]["properties"]["items"]["items"]["properties"]["kind"]["enum"], json!(["game"]));
+    assert_eq!(list.iter().find(|t| t["name"] == DELETE).unwrap()["inputSchema"]["properties"]["items"]["items"]["properties"]["kind"]["enum"], json!(["game", "bookmark"]));
 
     // the switch off: nothing, and the codes are gone when it is on again
     r.app.with_db(|c| crate::settings::set(c, data::HIDDEN_KEY, &json!([]))).unwrap();
@@ -557,4 +557,31 @@ fn a_revoked_sign_in_writes_nothing_more() {
     ok(&mut r.muse, TODO, json!({ "object": "group", "action": "add", "name": "家务" }));
     r.desk.revoke("g1");
     refused(&mut r, TODO, json!({ "object": "group", "action": "add", "name": "工作" }), "断开了这次连接");
+}
+
+#[test]
+fn bookmarks_are_written_and_the_old_names_still_work() {
+    let dir = temp_dir("muse-bookmarks");
+    let mut r = rig(&dir);
+    r.app.youzi.with_db(|c| data::set_mcp(c, "bookmarks", true, &[])).unwrap();
+    let work = id_in(&step_bookmark(&mut r, json!({ "object": "folder", "action": "add", "title": "工作" }), "Muse：新文件夹「工作」"), "bookmark");
+    let text = step_bookmark(&mut r, json!({ "action": "add", "url": "github.com", "title": "GitHub", "folder": "工作" }), "Muse：新网址「GitHub」");
+    let link = id_in(&text, "bookmark");
+    assert!(text.contains("https://github.com") && text.contains("在：工作"), "{text}");
+    assert!(ok(&mut r.muse, BOOKMARK, json!({ "action": "add", "url": "https://github.com/", "folder": "工作" })).contains("本来就有"));
+    step_bookmark(&mut r, json!({ "action": "edit", "id": link, "home": true }), "Muse：改网址「GitHub」");
+    // seen with the ids to write by, the tree's indents kept
+    let text = ok(&mut r.muse, "pomelo_bookmarks", json!({ "view": "tree" }));
+    assert!(text.contains(&format!("- 〔bookmark {work}〕文件夹「工作」\n  - 〔bookmark {link}〕GitHub")), "{text}");
+    assert!(ok(&mut r.muse, "pomelo_read", json!({ "kind": "bookmark", "id": link })).contains("首页：放着"));
+    refused(&mut r, BOOKMARK, json!({ "action": "edit", "id": link, "find": "GitHub", "title": "x" }), "用不了：find");
+    // the names before 2.2.7
+    ok(&mut r.muse, "pomelo_update_todo", json!({ "object": "task", "action": "add", "name": "买菜", "group": "学习" }));
+    ok(&mut r.muse, "pomelo_update_media", json!({ "kind": "game", "action": "add", "title": "山谷" }));
+    r.app.youzi.with_db(|c| data::set_mcp(c, "bookmarks", false, &[])).unwrap();
+    assert!(call(&mut r.muse, BOOKMARK, json!({ "action": "edit", "id": link, "title": "x" })).0.contains("不发给 MCP"));
+}
+
+fn step_bookmark(r: &mut Rig, args: Value, label: &str) -> String {
+    step(r, BOOKMARK, args, label)
 }

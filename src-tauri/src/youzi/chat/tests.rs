@@ -137,7 +137,7 @@ fn a_follow_up_changes_the_earlier_replys_pending_card() {
     let (r, args) = act::replacing(&calls[0].arguments);
     assert_eq!(r, Some(format!("{}-1", b1.run_id)));
     let (run, pos, tool) = act::card::find_ref(&c, &runs, b2.run_id, r.as_deref().unwrap()).unwrap();
-    assert_eq!((run, pos, tool.as_str()), (b1.run_id, 0, act::ADD_WORK));
+    assert_eq!((run, pos, tool.as_str()), (b1.run_id, 0, act::WRITE_WORK));
     assert!(args.contains("特德·姜") && !args.contains("replace"));
     act::card::replace(&c, run, pos, &book("特德·姜")).unwrap();
     let card = act::card_of(&c, b1.run_id).unwrap().unwrap();

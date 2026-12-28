@@ -54,7 +54,7 @@ fn shots() -> Vec<Shot> {
         main("edit-note", "9 月 5 号那笔午饭，备注改成「和同事在楼下吃的」", &[("pomelo_write_entry", r#"{"action":"edit","note":"和同事在楼下吃的"}"#)]),
         main("edit-note-clear", "9 月 10 号房租那笔，把备注清空", &[("pomelo_write_entry", r#"{"action":"edit","note":""}"#)]),
         main("edit-currency", "9 月 15 号那笔 500 的收入记错币种了，应该是人民币", &[("pomelo_write_entry", r#"{"action":"edit","currency":"CNY"}"#)]),
-        main("edit-title", "把「交开题报告」这个任务改名叫「交开题报告终稿」", &[("pomelo_write_task", r#"{"action":"edit","title":"交开题报告终稿"}"#)]),
+        main("edit-title", "把「交开题报告」这个任务改名叫「交开题报告终稿」", &[("pomelo_write_task", r#"{"action":"edit","name":"交开题报告终稿"}"#)]),
         main("edit-task", "「背单词 List 5」加个说明：每天 50 个；开始日期写 10 月 15 日，截止改到 10 月 20 日", &[("pomelo_write_task", r#"{"action":"edit","start_date":"2026-10-15","due_date":"2026-10-20"}"#)]),
         main("edit-job", "甲公司那条投递：岗位改成高级产品经理，城市写上海，备注整段换成「内推，找小王」", &[("pomelo_write_job", r#"{"action":"edit","position":"高级产品经理","location":"上海","new_note":"内推，找小王"}"#)]),
         main("edit-trip", "东京五天那次出行改名叫「东京六天」，出发改到 10 月 25 日", &[("pomelo_write_trip", r#"{"action":"edit","name":"东京六天","depart_on":"2026-10-25"}"#)]),

@@ -549,7 +549,8 @@ fn old_names_are_today_s() {
         let def = act::definition(spec.name, &a).unwrap();
         assert!(missing(spec.name, "{}", true).unwrap().starts_with("缺：做什么"));
         assert!(outside(spec.name, r#"{"action":"delete"}"#, &[def]).is_some());
-        assert!(write_operation(spec.name, r#"{"action":"delete"}"#).is_none());
+        // (one stored under its own name is refused by `outside` alone)
+        assert!(act::is_act(spec.name) || write_operation(spec.name, r#"{"action":"delete"}"#).is_none());
     }
     assert_eq!(current_call("pomelo_books", r#"{"kind":"films","view":"list"}"#).unwrap().1, r#"{"kind":"books","view":"list"}"#);
     // text: whole names only

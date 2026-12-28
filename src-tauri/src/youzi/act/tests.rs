@@ -63,10 +63,9 @@ fn a_proposal_is_checked_but_never_written() {
     assert!(answer(ADD_ENTRY, Ok(("1-1", 1, &p)), false).text.contains("（收支 支出；金额 ¥35；"), "{}", answer(ADD_ENTRY, Ok(("1-1", 1, &p)), false).text);
 
     let t = propose(&c, ADD_TASK, r#"{"title": "交房租", "due_date": "2020-01-01"}"#, "提醒我明天交房租", &today).unwrap();
-    assert_eq!(patch_of(&t)["groupId"], 1); // no group named: the first
-    assert_eq!(patch_of(&t)["dueDate"].as_str(), Some(add_days(&today, 1).as_str()));
+    assert_eq!(field(&t, "在").after, "生活"); // no group named: the first
+    assert_eq!(field(&t, "时间").after, format!("截止 {}", add_days(&today, 1).replace('-', "/")));
     let t = propose(&c, ADD_TASK, r#"{"title": "复习", "group": "学业"}"#, "学业里加个复习", &today).unwrap();
-    assert_eq!(patch_of(&t)["groupId"], 2);
     assert!(t.choices[0].fields.iter().any(|f| f.label == "在" && f.after == "学业"));
     assert_eq!(count(&c, "todo_tasks"), 0);
     assert!(propose(&c, ADD_TASK, r#"{"due_date": "2026-10-20"}"#, "x", &today).is_err());
@@ -81,15 +80,18 @@ fn added_values_are_checked() {
     let e = entry(r#"{"amount": "¥12.5", "currency": "港币", "day": "2026-02-30", "kind": "不存在", "flow": "支出"}"#).unwrap();
     assert_eq!((e["amount"].as_i64(), e["currency"].as_str(), e["day"].as_str(), e.get("kindId")), (Some(1250), Some("HKD"), Some(today), None));
     assert_eq!(entry(r#"{"amount": 9, "kind": "津贴"}"#).unwrap()["flow"], "in"); // an income 分类 means income
-    let work = |args: &str| patch_of(&propose(&c, ADD_WORK, args, "", today).unwrap()).clone();
+    let said = |tool: &str, args: &str| propose(&c, tool, args, "", today).unwrap();
+    let line = |p: &Proposal, l: &str| p.choices[0].fields.iter().find(|f| f.label == l).map(|f| f.after.clone());
+    let work = |args: &str| said(ADD_WORK, args);
     let w = work(r#"{"kind": "book", "title": "《沙丘》", "rating": 9, "year": "公元前", "status": "想读"}"#);
-    assert_eq!((w["title"].as_str(), w["status"].as_str(), w.get("rating"), w.get("finishedYear")), (Some("沙丘"), Some("todo"), None, None));
-    assert_eq!(work(r#"{"kind": "film", "title": "沙丘", "status": "看完", "rating": 4}"#)["finishedYear"], "2026"); // finished, no year: this one
-    assert!(work(r#"{"kind": "film", "title": "沙丘", "status": "todo", "year": "2026"}"#).get("finishedYear").is_none()); // a year only once finished
-    let task = |args: &str| patch_of(&propose(&c, ADD_TASK, args, "", today).unwrap()).clone();
-    let t = task(r#"{"title": "x", "start_date": "2026-11-01", "due_date": "2026-10-20"}"#);
-    assert_eq!((t.get("startDate"), t["dueDate"].as_str()), (None, Some("2026-10-20"))); // a start after the end is dropped
-    assert_eq!(task(r#"{"title": "x", "start_date": "2026-10-13"}"#)["dueDate"], "2026-10-13"); // one day: the day it's due
+    assert_eq!((line(&w, "名称"), line(&w, "状态"), line(&w, "星级"), line(&w, "读完")), (Some("沙丘".into()), Some("想读".into()), None, None));
+    assert!(w.note.as_deref().is_some_and(|n| n.contains("rating 9") && n.contains("year 公元前")), "{:?}", w.note); // left out, and said
+    let year = todo::today(&c).unwrap()[..4].to_string();
+    assert_eq!(line(&work(r#"{"kind": "film", "title": "沙丘", "status": "看完", "rating": 4}"#), "看完"), Some(format!("{year} 年"))); // finished, no year: this one
+    assert_eq!(line(&work(r#"{"kind": "film", "title": "沙丘", "status": "todo", "year": "2026"}"#), "看完"), None); // a year only once finished
+    let task = |args: &str| line(&said(ADD_TASK, args), "时间");
+    assert_eq!(task(r#"{"title": "x", "start_date": "2026-11-01", "due_date": "2026-10-20"}"#).as_deref(), Some("截止 2026/10/20")); // a start after the end is dropped
+    assert_eq!(task(r#"{"title": "x", "start_date": "2026-10-13"}"#).as_deref(), Some("截止 2026/10/13")); // one day: the day it's due
 }
 
 #[test]
@@ -116,19 +118,20 @@ fn cards_keep_their_items_and_the_rules_refuse() {
     let flow = Access { cloud: true, cloud_allowed: vec![crate::youzi::data::FIN_FLOW.into()], ..Access::default() };
     assert!(refused(&flow, ADD_ENTRY, "{}").is_none());
     assert!(refused(&flow, SET_BALANCE, "{}").unwrap().text.contains("「钱来钱往 · 资产不发给云端，这次不能记」"));
-    assert!(refused(&cloud, ADD_TASK, "{}").is_none());
-    assert!(refused(&cloud, ADD_WORK, r#"{"kind": "book"}"#).is_none());
-    assert!(refused(&cloud, ADD_WORK, r#"{"kind": "film"}"#).is_some()); // not allowed in this setting
-    assert!(refused(&Access { hidden: vec!["todo".into()], ..Access::default() }, EDIT_TASK, "{}").is_some());
+    assert!(refused(&cloud, WRITE_TASK, "{}").is_none());
+    assert!(refused(&cloud, WRITE_WORK, r#"{"kind": "book"}"#).is_none());
+    assert!(refused(&cloud, WRITE_WORK, r#"{"kind": "film"}"#).is_some()); // not allowed in this setting
+    assert!(refused(&Access { hidden: vec!["todo".into()], ..Access::default() }, WRITE_TASK, "{}").is_some());
     let names = |a: &Access| tools(a).iter().map(|t| t["function"]["name"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-    assert_eq!(names(&Access::default()).len(), ACTS.len() - 7);
-    assert_eq!(names(&Access { hidden: vec!["finance".into()], ..Access::default() }).len(), ACTS.len() - 7 - 2);
+    let all = names(&Access::default());
+    assert!(ACTS.iter().map(|a| crate::youzi::tools::current(a.tool)).all(|t| all.iter().any(|n| n == t) || definition(t, &Access::default()).is_none()));
+    assert_eq!(names(&Access { hidden: vec!["finance".into()], ..Access::default() }).len(), all.len() - 2);
     let no_books = tools(&Access { hidden: vec!["books".into()], ..Access::default() });
     let work = no_books.iter().find(|t| t["function"]["name"] == "pomelo_write_work").unwrap();
-    assert_eq!(work["function"]["parameters"]["properties"]["kind"]["enum"], json!(["film"]));
+    assert_eq!(work["function"]["parameters"]["properties"]["kind"]["enum"], json!(["film", "game"]));
     let pomelo = seeded();
     let text = instructions(&pomelo, &cloud, "2026-10-14").unwrap();
-    assert!(text.contains("新任务") && !text.contains("记一笔收支") && text.contains("摸鱼读读：类型") && !text.contains("钱来钱往："), "{text}");
+    assert!(text.contains("记待办") && !text.contains("记一笔收支") && text.contains("摸鱼读读：类型") && !text.contains("钱来钱往："), "{text}");
     assert!(no_books.iter().all(|t| t["function"]["parameters"]["properties"]["replace"].is_object()) && text.contains("replace"));
 }
 
@@ -154,7 +157,7 @@ fn a_pending_item_is_replaced_in_its_place() {
     assert!(listed.contains("- 编号 1-1 · 新书 · 巴比伦塔：作者 Moses Maimonides") && !listed.contains("午饭") && listed.contains("replace"), "{listed}");
     assert_eq!(card::pending_text(&p, &[2], |_| true).unwrap(), "");
     // 编号: only of this conversation's cards (`runs`) or this reply's; a bare number is this reply's
-    assert_eq!(card::find_ref(&p, &[1], 3, "1-1").unwrap(), (1, 0, ADD_WORK.to_string()));
+    assert_eq!(card::find_ref(&p, &[1], 3, "1-1").unwrap(), (1, 0, WRITE_WORK.to_string())); // (kept under its old name)
     assert_eq!(card::find_ref(&p, &[1], 3, "编号 1-2").unwrap().1, 1);
     assert!(card::find_ref(&p, &[], 3, "1-1").unwrap_err().contains("没有编号"));
     assert!(card::find_ref(&p, &[1], 3, "1-5").unwrap_err().contains("没有编号 1-5 这一条"));
@@ -165,8 +168,8 @@ fn a_pending_item_is_replaced_in_its_place() {
     card::replace(&p, 1, 0, &book("特德·姜")).unwrap();
     let c = card_of(&p, 1).unwrap().unwrap();
     assert_eq!((c.items.len(), c.items[0].fields[0].after.as_str(), c.items[0].label.as_str()), (2, "特德·姜", "新书"));
-    assert!(answer(ADD_WORK, Ok(("1-1", 1, &book("特德·姜"))), true).text.starts_with("已把卡片里编号 1-1 那一条换成"));
-    assert!(answer(ADD_WORK, Ok(("3-2", 2, &book("特德·姜"))), false).text.contains("第 2 条，编号 3-2"));
+    assert!(answer(WRITE_WORK, Ok(("1-1", 1, &book("特德·姜"))), true).text.starts_with("已把卡片里编号 1-1 那一条换成"));
+    assert!(answer(WRITE_WORK, Ok(("3-2", 2, &book("特德·姜"))), false).text.contains("第 2 条，编号 3-2"));
     // decided: no more changes
     cancel(&p, 1).unwrap();
     assert!(card::find_ref(&p, &[1], 3, "1-1").unwrap_err().contains("已经确认或取消"));
@@ -580,9 +583,9 @@ fn model_write_actions_keep_internal_card_names() {
     let today = todo::today(&c).unwrap();
     for (name, add_question, edit_question, add_kind, edit_kind) in [
         ("pomelo_write_entry", "午饭 35", "把午饭改成 40", ADD_ENTRY, EDIT_ENTRY),
-        ("pomelo_write_task", "新任务交房租", "交房租做完了", ADD_TASK, EDIT_TASK),
+        ("pomelo_write_task", "新任务交房租", "交房租做完了", WRITE_TASK, WRITE_TASK),
         ("pomelo_write_job", "投了甲公司的产品经理", "给甲公司加个备注已跟进", ADD_JOB, EDIT_JOB),
-        ("pomelo_write_work", "想读《三体》", "读完了《三体》五星", ADD_WORK, EDIT_WORK),
+        ("pomelo_write_work", "想读《三体》", "读完了《三体》五星", WRITE_WORK, WRITE_WORK),
         ("pomelo_write_trip", "新出行京都三天", "带上雨伞", ADD_TRIP, EDIT_TRIP),
         ("pomelo_write_note", "记个笔记买两套", "笔记里的买两套改成买三套", ADD_NOTE, EDIT_NOTE),
         ("pomelo_write_article", "写一篇文章：# 京都", "续写《京都》：下午看展", ADD_ARTICLE, EDIT_ARTICLE),
@@ -688,7 +691,7 @@ fn task_job_work_and_trip_metadata_edits() {
         assert_eq!(field(&p, creator).after, "新作者");
         assert_eq!(field(&p, "国家").after, "美国");
         assert_eq!(field(&p, "类型").after, "编的类型");
-        assert_eq!(patch_of(&p)["kindId"], category.id);
+        assert_eq!(crate::records::work(&c, crate::records::Kind::parse(kind).unwrap(), w.id).unwrap().kind_id, Some(category.id));
         assert_eq!(p.choices[0].op.target().unwrap().1, w.id);
     }
 
@@ -711,6 +714,7 @@ fn action_parameters_and_lookup_ranges() {
     assert!(e.contains("parent") && e.contains("unsupported"), "{e}");
     let (name, args) = crate::youzi::tools::current_call(EDIT_TASK, r#"{"task":"写提纲","title":"新提纲","parent":"","unsupported":null,"replace":"1-1"}"#).unwrap();
     let operation = crate::youzi::tools::write_operation(&name, &args).unwrap();
+    assert_eq!(operation, WRITE_TASK);
     let p = propose(&c, operation, &args, "x", &today).unwrap();
     assert_eq!(p.choices[0].op.target(), Some(("task", w.id)));
     assert_eq!(field(&p, "任务").after, "新提纲");
@@ -723,4 +727,119 @@ fn action_parameters_and_lookup_ranges() {
     c.execute("UPDATE notes SET created_at = '2020-01-01' WHERE id = ?1", [n.id]).unwrap();
     let p = propose(&c, EDIT_NOTE, r#"{"find":"旧的独特的词语","content":"新内容"}"#, "x", &today).unwrap();
     assert_eq!(p.choices[0].op.target(), Some(("note", n.id)));
+}
+
+/// 游戏, 目标, 分组, 撤完成, 跳过, types and clearing: what 柚子 had not before 2.2.7.
+#[test]
+fn the_shared_tools_reach_all_of_todo_and_games() {
+    let c = seeded();
+    let today = todo::today(&c).unwrap();
+    let (p, g) = write(&c, WRITE_TASK, r#"{"object":"goal","action":"add","name":"搬家","group":"生活","due_date":"2027-03-01"}"#, "x");
+    assert_eq!((p.label.as_str(), g.kind.as_str(), field(&p, "时间").after.as_str()), ("新目标", "goal", "截止 2027/03/01"));
+    let (p, _) = write(&c, WRITE_TASK, r#"{"object":"goal","action":"edit","find":"搬","status":"paused","clear":["due_date"]}"#, "x");
+    assert_eq!((field(&p, "状态").after.as_str(), field(&p, "时间").after.as_str()), ("暂停", "（空）"));
+    let (p, _) = write(&c, WRITE_TASK, r#"{"object":"group","action":"edit","find":"生活","name":"家里"}"#, "x");
+    assert_eq!((p.label.as_str(), field(&p, "名称").after.as_str()), ("改分组", "家里"));
+    write(&c, WRITE_TASK, r#"{"object":"group","action":"add","name":"副业"}"#, "x");
+
+    let (_, t) = write(&c, WRITE_TASK, r#"{"action":"add","name":"交房租","note":"转账"}"#, "x");
+    write(&c, WRITE_TASK, r#"{"action":"done","find":"交房租"}"#, "x");
+    let (p, _) = write(&c, WRITE_TASK, r#"{"action":"undone","find":"交房租"}"#, "x");
+    assert_eq!((p.label.as_str(), field(&p, "状态").after.as_str()), ("取消完成", "没完成"));
+    let (p, _) = write(&c, WRITE_TASK, &json!({"action":"edit","id":t.id,"clear":["note"],"link":"https://example.com"}).to_string(), "x");
+    assert_eq!((field(&p, "内容").after.as_str(), field(&p, "链接").after.as_str()), ("（空）", "https://example.com"));
+    // an edit and its circle in one call
+    let (p, _) = write(&c, WRITE_TASK, r#"{"action":"edit","task":"交房租","title":"交十月房租","done":true}"#, "x");
+    assert_eq!((field(&p, "任务").after.as_str(), field(&p, "状态").after.as_str()), ("交十月房租", "已完成"));
+
+    write(&c, WRITE_TASK, r#"{"action":"add","name":"浇花","type":"repeat","repeat":"every:3d"}"#, "x");
+    let (p, _) = write(&c, WRITE_TASK, r#"{"action":"skip","find":"浇花"}"#, "x");
+    assert!(p.label == "跳过一次" && field(&p, "时间").before.is_some());
+    write(&c, WRITE_TASK, r#"{"action":"add","name":"看论文","type":"progress","target":3,"unit":"篇"}"#, "x");
+    let (p, _) = write(&c, WRITE_TASK, r#"{"action":"edit","task":"看论文","done":true}"#, "x"); // 「+1」
+    assert_eq!(field(&p, "状态").after, "1 / 3篇");
+    let (p, _) = write(&c, WRITE_TASK, r#"{"action":"add","name":"跑步","type":"checkin","repeat":"daily"}"#, "x");
+    assert!(field(&p, "类型").after.starts_with("打卡："));
+    let (p, _) = write(&c, WRITE_TASK, r#"{"action":"done","find":"跑步","day":"x"}"#, "昨天跑步打卡了");
+    assert!(field(&p, "状态").after.starts_with("打卡 1 天") && !field(&p, "状态").after.contains("今天"));
+    // what doesn't belong is said, with what does
+    let no = |tool: &str, args: Value| propose(&c, tool, &args.to_string(), "x", &today).unwrap_err();
+    assert!(no(WRITE_TASK, json!({"object":"group","action":"edit","find":"副业","due_date":"2027-01-01"})).contains("due_date"));
+    assert!(no(WRITE_TASK, json!({"action":"add","name":"x","group":"没有的"})).contains("学业"));
+    assert!(no(WRITE_TASK, json!({"action":"done","find":"没有的事"})).contains("请问 Elen"));
+
+    let platform = kinds::list(&c, games::PLATFORMS).unwrap()[0].name.clone();
+    let (p, w) = write(&c, WRITE_WORK, &json!({"kind":"game","action":"add","title":"山谷","platform":platform,"status":"doing"}).to_string(), "x");
+    assert_eq!((p.module.as_str(), p.label.as_str(), w.kind.as_str(), field(&p, "平台").after.as_str(), field(&p, "状态").after.as_str()), ("games", "新游戏", "game", platform.as_str(), "在玩"));
+    let (p, _) = write(&c, WRITE_WORK, r#"{"kind":"游戏","action":"edit","find":"山谷","status":"done","year":"2025","again_add":{"year":"2026","rating":5},"note":"好玩"}"#, "x");
+    assert_eq!((p.label.as_str(), field(&p, "二周目起").after.as_str(), field(&p, "备注").after.as_str()), ("改游戏", "2026 年 5 星", "好玩"));
+}
+
+#[test]
+fn bookmarks_are_added_edited_and_moved() {
+    let c = seeded();
+    let today = todo::today(&c).unwrap();
+    let ids = crate::modules::bookmarks::tests::seed(&c);
+    let get = |id: i64| crate::modules::bookmarks::get(&c, id).unwrap();
+    let (p, w) = write(&c, bookmarks::TOOL, r#"{"action":"add","url":"kernel.org","title":"Kernel","folder":"读","home":true}"#, "x");
+    assert_eq!((p.label.as_str(), p.module.as_str(), field(&p, "网址").after.as_str(), field(&p, "在").after.as_str()), ("收网址", "bookmarks", "https://kernel.org", "读书"));
+    assert!(get(w.id).on_home && p.note.is_none());
+    // the same address again: proposed, and said
+    let twin = propose(&c, bookmarks::TOOL, r#"{"action":"add","url":"https://github.com","folder":"读书"}"#, "x", &today).unwrap();
+    assert!(twin.note.as_deref().is_some_and(|n| n.contains("GitHub（在 工作）")), "{:?}", twin.note);
+    let e = propose(&c, bookmarks::TOOL, r#"{"action":"add","url":"x.com"}"#, "x", &today).unwrap_err();
+    assert!(e.contains("缺 folder") && e.contains("工作 / 邮箱"), "{e}");
+    let (p, _) = write(&c, bookmarks::TOOL, r#"{"action":"edit","find":"GitHub","folder":"工作 / 邮箱","title":"代码"}"#, "x");
+    assert_eq!((field(&p, "名称").after.as_str(), field(&p, "在").after.as_str()), ("代码", "工作 / 邮箱"));
+    assert_eq!(get(ids["GitHub"]).parent_id, Some(ids["邮箱"]));
+    let (p, _) = write(&c, bookmarks::TOOL, r#"{"object":"folder","action":"edit","find":"邮箱","clear":["folder"]}"#, "x");
+    assert_eq!((p.label.as_str(), field(&p, "在").after.as_str()), ("改文件夹", "最外层"));
+    let (p, w) = write(&c, bookmarks::TOOL, r#"{"object":"folder","action":"add","title":"工具","folder":"工作"}"#, "x");
+    assert_eq!((p.label.as_str(), get(w.id).parent_id), ("新建文件夹", Some(ids["工作"])));
+    assert!(propose(&c, bookmarks::TOOL, r#"{"object":"folder","action":"edit","find":"工作","folder":"工具"}"#, "x", &today).unwrap_err().contains("它自己"));
+}
+
+/// The same arguments write the same rows whoever sends them (柚子's through a card, Muse's at once).
+#[test]
+fn a_card_writes_what_the_shared_code_writes() {
+    use crate::records::write::{run, Args};
+    let rows = |c: &Connection| ["todo_goals", "todo_tasks", "games", "bookmarks"].map(|t| {
+        let mut st = c.prepare(&format!("SELECT * FROM {t} ORDER BY id")).unwrap();
+        let names: Vec<String> = st.column_names().into_iter().map(String::from).collect();
+        let keep: Vec<usize> = (0..names.len()).filter(|i| !names[*i].ends_with("_at")).collect();
+        st.query_map([], |r| Ok(keep.iter().map(|i| format!("{:?}", r.get_ref(*i).unwrap())).collect::<Vec<_>>())).unwrap().map(Result::unwrap).collect::<Vec<_>>()
+    });
+    let (a, b) = (seeded(), seeded());
+    let today = todo::today(&a).unwrap();
+    for (tool, args) in [
+        (WRITE_TASK, json!({"object":"goal","action":"add","name":"搬家","group":"学业"})),
+        (WRITE_TASK, json!({"object":"task","action":"add","name":"订车","goal":"搬家","due_date":"2027-02-20","note":"周末"})),
+        (WRITE_TASK, json!({"object":"task","action":"edit","id":1,"clear":["note"],"link":"https://example.com"})),
+        (WRITE_WORK, json!({"kind":"game","action":"add","title":"山谷","status":"done","year":"2025"})),
+        (bookmarks::TOOL, json!({"object":"folder","action":"add","title":"工具"})),
+        (bookmarks::TOOL, json!({"object":"link","action":"add","url":"kernel.org","folder":"工具"})),
+    ] {
+        write(&a, tool, &args.to_string(), "x");
+        run(&b, tool, &Args::parse(&args.to_string()).unwrap(), &today).unwrap_or_else(|_| panic!("{args}"));
+    }
+    assert_eq!(rows(&a), rows(&b));
+}
+
+/// Cards from before 2.2.7 keep their operations: read under today's tool, labelled and confirmed as they were.
+#[test]
+fn older_task_and_work_cards_still_confirm() {
+    let c = seeded();
+    let today = todo::today(&c).unwrap();
+    for (tool, op, label) in [
+        (ADD_TASK, r#"{"op":"add_task","patch":{"title":"交房租","groupId":1}}"#, "新任务"),
+        (EDIT_TASK, r#"{"op":"edit_task","id":1,"patch":null,"done":true,"log":null}"#, "改任务"),
+        (ADD_WORK, r#"{"op":"add_work","module":"books","patch":{"title":"三体"}}"#, "新书"),
+        (EDIT_WORK, r#"{"op":"edit_work","module":"books","id":1,"patch":{"rating":5}}"#, "改书"),
+    ] {
+        let op: Op = serde_json::from_str(op).unwrap();
+        let w = ops::apply(&c, &op, &today).unwrap();
+        assert_eq!(label_of(crate::youzi::tools::card_name(tool), &w.module, Some(&op)), label);
+    }
+    assert!(todo::task(&c, 1).unwrap().done);
+    assert_eq!(books::get(&c, 1).unwrap().rating, Some(5));
 }

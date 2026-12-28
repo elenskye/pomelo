@@ -22,94 +22,86 @@ pub fn is(tool: &str) -> bool {
 
 // ---------- the tools ----------
 
-/// A tool as its caller lists it; `kinds`: the 书影游 it may write.
+/// A tool as its caller lists it.
 pub struct Definition {
     pub description: String,
     pub props: Value,
     pub required: &'static [&'static str],
 }
 
-/// `find`: records may be named in words too, and the write is a proposal (柚子).
+/// `kinds`: the 书影游 it may write. `find`: records may be named in words too, and the write is a proposal (柚子).
 pub fn definition(tool: &str, kinds: &[Kind], find: bool) -> Option<Definition> {
     let s = |d: &str| json!({ "type": "string", "description": d });
     let n = |d: &str| json!({ "type": "integer", "description": d });
     let one = |of: &[&str], d: &str| json!({ "type": "string", "enum": of, "description": d });
+    let bare = json!({ "type": "string" });
     let (what, mut props, required): (&str, Value, &'static [&'static str]) = match tool {
         TASK => (
-            "待办，分组 → 目标 → 任务 → 子任务，一次一条\n- add 新加，edit 只写要改的字段\n- 只给任务的\n  - done 完成：普通任务连子任务，重复任务完成这一次，打卡任务打卡；undone 取消\n  - log 给进度任务记数量，skip 跳过重复任务的这一次\n- 目标做完用 edit 写 status=done",
+            "待办：分组 → 目标 → 任务 → 子任务\n- add 新加，edit 只写要改的字段\n- 只给任务的\n  - done 完成、打卡、完成重复的这一次，undone 取消\n  - log 记进度，skip 跳过重复的这一次",
             json!({
-                "object": one(&["task", "goal", "group"], "任务（默认）/ 目标 / 分组"),
-                "action": one(&["add", "edit", "done", "undone", "log", "skip"], "做什么"),
-                "name": s("标题或名称，add 必填，去掉时间词"),
+                "object": one(&["task", "goal", "group"], "默认 task"),
+                "action": { "type": "string", "enum": ["add", "edit", "done", "undone", "log", "skip"] },
+                "name": s("标题或名称，去掉时间词"),
                 "group": s("放在哪个分组"),
-                "goal": s("任务放在哪个目标，移出写进 clear"),
-                "parent": s("加子任务时的上一层任务"),
+                "goal": s("放在哪个目标"),
+                "parent": s("加子任务：上一层任务"),
                 "note": s("内容或备注，整段换掉"),
-                "link": s("任务的链接"),
-                "start_date": s("开始 YYYY-MM-DD，任务要同时有截止"),
+                "link": bare,
+                "start_date": s("YYYY-MM-DD，任务要同时有截止"),
                 "due_date": s("截止或要做的那天，重复任务不写"),
                 "status": one(&["active", "paused", "done"], "目标的状态"),
-                "review": s("目标的复盘，整段换掉"),
-                "type": one(&["normal", "repeat", "checkin", "progress"], "普通（默认）/ 重复 / 打卡 / 进度"),
-                "repeat": s("重复、打卡的规则\n- daily，weekly:1,3（周一是 1），monthly:1,15，yearly:10-01，yearly:10-01/2（每两年），every:3d，every:2w\n- 做完再过多久 after:3d、1w、1m、1y\n- 打卡只能 daily 或 weekly"),
-                "repeat_total": n("重复一共几次，after 没有"),
-                "repeat_done": n("重复已做几次，after 没有"),
+                "review": s("目标的复盘"),
+                "type": one(&["normal", "repeat", "checkin", "progress"], "普通 / 重复 / 打卡 / 进度"),
+                "repeat": s("规则：daily、weekly:1,3、monthly:1,15、yearly:10-01（每两年加 /2）、every:3d、every:2w\n- 做完再过多久 after:3d / 1w / 1m / 1y\n- 打卡只能 daily、weekly"),
+                "repeat_total": n("一共几次"),
+                "repeat_done": n("已做几次"),
                 "repeat_start": s("after 从哪天起"),
                 "target": n("进度的目标数量"),
-                "unit": s("进度的单位"),
-                "amount": n("log 记多少，默认 1"),
-                "day": s("log 或打卡的那天，默认今天"),
+                "unit": bare,
+                "amount": n("log 记几，默认 1"),
+                "day": s("log、打卡的那天，默认今天"),
             }),
             &["action"],
         ),
         WORK if !kinds.is_empty() => (
-            "书单、影单、游戏单，一次一条\n- add 新加，edit 只写要改的字段",
+            "书单、影单、游戏单\n- add 新加，edit 只写要改的字段",
             json!({
-                "kind": one(&kinds.iter().map(|k| k.key()).collect::<Vec<_>>(), "book 书 / film 影视 / game 游戏"),
-                "action": one(&["add", "edit"], "做什么"),
-                "title": s("名称，add 必填，edit 时是新名称"),
+                "kind": { "type": "string", "enum": kinds.iter().map(|k| k.key()).collect::<Vec<_>>() },
+                "action": { "type": "string", "enum": ["add", "edit"] },
+                "title": s("名称，edit 时是新名称"),
                 "creator": s("书的作者、影视的导演"),
-                "platform": s("游戏的平台，用已有的"),
-                "country": s("国家"),
-                "type": s("类型，用已有的"),
-                "status": one(&["todo", "doing", "done", "unmarked"], "想 / 在 / 完 / 待标记（游戏没有）"),
+                "platform": s("游戏的平台"),
+                "country": bare,
+                "type": s("类型"),
+                "status": one(&["todo", "doing", "done", "unmarked"], "想 / 在 / 完 / 待标记"),
                 "rating": n("1～5 星"),
-                "year": s("第一次完成的年份，done 不写就是今年"),
+                "year": s("第一次完成的年份"),
                 "note": s("备注，整段换掉"),
-                "again_add": again_schema("再加一次重读、重看、下一周目", false),
-                "again": again_schema("重读、重看、二周目起的全部次数，整串换掉", true),
+                "again_add": { "type": "object", "description": "再加一次重读、重看、下一周目 {year, rating}" },
+                "again": { "type": "array", "items": { "type": "object" }, "description": "上面那种的全部次数，整串换掉" },
             }),
             &["kind", "action"],
         ),
         BOOKMARK => (
-            "网址收藏夹「一网打尽」，文件夹可以套文件夹，一次一条\n- add 新加，edit 只写要改的字段，写 folder 就是移过去",
+            "网址收藏夹「一网打尽」\n- add 新加，edit 只写要改的字段",
             json!({
                 "object": one(&["link", "folder"], "网址（默认）/ 文件夹"),
-                "action": one(&["add", "edit"], "做什么"),
+                "action": { "type": "string", "enum": ["add", "edit"] },
                 "title": s("名称，网址不写就用域名"),
-                "url": s("网址，加网址必填"),
-                "folder": s("放在哪个文件夹，重名写路径「工作 / 邮箱」\n- 网址必须在文件夹里\n- 文件夹移到最外层，把 folder 写进 clear"),
-                "home": json!({ "type": "boolean", "description": "网址放不放首页" }),
+                "url": s("加网址必填"),
+                "folder": s("放在或移到哪个文件夹，重名写路径「工作 / 邮箱」\n- 网址必须在文件夹里\n- 文件夹移到最外层，把 folder 写进 clear"),
+                "home": { "type": "boolean", "description": "网址放首页" },
             }),
             &["action"],
         ),
         _ => return None,
     };
-    props["id"] = n(if find { "要动的那条的编号" } else { "要动的那条的编号，〔task 12〕里的 12，add 不写" });
+    props["id"] = n(if find { "要改的那条的编号" } else { "要改的那条的编号，〔task 12〕里的 12" });
     if find {
-        props["find"] = s("不知道编号时，要动的那条现在的名称");
+        props["find"] = s("没有编号时，要改的那条现在的名称");
     }
     props["clear"] = json!({ "type": "array", "items": { "type": "string" }, "description": "edit 要清空的字段名" });
-    Some(Definition { description: format!("{}{what}", if find { "提议新加、修改" } else { "当场新加、修改" }), props, required })
-}
-
-fn again_schema(description: &str, list: bool) -> Value {
-    let one = json!({ "type": "object", "properties": { "year": { "type": "string", "description": "YYYY" }, "rating": { "type": "integer", "description": "1～5" } }, "additionalProperties": false });
-    if list {
-        json!({ "type": "array", "items": one, "description": description })
-    } else {
-        json!({ "type": "object", "properties": one["properties"], "additionalProperties": false, "description": description })
-    }
+    Some(Definition { description: format!("{}{what}", if find { "提议新加或改一条" } else { "当场新加或改一条" }), props, required })
 }
 
 // ---------- arguments ----------
@@ -137,7 +129,7 @@ impl Args {
     pub fn only(&self, what: &str, known: &[&str], clearable: &[&str]) -> Result<(), String> {
         let extra: Vec<&str> = self.given.keys().map(String::as_str).filter(|k| !known.contains(k)).collect();
         if !extra.is_empty() {
-            let parent = if extra.contains(&"parent") { "（上一层任务只能在新加时定）" } else { "" };
+            let parent = if extra.contains(&"parent") { "（上一层任务只能在新加时定，不能改）" } else { "" };
             return Err(format!("{what}用不了：{}{parent}。能用的：{}", extra.join("、"), known.join("、")));
         }
         for c in &self.clear {
@@ -313,7 +305,7 @@ fn stored(c: &Connection, kind: Kind, id: i64, what: String, done_before: Option
 
 // ---------- 待办 ----------
 
-const TASK_FIELDS: &[(&str, &str)] = &[
+pub const TASK_FIELDS: &[(&str, &str)] = &[
     ("name", "title"),
     ("note", "note"),
     ("link", "link"),
@@ -328,9 +320,9 @@ const TASK_FIELDS: &[(&str, &str)] = &[
     ("unit", "unit"),
 ];
 const TASK_INTS: &[&str] = &["repeat_total", "repeat_done", "target"];
-const GOAL_FIELDS: &[(&str, &str)] = &[("name", "name"), ("status", "status"), ("start_date", "startDate"), ("due_date", "endDate"), ("note", "note"), ("review", "review")];
+pub const GOAL_FIELDS: &[(&str, &str)] = &[("name", "name"), ("status", "status"), ("start_date", "startDate"), ("due_date", "endDate"), ("note", "note"), ("review", "review")];
 
-fn known(own: &[(&'static str, &str)], more: &[&'static str]) -> Vec<&'static str> {
+pub fn known(own: &[(&'static str, &str)], more: &[&'static str]) -> Vec<&'static str> {
     ["object", "action"].into_iter().chain(more.iter().copied()).chain(own.iter().map(|f| f.0)).collect()
 }
 
