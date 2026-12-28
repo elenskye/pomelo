@@ -19,7 +19,9 @@ struct Script {
     quotes: RefCell<Vec<f64>>,
     runs: RefCell<Vec<(&'static str, f64)>>,
     says: RefCell<Vec<bool>>,
-    over: bool,
+    over: std::cell::Cell<bool>,
+    /// Happens while the card waits for me.
+    meanwhile: Option<Box<dyn Fn(&Script)>>,
     asked: RefCell<Vec<String>>,
     caps: RefCell<Vec<f64>>,
 }
@@ -38,7 +40,7 @@ fn done(status: &str) -> Done {
 
 impl Desk for Script {
     fn allow(&self) -> Result<(), String> {
-        if self.over { Err(bill::OVER.into()) } else { Ok(()) }
+        if self.over.get() { Err(bill::OVER.into()) } else { Ok(()) }
     }
     async fn quote(&self, _: &Value) -> Result<Quoted, String> {
         let usd = self.quotes.borrow_mut().remove(0);
@@ -46,6 +48,9 @@ impl Desk for Script {
     }
     async fn ask(&self, q: Question) -> Result<bool, String> {
         self.asked.borrow_mut().push(q.question);
+        if let Some(f) = &self.meanwhile {
+            f(self);
+        }
         Ok(self.says.borrow_mut().remove(0))
     }
     async fn run(&self, _: &Value, max_usd: f64) -> (Result<Called, String>, f64) {
@@ -157,13 +162,56 @@ fn it_asks_before_it_spends_and_no_sends_nothing() {
     assert_eq!(s.caps.borrow().as_slice(), [0.0014]);
     assert!(jobs.lock().unwrap().is_empty(), "done: the next one is asked about again");
     // a finished transcript is free: no card, and nothing may be spent; also over the month's limit
-    let s = Script { quotes: vec![0.0].into(), runs: vec![("done", 0.0)].into(), over: true, ..Default::default() };
+    let s = Script { quotes: vec![0.0].into(), runs: vec![("done", 0.0)].into(), over: true.into(), ..Default::default() };
     assert!(matches!(play(&s, &file, &json!({}), &jobs), Ended::Called(Called::Done(_))));
     assert!(s.asked.borrow().is_empty() && s.caps.borrow().as_slice() == [0.0]);
     // over the month's limit: neither asked nor sent
-    let s = Script { quotes: vec![0.5].into(), over: true, ..Default::default() };
+    let s = Script { quotes: vec![0.5].into(), over: true.into(), ..Default::default() };
     assert!(matches!(play(&s, &file, &json!({}), &jobs), Ended::Failed(e) if e == bill::OVER));
     assert!(s.asked.borrow().is_empty() && s.caps.borrow().is_empty());
+}
+
+/// The card may wait for hours: the month's limit reached by then, or another recording in its place, sends nothing.
+#[test]
+fn a_yes_is_checked_again_before_it_sends() {
+    let dir = crate::db::tests::temp_dir("transcribe-late");
+    let file = recording(&dir);
+    let jobs = Jobs::default();
+    let path = file.path.clone();
+    let meanwhile: [Box<dyn Fn(&Script)>; 2] = [Box::new(|s| s.over.set(true)), Box::new(move |_| std::fs::write(&path, b"another recording").unwrap())];
+    for f in meanwhile {
+        let s = Script { quotes: vec![0.5].into(), says: vec![true].into(), meanwhile: Some(f), ..Default::default() };
+        assert!(matches!(play(&s, &file, &json!({}), &jobs), Ended::Failed(_)));
+        assert!(s.asked.borrow().len() == 1 && s.caps.borrow().is_empty() && jobs.lock().unwrap().is_empty());
+    }
+}
+
+/// 停止 drops the reply's task in the middle of a call: what was agreed to goes, the next call asks.
+#[test]
+fn a_call_stopped_in_the_middle_leaves_no_yes_behind() {
+    struct Stuck;
+    impl Desk for Stuck {
+        fn allow(&self) -> Result<(), String> {
+            Ok(())
+        }
+        async fn quote(&self, _: &Value) -> Result<Quoted, String> {
+            Ok(Quoted::Ready { quote: Some(Quote { service: BAILIAN.into(), unit: "second".into(), units: 60.0, usd: 1.0 }), why: None, confirm: false })
+        }
+        async fn ask(&self, _: Question) -> Result<bool, String> {
+            Ok(true)
+        }
+        async fn run(&self, _: &Value, _: f64) -> (Result<Called, String>, f64) {
+            std::future::pending().await
+        }
+    }
+    let dir = crate::db::tests::temp_dir("transcribe-stopped");
+    let file = recording(&dir);
+    let jobs = Jobs::default();
+    let args = json!({});
+    let mut call = Box::pin(go(&Stuck, 7, &file, &args, &jobs));
+    assert!(std::future::Future::poll(call.as_mut(), &mut std::task::Context::from_waker(std::task::Waker::noop())).is_pending());
+    drop(call);
+    assert!(jobs.lock().unwrap().is_empty());
 }
 
 #[test]
@@ -266,12 +314,16 @@ fn a_call_that_never_answered_is_billed_from_the_ledger() {
     let dir = crate::db::tests::temp_dir("transcribe-ledger");
     let who: Who = ("Pomelo".into(), Some(dir.display().to_string()));
     let book = Ledger::At(dir.to_path_buf()).book("audio", BAILIAN);
-    let since = SystemTime::now();
-    assert_eq!(in_ledger(&who, BAILIAN, since), 0.0);
+    assert_eq!(in_ledger(&who, BAILIAN), 0.0);
     book.begin_request("0123456789abcdef", &engine_core::spend::Entry::of("Pomelo", &usage(0.003))).unwrap();
     book.record_usage("Pith", &usage(1.0)).unwrap();
-    assert_eq!(in_ledger(&who, BAILIAN, since), 0.003);
-    assert_eq!((in_ledger(&who, OPENAI, since), in_ledger(&who, BAILIAN, since + std::time::Duration::from_secs(60))), (0.0, 0.0));
+    assert_eq!((in_ledger(&who, BAILIAN), in_ledger(&who, OPENAI)), (0.003, 0.0));
+    // only what this call added: the line above, a moment ago, was another's
+    let file = recording(&dir);
+    let cat = enginekit::tests::answering(&dir, &json!({ "error": ToolError::new("network", "断网", "", true) }));
+    let rows = std::cell::Cell::new(0);
+    let (_, usd) = billed(&cat, &json!({ "file": "周会.m4a" }), std::slice::from_ref(&file), &Keys::default(), who, 0.02, &|| false, &|_| rows.set(rows.get() + 1));
+    assert_eq!((usd, rows.get()), (0.0, 0));
 }
 
 /// Only this tool carries the key, and it never runs without a cap.

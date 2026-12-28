@@ -7,10 +7,12 @@
 //!   has none. A finished transcript is handed back for nothing, without a card.
 //! - One yes covers the job to its end (`Agreed`, by conversation, file and settings): going on (`next`, also in a later
 //!   question) isn't asked again while what is left costs no more than what is left of the sum said. `fresh` and each
-//!   request to do over (`redo_unknown`) are asked about on their own. Kept in memory: after a restart it asks again.
+//!   request to do over (`redo_unknown`) are asked about on their own. Kept in memory: after a restart, or a 停止 in the
+//!   middle of a call, it asks again. After the yes the limit and the recording are looked at again: I may take hours.
 //! - Billed (`billed`) in the thread that ran the call, so 停止, which drops the reply's task, doesn't lose it: the
 //!   engine's own net figure in USD, also in the month's bill (bill.rs), whose limit it stops at. A call that ended
-//!   without saying (killed in the middle): what the engine's ledger got since it began.
+//!   without saying (killed in the middle): what this app's total in the engine's ledger grew by. The ledger doesn't say
+//!   which call a line is of, so calls go one at a time (`TURN`).
 
 use super::enginekit::{self, Allowed, Catalog, Keys, Who, BAILIAN, CLOUD_TRANSCRIPTION, OPENAI};
 use crate::youzi::ask::Question;
@@ -227,7 +229,14 @@ pub(crate) async fn go(desk: &impl Desk, session: i64, file: &Allowed, args: &Va
         let more = had.as_ref().is_some_and(|a| quote.usd > a.left + SAME);
         if had.is_none() || more || redo.is_some() || args["fresh"] == true {
             match desk.ask(question(&file.id, args, &quote, redo.is_some(), more, &why)).await {
-                Ok(true) => {}
+                Ok(true) => {
+                    if let Err(e) = desk.allow() {
+                        return Ended::Failed(e);
+                    }
+                    if job(session, file, args) != key {
+                        return Ended::Failed("录音在等 Elen 回答时变了，没有上传。原样再调一次，会重新报价".into());
+                    }
+                }
                 Ok(false) => {
                     open().remove(&key);
                     return Ended::Refused;
@@ -239,13 +248,12 @@ pub(crate) async fn go(desk: &impl Desk, session: i64, file: &Allowed, args: &Va
             open().insert(key.clone(), Agreed { left: quote.usd, redone });
         }
     }
+    // (taken out while it runs: 停止 drops this in the middle, and what was spent by then isn't known here)
+    let agreed = open().remove(&key);
     let (called, spent) = desk.run(args, quote.usd.max(0.0)).await;
     let done = matches!(&called, Ok(Called::Done(d)) if d.data["status"] != "partial");
-    let mut jobs = open();
-    if done {
-        jobs.remove(&key);
-    } else if let Some(a) = jobs.get_mut(&key) {
-        a.left -= spent;
+    if let Some(a) = agreed.filter(|_| !done) {
+        open().insert(key, Agreed { left: a.left - spent, ..a });
     }
     match called {
         // (it changed between the quote and the call)
@@ -257,10 +265,21 @@ pub(crate) async fn go(desk: &impl Desk, session: i64, file: &Allowed, args: &Va
 
 // ---------- running and the bill ----------
 
+/// One call at a time.
+static TURN: Mutex<()> = Mutex::new(());
+
 /// The call through `engine`, and what it cost put into the month's bill (slow: off the main thread).
 #[allow(clippy::too_many_arguments)]
 pub fn billed(cat: &Catalog, args: &Value, allowed: &[Allowed], keys: &Keys, who: Who, max_usd: f64, stopped: &(dyn Fn() -> bool + Sync), bill: &dyn Fn(bill::Entry)) -> (Result<Called, String>, f64) {
-    let since = SystemTime::now();
+    let _turn = loop {
+        match TURN.try_lock() {
+            Ok(t) => break t,
+            Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) if stopped() => return (Err("停了，没有上传".into()), 0.0),
+            Err(std::sync::TryLockError::WouldBlock) => std::thread::sleep(std::time::Duration::from_millis(200)),
+        }
+    };
+    let before = in_ledger(&who, route(args).service);
     // (asked about already: yes, also over the engine's own 24-hour line, which the card said)
     let called = enginekit::call_within(cat, CLOUD_TRANSCRIPTION, args, allowed, keys, who.clone(), true, Some(max_usd), stopped);
     let (usage, extra, model) = match &called {
@@ -272,23 +291,24 @@ pub fn billed(cat: &Catalog, args: &Value, allowed: &[Allowed], keys: &Keys, who
     let (usd, estimated) = match usage {
         Some(u) => (enginekit::spent(usage, extra), u.estimated),
         None if matches!(called, Ok(Called::Done(_) | Called::Quote { .. })) => (0.0, false),
-        None => (in_ledger(&who, r.service, since), true),
+        None => (in_ledger(&who, r.service) - before, true),
     };
-    if usd != 0.0 {
+    if usd.abs() > SAME {
         let (id, name) = r.model();
         bill(bill::Entry { service: r.api(), model: model.unwrap_or(id).into(), model_name: name.into(), profile: String::new(), usage: bill::Usage::default(), cost: Some(usd), currency: "USD", usd, estimated, mock: false });
     }
     (called, usd)
 }
 
-/// What the engine's ledger got from this app at a service since then.
-fn in_ledger((app, at): &Who, service: &str, since: SystemTime) -> f64 {
+/// What the engine's ledger has from this app at a service, all told (what it puts right later is under the day the
+/// request began).
+fn in_ledger((app, at): &Who, service: &str) -> f64 {
     let ledger = match at.as_deref() {
         None => Ledger::Shared,
         Some("off") => Ledger::Off,
         Some(dir) => Ledger::At(dir.into()),
     };
-    ledger.book("audio", service).entries(since).iter().filter(|e| e.app == *app).map(|e| e.usd).sum()
+    ledger.book("audio", service).entries(SystemTime::UNIX_EPOCH).iter().filter(|e| e.app == *app).map(|e| e.usd).sum()
 }
 
 #[cfg(test)]
