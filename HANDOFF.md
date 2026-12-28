@@ -21,8 +21,8 @@
 - **柚子说「没有这个功能」**多半是没去翻按需加载的目录：改 `prompts.rs` 的底线那一句，或 `tools/load.rs` 里那件工具的目录行。
 - **云端转写**没真的上传过：报价、问卡片、记账用编的引擎结果测过，真的等站主在正式版里试一次。
 - **`ppt_pages`**（看页图，借 PowerPoint 或 Keynote）只在正式版里有，没在真机上看过。
-- **刚装新 `engine` 后第一遍 `pnpm check`** 里两条经引擎找 PDF 的测试偶尔不成（`finds_traditional_across_lines_and_on_scans`、`an_attached_pdf_is_read_with_the_pdf_tools_and_cited_by_page`），再跑就过；再出现就单独跑这两条看。引擎出了新版先装新的 `engine` 再跑 `pnpm check`。
-- **原生写字框的测试和打包同时跑**，出过一次 `previews: sizes` 和 `random view 1/4`（一处宽度 700 对 684）不成；单独跑、不打包时整套再跑都过，原因没查到。再出现就先单独跑这两条。
+- **刚装新 `engine` 后第一遍 `pnpm check`** 里两条经引擎找 PDF 的测试偶尔不成（`finds_traditional_across_lines_and_on_scans`、`an_attached_pdf_is_read_with_the_pdf_tools_and_cited_by_page`），再跑就过；再出现就单独跑这两条看。引擎出了新版先装新的 `engine` 再跑 `pnpm check`；共用的那个还没换时，用 `ENGINE_BIN=<新版的路径>` 单给测试指一份。
+- **原生写字框的测试怕机器忙**：打包、编译同时跑时，要等图的（`files: one picture under two names`）会等超时，`random view 1/4` 也出过一次（宽度 700 对 684，原因没查到）。单独跑过就不是真的坏。
 - **写字的框里画出来的小东西都不可选**：可选的不可编辑单元落在框的最开头或最末尾，WebKit 的 ⌘A 就只剩一个光标。
 - **重排的门槛**（`rerank::FLOOR`、`search/query.rs` 的 `SURE`、`memory.rs` 的 `USE_MIN`）只用编的 64 段、18 问量过，用下来不准再调。重排一次 25 条，候选越长越慢（一块知识库的字约 2 秒）。
 - **整理的预设别选 max**：Haiku max 一段要想三四分钟、还常写不出摘要；xhigh 二十秒、全写出。
