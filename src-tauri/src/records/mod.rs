@@ -583,7 +583,7 @@ pub fn find_task(c: &Connection, word: &str, group: Option<i64>, goal: Option<i6
 /// A 类型 or 平台 by name (Muse makes none).
 pub fn find_type(c: &Connection, module: &str, word: &str, what: &str) -> Result<i64, String> {
     let all: Vec<Named> = kinds::list(c, module)?.into_iter().map(|k| Named { id: k.id, shown: k.name.clone(), name: k.name }).collect();
-    pick(&all, word, what, None).map_err(|e| format!("{e}（新的{what}只能由用户自己在柚儿园里加）"))
+    pick(&all, word, what, None).map_err(|e| format!("{e}（新的{what}只能由 Elen 自己在柚儿园里加）"))
 }
 
 /// 「工作 / 邮箱」 with its id, every folder in the tree's order.

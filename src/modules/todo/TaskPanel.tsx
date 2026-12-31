@@ -5,7 +5,7 @@
 // (done / skip this time, check-in calendar, amounts, the day of each record) act immediately; 完成时间 is a field of
 // the draft: a normal task always has it (a day = done then, empty = not done), another type once it has ended.
 // A task made from a note links back to it.
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { invoke } from "@tauri-apps/api/core";
 import { useQuery } from "@tanstack/react-query";
@@ -300,7 +300,7 @@ function RepeatLog(props: { task: Task; current: boolean; onDone: () => void }) 
   const { data: logs = [] } = useLogs(t.id);
   const m = useTodoMutations();
   const toast = useToast();
-  // the date moves on in Rust: close so a stale draft can't save over it
+  // this time is dealt with: the panel closes, unless the draft holds something unsaved
   const closing = (text: string) => ({
     onSuccess: () => {
       toast(text);
@@ -429,8 +429,13 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
   const toast = useToast();
   const isSub = task ? task.parentId !== null : props.create?.parentId !== undefined;
 
-  const dirty = JSON.stringify(d) !== JSON.stringify(initial);
+  const saved = task !== null && task.taskType === d.taskType; // type records only for the saved type
+  // 完成时间 is there to edit; not (its records opened it again): what was typed there is no change
+  const canDate = saved && (task.taskType === "normal" || task.done);
+  const dirty = JSON.stringify(canDate ? d : { ...d, doneOn: initial.doneOn }) !== JSON.stringify(initial);
+  const unsaved = useRef(dirty);
   useEffect(() => {
+    unsaved.current = dirty;
     props.onDirtyChange(dirty);
   }, [dirty]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -448,7 +453,6 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
   ]);
 
   const num = (s: string) => (s.trim() ? Number(s) : null);
-  const saved = task !== null && task.taskType === d.taskType; // type records only for the saved type
   const save = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -468,7 +472,8 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
       repeatUntil: null,
       target: type === "progress" ? num(d.target) : null,
       unit: type === "progress" ? d.unit.trim() || null : null,
-      ...(byCount ? { doneCount: num(d.doneCount) ?? 0 } : {}),
+      // only when changed: its records may have moved on since
+      ...(byCount && (!task || d.doneCount !== initial.doneCount) ? { doneCount: num(d.doneCount) ?? 0 } : {}),
       attachments: d.files.map((x) => x.id),
     };
     try {
@@ -479,7 +484,7 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
       } else {
         const move = !isSub && d.where !== initial.where ? placeOf(d.where) : {};
         // only when changed: old tasks may be done without a time
-        const doneOn = saved && d.doneOn !== initial.doneOn ? { doneOn: d.doneOn || null } : {};
+        const doneOn = canDate && d.doneOn !== initial.doneOn ? { doneOn: d.doneOn || null } : {};
         if (dirty) await m.updateTask.mutateAsync({ id: task.id, patch: { ...fields, ...move, ...doneOn } });
         toast("已保存");
       }
@@ -489,7 +494,7 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
     }
   };
 
-  const doneOn = saved && (task.taskType === "normal" || task.done) && (
+  const doneOn = canDate && (
     <Field label="完成时间">
       <div>
         <DateInput clearable={task.taskType === "normal"} ariaLabel="完成时间" value={d.doneOn} max={today} onChange={(v) => set("doneOn", v)} />
@@ -588,7 +593,7 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
             </Field>
           )}
           {doneOn}
-          {saved && <RepeatLog task={task} current={d.rule === task.repeatRule} onDone={props.onDone} />}
+          {saved && <RepeatLog task={task} current={d.rule === task.repeatRule} onDone={() => !unsaved.current && props.onDone()} />}
         </>
       )}
       {d.taskType === "checkin" && (

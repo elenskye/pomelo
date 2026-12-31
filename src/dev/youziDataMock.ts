@@ -308,6 +308,13 @@ export const pActCalls = (q0: string): [string, Record<string, unknown>][] => {
     const said = m[1].trim();
     if (/重复/.test(said)) return keep([["pomelo_delete", { kind: "entry", items: pTwins() }]]);
     const kind = P_DOOM_WORDS.find(([re]) => re.test(said))?.[1] ?? "entry";
+    // 「上周做完的任务」: by the day each was done
+    const did = kind === "task" ? said.match(/^(上周|这周|本周)?.*?(?<!没有?)(?:做完|完成)了?的/) : null;
+    if (did) {
+      const monday = addDays(today, 1 - ipc.isoWeekday(today) - (did[1] === "上周" ? 7 : 0));
+      const days = did[1] ? { done_from: monday, done_to: addDays(monday, 6) } : date ? { done_from: date, done_to: date } : { status: "done" };
+      return keep([["pomelo_delete", { kind, where: days }]]);
+    }
     const text = pNoDates(said.replace(/[《》]/g, "")).replace(/^(所有|全部)的?/, "").replace(/^(任务|投递|笔记|日子|网址|文件夹|出行|书|影视|游戏|条目)[：:]?/, "").replace(/的?(那笔|那条|那个|这笔|这条|收支|支出|收入|记录|任务|投递|笔记|网址|文件夹|日子|条目)$/, "").trim();
     return keep([["pomelo_delete", { kind, where: { ...(text ? { text } : /所有|全部/.test(said) ? { all: true } : {}), ...(date ? { from: date, to: date } : {}), ...(kind === "entry" && /支出|收入/.test(said) ? { flow: said.includes("支出") ? "out" : "in" } : {}) } }]]);
   }
@@ -1002,14 +1009,14 @@ const pTry = (op: POp, extra: PField[]): PChoice & { module: string } => {
 const pEntryName = (e: FEntry) => [pSlash(e.day).slice(5), e.note ?? pKindName(e.kindId), pMoney(e.amount, e.currency)].filter(Boolean).join(" ");
 const pInFolder = (id: number): number => bm.rows.filter((b) => b.parentId === id).reduce((n, b) => n + 1 + pInFolder(b.id), 0);
 const pSubtasks = (id: number): number => ipc.tTasks.filter((t) => t.parentId === id).reduce((n, t) => n + 1 + pSubtasks(t.id), 0);
-type PDoomRow = { id: number; title: string; text?: string; day?: string | null; flow?: string };
+type PDoomRow = { id: number; title: string; text?: string; day?: string | null; flow?: string; /** a task's: the day it was done, "" = done, no day known; null = not done */ did?: string | null };
 /** Per kind: the unit, its rows, how one is deleted, what goes along. */
 const P_DOOM: Record<string, { unit: string; rows: () => PDoomRow[]; drop: (id: number) => void; along?: (id: number) => string | null }> = {
   entry: { unit: "笔收支", rows: () => [...ipc.fin.entries].sort((x, y) => y.day.localeCompare(x.day) || y.id - x.id).map((e) => ({ id: e.id, title: pEntryName(e), text: `${e.note ?? ""} ${pKindName(e.kindId) ?? ""}`, day: e.day, flow: e.flow })), drop: (id) => {
     H("fin_entry_delete", { id });
     ipc.fin.entries.forEach((e) => e.refundOf === id && (e.refundOf = null)); // ON DELETE SET NULL
   } },
-  task: { unit: "个任务", rows: () => ipc.tTasks.map((t) => ({ id: t.id, title: t.title, day: t.dueDate })), drop: (id) => void H("todo_task_delete", { id }), along: (id) => (pSubtasks(id) ? `连 ${pSubtasks(id)} 个子任务` : null) },
+  task: { unit: "个任务", rows: () => ipc.tTasks.map((t) => ({ id: t.id, title: t.title, day: t.dueDate, did: t.done ? (t.doneAt ? toYmd(new Date(t.doneAt)) : "") : null })), drop: (id) => void H("todo_task_delete", { id }), along: (id) => (pSubtasks(id) ? `连 ${pSubtasks(id)} 个子任务` : null) },
   job: { unit: "条投递", rows: () => ipc.jb.jobs.map((j) => ({ id: j.id, title: [j.company, j.position].filter(Boolean).join(" · ") })), drop: (id) => void H("job_delete", { id }) },
   book: { unit: "本书", rows: () => pWorks("books").map((w) => ({ id: w.id, title: `《${w.title}》` })), drop: (id) => void H("books_delete", { id }) },
   film: { unit: "部影视", rows: () => pWorks("films").map((w) => ({ id: w.id, title: `《${w.title}》` })), drop: (id) => void H("films_delete", { id }) },
@@ -1037,12 +1044,14 @@ function pDoomPlan(a: Record<string, unknown>): PPlan {
   if (!k) throw `不认识的种类 ${kind}`;
   const rows = k.rows();
   const named = a.items as { id: number; why: string }[] | undefined;
-  const where = (a.where ?? {}) as { text?: string; from?: string; to?: string; flow?: string; all?: boolean };
+  const where = (a.where ?? {}) as { text?: string; from?: string; to?: string; done_from?: string; done_to?: string; status?: string; flow?: string; all?: boolean };
   let found: PDoomRow[];
   if (named) found = named.flatMap((n) => rows.filter((r) => r.id === n.id));
   else {
-    if (!where.text && !where.from && !where.flow && !where.all) throw "没说删哪些";
+    if (!where.text && !where.from && !where.done_from && !where.done_to && !where.status && !where.flow && !where.all) throw "没说删哪些";
     found = rows.filter((r) => (!where.from || (r.day != null && r.day >= where.from && r.day <= (where.to ?? where.from))));
+    if (where.done_from || where.done_to) found = found.filter((r) => r.did && r.did >= (where.done_from ?? "") && r.did <= (where.done_to ?? "9999"));
+    if (where.status && kind === "task") found = found.filter((r) => (r.did != null) === (where.status === "done"));
     if (where.flow) found = found.filter((r) => r.flow === where.flow);
     if (where.text) {
       const t = pNorm(where.text);

@@ -545,5 +545,10 @@ mod tests {
             assert_eq!(todo::logs(&c, task_id(&c, title)).unwrap()[0].day, DAY);
         }
         assert!(calls(&c, TASK, json!({"action":"done","find":"早起","today":"2027-01-01"})).is_err());
+        // a plain one too: the card said which day
+        let all = calls(&c, TASK, json!({"action":"done","find":"交租"})).unwrap();
+        run(&c, TASK, &all[0], "2027-02-17").unwrap();
+        let t = todo::task(&c, task_id(&c, "交租")).unwrap();
+        assert_eq!((t.done, records::done_day(&c, &t).as_deref()), (true, Some(DAY)));
     }
 }

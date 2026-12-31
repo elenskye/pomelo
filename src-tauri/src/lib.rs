@@ -900,6 +900,7 @@ pub fn run() {
             modules::todo::todo_goal_update,
             modules::todo::todo_goal_delete,
             modules::todo::todo_tasks,
+            modules::todo::todo_task,
             modules::todo::todo_task_create,
             modules::todo::todo_task_update,
             modules::todo::todo_task_set_done,

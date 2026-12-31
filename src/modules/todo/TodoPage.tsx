@@ -17,6 +17,7 @@ import { Button, EmptyState, PageHeader, Picked, ProgressBar, pct } from "@/shar
 import {
   GOAL_STATUS,
   useAgenda,
+  useTask,
   useGoals,
   useGroups,
   useTasks,
@@ -530,10 +531,10 @@ export default function TodoPage() {
             ? { kind: "group", id: group.id, label: `分组：${group.name}` }
             : null,
   });
-  // The panel shows live counters (check-ins, amounts): take the latest copy of the task we have.
-  const fresh =
-    editing &&
-    ([...placeTasks, ...(agenda ? [...agenda.overdue, ...agenda.due, ...agenda.doneToday] : [])].find((t) => t.id === editing.id) ?? editing);
+  // The panel shows and edits the task as it is now (its records act at once), wherever it was opened from: no list
+  // here has them all (月历 and 回看 hold other days, a task done leaves 今天).
+  const taskQ = useTask(panelOpen && editing ? editing.id : null);
+  const fresh = editing && (taskQ.data ?? editing);
 
   return (
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden">

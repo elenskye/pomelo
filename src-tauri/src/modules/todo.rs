@@ -4,8 +4,9 @@
 //! Completion (`set_done`): checking a task checks its whole subtree, and a parent whose children are
 //! all done is checked too (recursively); unchecking a task (or adding an undone subtask) unchecks
 //! its ancestors. When: done_at, shown and set as a day (完成时间, never a future one): today is now, another day its
-//! local noon. A parent checked by its children was done when the last of them was; what records complete, on the last
-//! record's day (tasks.rs `set_done_day`, `put_done_on`, `move_log`). Goal status stays manual; progress = done leaf tasks / leaf tasks.
+//! local noon. A parent checked by its children was done when the last of them was, and follows them (`redate`) while
+//! that is its day; what records complete, on the last record's day (tasks.rs `set_done_day`, `put_done_on`,
+//! `move_log`, `delete_log`). Goal status stays manual; progress = done leaf tasks / leaf tasks.
 //! Dates: normal / progress tasks have none or a [start, due] range (start optional); a repeat task's
 //! due date is its current occurrence, derived from the rule (see `TaskFields::validated`).
 //! 今天 (`agenda`): undone tasks outside paused/closed goals that are due today or earlier, or have
@@ -554,6 +555,11 @@ pub fn todo_task_create(state: State<AppState>, patch: TaskPatch) -> Result<Task
 #[tauri::command]
 pub fn todo_task_update(state: State<AppState>, id: i64, patch: TaskPatch) -> Result<Task, String> {
     state.with_undo("修改任务", |c| update_task(c, id, patch))
+}
+/// A task as it is now.
+#[tauri::command]
+pub fn todo_task(state: State<AppState>, id: i64) -> Result<Task, String> {
+    state.with_db(|c| task_view(c, id))
 }
 /// `day`: when it was done (none: now).
 #[tauri::command]

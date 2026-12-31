@@ -93,6 +93,10 @@ pub fn properties(keys: &[&str], mcp: bool) -> Value {
         filters["from"] = s("起日（含），任务按截止日");
         filters["to"] = s("止日（含）");
     }
+    if allowed.contains(&"done_from") {
+        filters["done_from"] = s("任务完成日的起日（含），没做完的不算");
+        filters["done_to"] = s("完成日的止日（含）");
+    }
     if allowed.contains(&"type") {
         filters["type"] = s("分类或类型名，网址 link/folder");
     }
@@ -113,7 +117,7 @@ pub fn properties(keys: &[&str], mcp: bool) -> Value {
         props["in"] = s(if mcp { "分组或目标名、记录所属任务名、文件夹名" } else { "分组或目标、任务、课程、模板、出行、文件夹、自建模块或模块/课程全名，category 写所属模块或收入/支出/平台/渠道" });
     }
     if mcp {
-        props["confirm"] = s("用户同意后的确认码");
+        props["confirm"] = s("Elen 同意后的确认码");
     } else {
         props["replace"] = s(REPLACE);
         if keys.iter().any(|k| k.ends_with("_tag")) {
@@ -163,6 +167,7 @@ fn filters(k: Kind) -> Vec<&'static str> {
     use Kind::*;
     let mut fields = vec!["text", "all"];
     if matches!(k, Goal | Task | Log | Fixed | Entry | Trip | Note | Article | Day | Job) { fields.extend(["from", "to"]); }
+    if k == Task { fields.extend(["done_from", "done_to"]); }
     if matches!(k, Task | Book | Film | Game | Account | Fixed | Entry | Job | Lesson | TemplateItem | TripItem | Day | Bookmark | Step | Field) { fields.push("type"); }
     if matches!(k, Task | Goal | Book | Film | Game | Account | Fixed | Job | Lesson | Step | TripItem | Article | Entry) { fields.push("status"); }
     if matches!(k, Fixed | Entry) { fields.extend(["flow", "min", "max"]); }
@@ -277,11 +282,17 @@ pub fn find(c: &Connection, k: Kind, a: &Value) -> Result<Vec<One>, String> {
         clauses.push(format!("{col}=?"));
         params.push(word(v, "type")?.into());
     }
-    let from = w.get("from").map(|v| word(v,"from").map(str::to_owned)).transpose()?;
-    let to = w.get("to").map(|v| word(v,"to").map(str::to_owned)).transpose()?;
-    check_date(&from, "from")?;
-    check_date(&to, "to")?;
-    if matches!((&from, &to), (Some(l), Some(r)) if l > r) { return Err("from 不能晚于 to".into()); }
+    let between = |first: &str, last: &str| -> Result<[Option<String>; 2], String> {
+        let day = |field: &str| { let d = w.get(field).map(|v| word(v, field).map(str::to_owned)).transpose()?; check_date(&d, field)?; Ok::<_, String>(d) };
+        let (l, r) = (day(first)?, day(last)?);
+        if matches!((&l, &r), (Some(l), Some(r)) if l > r) { return Err(format!("{first} 不能晚于 {last}")); }
+        Ok([l, r])
+    };
+    let [from, to] = between("from", "to")?;
+    // the task's own completion, whatever its type (one time of a repeat still going is a record, not this)
+    for (op, d) in [">=", "<="].into_iter().zip(between("done_from", "done_to")?) {
+        if let Some(d) = d { clauses.push(format!("done=1 AND date(done_at,'localtime'){op}?")); params.push(d); }
+    }
     let status = w.get("status").map(|v| word(v, "status")).transpose()?;
     if k == Job && (status.is_some() || from.is_some() || to.is_some()) {
         let statuses = jobs::statuses(c)?;
@@ -565,6 +576,63 @@ mod tests {
         assert!(propose(&c, TOOL, r#"{"kind":"book","where":{"all":true}}"#, "", "2026-01-01").unwrap_err().contains("200"));
     }
 
+    /// 「删掉上周做完的任务」: by the day each was done, both ends in; for both callers.
+    #[test]
+    fn tasks_are_found_by_the_day_they_were_done() {
+        let c = memory_db();
+        let g = todo::create_group(&c, "生活").unwrap().id;
+        let today = "2026-10-20";
+        let add = |title: &str, more: Value| {
+            let mut p = json!({"groupId": g, "title": title});
+            p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            todo::create_task_on(&c, serde_json::from_value(p).unwrap(), "2026-10-01").unwrap().id
+        };
+        let on = |id: i64, day: &str| todo::set_done_day(&c, id, true, Some(day), today).unwrap();
+        for (title, day) in [("早", "2026-10-11"), ("头", "2026-10-12"), ("尾", "2026-10-18"), ("晚", "2026-10-19")] {
+            on(add(title, json!({"dueDate": "2026-10-15"})), day);
+        }
+        // the last minute of the last day, here
+        c.execute("UPDATE todo_tasks SET done_at = strftime('%Y-%m-%dT%H:%M:%fZ', '2026-10-18 23:59:30', 'utc') WHERE title = '尾'", []).unwrap();
+        add("没做完", json!({"dueDate": "2026-10-15"}));
+        // a series: over on its last time's day; one still going has only records
+        let over = add("做满了", json!({"taskType": "repeat", "repeatRule": "daily", "repeatTotal": 2}));
+        for day in ["2026-10-02", "2026-10-13"] { on(over, day); }
+        on(add("还在做", json!({"taskType": "repeat", "repeatRule": "daily"})), "2026-10-14");
+        let book = add("读完了", json!({"taskType": "progress", "target": 3}));
+        todo::log_on(&c, book, "2026-10-14", 3, today).unwrap();
+        let run = add("打完卡", json!({"taskType": "checkin", "repeatRule": "daily", "startDate": "2026-10-15", "dueDate": "2026-10-16"}));
+        for day in ["2026-10-15", "2026-10-16"] { todo::log_on(&c, run, day, 1, "2026-10-16").unwrap(); }
+        c.execute("INSERT INTO todo_tasks(group_id,title,done,sort_order) VALUES (1,'不知道哪天',1,99)", []).unwrap(); // old: done at no known time
+
+        let titles = |w: Value| -> Vec<String> {
+            find(&c, Kind::Task, &json!({"kind":"task","where":w})).map(|v| v.into_iter().map(|x| todo::task(&c, x.id).unwrap().title).collect()).unwrap_or_default()
+        };
+        assert_eq!(titles(json!({"done_from":"2026-10-12","done_to":"2026-10-18"})), ["头", "尾", "做满了", "读完了", "打完卡"]);
+        assert_eq!(titles(json!({"done_from":"2026-10-19"})), ["晚"]);
+        assert_eq!(titles(json!({"done_to":"2026-10-11"})), ["早"]);
+        assert_eq!(titles(json!({"done_from":"2026-10-12","done_to":"2026-10-18","type":"normal","text":"尾"})), ["尾"]);
+        // from / to stay the day it is due
+        assert_eq!(titles(json!({"from":"2026-10-15","to":"2026-10-15","done_to":"2026-10-12"})), ["早", "头"]);
+        assert!(titles(json!({"done_from":"2026-10-01","status":"todo"})).is_empty());
+        for (k, w, says) in [
+            (Kind::Task, json!({"done_from":"2026-10-18","done_to":"2026-10-12"}), "done_from 不能晚于 done_to"),
+            (Kind::Task, json!({"done_from":"上周"}), "done_from"),
+            (Kind::Task, json!({"done_to":""}), "done_to"),
+            (Kind::Task, json!({"done_from":"2026-10-12","all":true}), "all"),
+            (Kind::Goal, json!({"done_from":"2026-10-12"}), "用不了 done_from"),
+            (Kind::Log, json!({"done_to":"2026-10-12"}), "用不了 done_to"),
+        ] {
+            let e = find(&c, k, &json!({"where":w})).unwrap_err();
+            assert!(e.contains(says), "{e}");
+        }
+        let p = propose(&c, TOOL, r#"{"kind":"task","where":{"done_from":"2026-10-12","done_to":"2026-10-18"}}"#, "", today).unwrap();
+        let Op::Delete(d) = &p.choices[0].op else { panic!() };
+        assert!(d.items.len() == 5 && !d.judged);
+        for (keys, mcp, has) in [(vec!["task", "goal"], true, true), (vec!["task"], false, true), (vec!["goal", "log"], true, false)] {
+            assert_eq!(properties(&keys, mcp)["where"]["properties"].get("done_from").is_some(), has);
+        }
+    }
+
     #[test]
     fn delete_card_rechecks_before_skip_and_undo_restores_refunds() {
         let dir = temp_dir("delete-card");
@@ -652,5 +720,15 @@ mod tests {
         assert!(todo::task(&c,1).is_err());
         assert_eq!(server.call(TOOL,&a.to_string())["isError"],true);
         assert_eq!(server.call(TOOL,r#"{"items":[{"kind":"day","id":1}]}"#)["isError"],true);
+        // by the day it was done: listed first here too
+        let id = todo::create_task(&c, serde_json::from_value(json!({"groupId":1,"title":"寄快递","doneOn":todo::today(&c).unwrap()})).unwrap()).unwrap().id;
+        let day = todo::today(&c).unwrap();
+        let mut a = json!({"kind":"task","where":{"done_from":day,"done_to":day}});
+        let reply = server.call(TOOL,&a.to_string());
+        let text = reply["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("还没有删除") && text.contains("寄快递") && todo::task(&c,id).is_ok(), "{text}");
+        a["confirm"] = json!(text.split("confirm \"").nth(1).unwrap().split('"').next().unwrap());
+        assert_eq!(server.call(TOOL,&a.to_string())["isError"],false);
+        assert!(todo::task(&c,id).is_err());
     }
 }

@@ -652,7 +652,7 @@
   },
   {
     "function": {
-      "description": "提议新加或改一条待办：分组 → 目标 → 任务 → 子任务\n- add 新加，edit 只写要改的字段\n- 任务\n  - done 完成、打卡或做完这一次，undone 取消\n  - log 记进度，skip 跳过这一次\n  - 不是今天做的写 day，已完成的再 done 改完成日\n- object=log 用 edit 改某次的 day",
+      "description": "提议新加或改一条待办：分组 → 目标 → 任务 → 子任务\n- add 新加，edit 只写要改的字段\n- 任务\n  - done 完成、打卡或做完这一次，undone 取消\n  - log 记进度，skip 跳过这一次\n  - 不是今天做的写 day，改完成日用 edit 的 done_date\n- object=log 用 edit 改某次的 day",
       "name": "pomelo_write_task",
       "parameters": {
         "properties": {
@@ -1504,6 +1504,14 @@
               "all": {
                 "description": "无其他条件时填 true",
                 "type": "boolean"
+              },
+              "done_from": {
+                "description": "任务完成日的起日（含），没做完的不算",
+                "type": "string"
+              },
+              "done_to": {
+                "description": "完成日的止日（含）",
+                "type": "string"
               },
               "flow": {
                 "enum": [
