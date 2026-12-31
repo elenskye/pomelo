@@ -611,6 +611,53 @@ fn done_days_go_down_and_up_the_tree() {
     assert!(!task(&c, k3.id).unwrap().done);
 }
 
+/// A parent follows when it was done on the day of the last of its children (as they were before the change), whichever
+/// of them moves; one done on a day of its own stays, and so does everything above it.
+#[test]
+fn a_parent_done_with_its_children_follows_the_last_of_them() {
+    let c = memory_db();
+    let a = create_group(&c, "A").unwrap().id;
+    let today = "2026-10-20";
+    let mk = |title: &str, parent: Option<i64>| create_task(&c, tp(match parent { Some(p) => json!({"parentId": p, "title": title}), None => json!({"groupId": a, "title": title}) })).unwrap().id;
+    let on = |id: i64, day: &str| set_done_day(&c, id, true, Some(day), today).unwrap();
+    let day = |id: i64| done_day(&c, id).unwrap_or_default();
+    let top = mk("top", None);
+    let (mid, side) = (mk("mid", Some(top)), mk("side", Some(top)));
+    let (k1, k2) = (mk("k1", Some(mid)), mk("k2", Some(mid)));
+    on(side, "2026-10-12");
+    on(k1, "2026-10-10");
+    on(k2, "2026-10-05");
+    assert_eq!((day(mid).as_str(), day(top).as_str()), ("2026-10-10", "2026-10-12"));
+    // the earlier one becomes the last: later than mid, not than side
+    on(k2, "2026-10-11");
+    assert_eq!((day(mid).as_str(), day(top).as_str()), ("2026-10-11", "2026-10-12"));
+    // past side too: both
+    on(k1, "2026-10-15");
+    assert_eq!((day(mid).as_str(), day(top).as_str()), ("2026-10-15", "2026-10-15"));
+    // and back: each to the last of its own children
+    on(k1, "2026-10-01");
+    assert_eq!((day(mid).as_str(), day(top).as_str()), ("2026-10-11", "2026-10-12"));
+    // an old one done at no known time gets its day
+    c.execute("UPDATE todo_tasks SET done_at = NULL WHERE id = ?1", [k1]).unwrap();
+    on(k1, "2026-10-13");
+    assert_eq!((day(mid).as_str(), day(top).as_str()), ("2026-10-13", "2026-10-13"));
+    // mid on a day of its own: a child going past it doesn't move it
+    on(mid, "2026-10-14");
+    on(k2, "2026-10-16");
+    assert_eq!((day(mid).as_str(), day(top).as_str()), ("2026-10-14", "2026-10-14"));
+}
+
+/// 「今天」 is the caller's: a card proposed before midnight and confirmed after it.
+#[test]
+fn done_without_a_day_is_done_on_the_callers_today() {
+    let c = memory_db();
+    let a = create_group(&c, "A").unwrap().id;
+    let yesterday = common::add_days(&today(&c).unwrap(), -1);
+    let t = create_task(&c, tp(json!({"groupId": a, "title": "t"}))).unwrap().id;
+    set_done_on(&c, t, true, &yesterday).unwrap();
+    assert_eq!(done_day(&c, t), Some(yesterday));
+}
+
 #[test]
 fn a_repeat_done_on_an_earlier_day() {
     let c = memory_db();
@@ -677,6 +724,50 @@ fn a_repeat_done_on_an_earlier_day() {
     assert_eq!((done_day(&c, paper).as_deref(), logs(&c, paper).unwrap().len()), (Some("2026-10-16"), 2));
     set_done_day(&c, paper, true, Some("2026-10-15"), today).unwrap(); // over: no third time
     assert_eq!((done_day(&c, paper).as_deref(), logs(&c, paper).unwrap().len()), (Some("2026-10-15"), 2));
+}
+
+/// 完成后再过多久: taking the last record away counts from the one left; none left, the date it began with.
+#[test]
+fn deleting_the_last_record_of_an_after_rule_takes_the_next_date_back() {
+    let c = memory_db();
+    let a = create_group(&c, "A").unwrap().id;
+    let today = "2026-10-20";
+    let due = |id: i64| task(&c, id).unwrap().due_date.unwrap();
+    let mk = |more: serde_json::Value| {
+        let mut p = json!({"groupId": a, "title": "理发", "taskType": "repeat", "repeatRule": "after:30d"});
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        create_task_on(&c, tp(p), "2026-10-01").unwrap().id
+    };
+    let id = |t: i64, day: &str| logs(&c, t).unwrap().into_iter().find(|l| l.day == day).unwrap().id;
+    let hair = mk(json!({}));
+    for d in ["2026-10-01", "2026-10-15"] {
+        set_done_day(&c, hair, true, Some(d), today).unwrap();
+    }
+    assert_eq!(due(hair), "2026-11-14");
+    delete_log_on(&c, id(hair, "2026-10-15"), today).unwrap();
+    assert_eq!(due(hair), "2026-10-31");
+    // so the one left still moves it
+    move_log(&c, id(hair, "2026-10-01"), "2026-10-03", today).unwrap();
+    assert_eq!(due(hair), "2026-11-02");
+    // an older one taken away changes nothing
+    set_done_day(&c, hair, true, Some("2026-09-01"), today).unwrap();
+    delete_log_on(&c, id(hair, "2026-09-01"), today).unwrap();
+    assert_eq!(due(hair), "2026-11-02");
+    // none left: due now, or from its start
+    delete_log_on(&c, id(hair, "2026-10-03"), today).unwrap();
+    assert_eq!(due(hair), today);
+    for start in ["2026-10-10", "2026-10-25"] {
+        let t = mk(json!({"planDate": start}));
+        assert_eq!(due(t), start);
+        set_done_day(&c, t, true, Some("2026-10-18"), today).unwrap();
+        delete_log_on(&c, id(t, "2026-10-18"), today).unwrap();
+        assert_eq!(due(t), start);
+    }
+    // a skipped one: the date doesn't come from the records
+    set_done_day(&c, hair, true, Some("2026-10-05"), today).unwrap();
+    skip_on(&c, hair, today).unwrap();
+    delete_log_on(&c, id(hair, "2026-10-05"), today).unwrap();
+    assert_eq!(due(hair), "2026-11-19");
 }
 
 #[test]

@@ -582,6 +582,40 @@ fn odd_tasks_are_said_not_guessed() {
     assert!((0..35).all(|n| text.contains(&format!("「第{n}件」"))), "{text}");
 }
 
+/// Ended already: 「done」 again without a day changes nothing, with one it moves the day; a 打卡's day is a check there, so
+/// its 完成日 goes through done_date, and it says so.
+#[test]
+fn what_is_done_keeps_its_day() {
+    let dir = temp_dir("muse-done-again");
+    let mut r = rig(&dir);
+    let today = r.app.with_db(|c| todo::today(c)).unwrap();
+    let ago = |n: i64| crate::modules::common::add_days(&today, -n);
+    let add = |r: &mut Rig, more: Value| {
+        let mut v = json!({ "action": "add", "group": "学习" });
+        v.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        id_in(&ok(&mut r.muse, TODO, v), "task")
+    };
+    let filter = add(&mut r, json!({ "name": "换滤芯", "type": "repeat", "repeat": "every:3d", "repeat_total": 1 }));
+    ok(&mut r.muse, TODO, json!({ "action": "done", "id": filter, "day": ago(9) }));
+    let read = add(&mut r, json!({ "name": "看书", "type": "progress", "target": 1 }));
+    ok(&mut r.muse, TODO, json!({ "action": "log", "id": read, "day": ago(9) }));
+    let run = add(&mut r, json!({ "name": "晨跑", "type": "checkin", "repeat": "daily", "start_date": ago(9), "due_date": ago(8) }));
+    ok(&mut r.muse, TODO, json!({ "action": "done", "id": run, "day": ago(9) }));
+    r.app.with_db(|c| todo::close_ended(c, &today).map(|_| ())).unwrap(); // over, a day missed
+    let before = dump(&r.app);
+    for id in [filter, read, run] {
+        assert!(ok(&mut r.muse, TODO, json!({ "action": "done", "id": id })).starts_with("没有变化"));
+    }
+    assert_eq!(dump(&r.app), before);
+    // the day it was checked, one after its last
+    for day in [ago(9), ago(5)] {
+        refused(&mut r, TODO, json!({ "action": "done", "id": run, "day": day }), "用 edit 写 done_date");
+    }
+    assert!(step(&mut r, TODO, json!({ "action": "edit", "id": run, "done_date": ago(5) }), "Muse：改任务「晨跑」").contains(&format!("已完成（{}）", ago(5))));
+    // a day missed is still filled in
+    assert!(step(&mut r, TODO, json!({ "action": "done", "id": run, "day": ago(8) }), &format!("Muse：打卡「晨跑」（{}）", ago(8))).contains("打了 2 天"));
+}
+
 /// 断开 while its request runs: that one writes nothing, nor does its code.
 #[test]
 fn a_revoked_sign_in_writes_nothing_more() {

@@ -108,6 +108,7 @@ const api = {
   updateGoal: (v: { id: number; patch: GoalPatch }) => invoke<Goal>("todo_goal_update", v),
   deleteGoal: (id: number) => invoke<void>("todo_goal_delete", { id }),
   tasks: (p: Place) => invoke<Task[]>("todo_tasks", { groupId: p.groupId ?? null, goalId: p.goalId ?? null }),
+  task: (id: number) => invoke<Task>("todo_task", { id }),
   createTask: (patch: TaskPatch) => invoke<Task>("todo_task_create", { patch }),
   updateTask: (v: { id: number; patch: TaskPatch }) => invoke<Task>("todo_task_update", v),
   /** `day`: done on (default today). */
@@ -131,6 +132,8 @@ export const useGroups = () => useQuery({ queryKey: [...TODO_KEY, "groups"], que
 export const useGoals = () => useQuery({ queryKey: [...TODO_KEY, "goals"], queryFn: api.goals });
 export const useTasks = (p: Place | null) =>
   useQuery({ queryKey: [...TODO_KEY, "tasks", p], queryFn: () => api.tasks(p!), enabled: p !== null });
+/** One task as it is now. Nothing kept after it closes: an old copy would be shown first. */
+export const useTask = (id: number | null) => useQuery({ queryKey: [...TODO_KEY, "task", id], queryFn: () => api.task(id!), enabled: id !== null, gcTime: 0 });
 /** Today's agenda now (after a tick: is everything done? → 全做完 cheers). */
 export const fetchAgenda = (today: string) => api.agenda(today);
 export const useAgenda = (today: string) => useQuery({ queryKey: [...TODO_KEY, "agenda", today], queryFn: () => api.agenda(today) });

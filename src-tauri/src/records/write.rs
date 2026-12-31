@@ -37,7 +37,7 @@ pub fn definition(tool: &str, kinds: &[Kind], find: bool) -> Option<Definition> 
     let bare = json!({ "type": "string" });
     let (what, mut props, required): (&str, Value, &'static [&'static str]) = match tool {
         TASK => (
-            "待办：分组 → 目标 → 任务 → 子任务\n- add 新加，edit 只写要改的字段\n- 任务\n  - done 完成、打卡或做完这一次，undone 取消\n  - log 记进度，skip 跳过这一次\n  - 不是今天做的写 day，已完成的再 done 改完成日\n- object=log 用 edit 改某次的 day",
+            "待办：分组 → 目标 → 任务 → 子任务\n- add 新加，edit 只写要改的字段\n- 任务\n  - done 完成、打卡或做完这一次，undone 取消\n  - log 记进度，skip 跳过这一次\n  - 不是今天做的写 day，改完成日用 edit 的 done_date\n- object=log 用 edit 改某次的 day",
             json!({
                 "object": one(&["task", "goal", "group", "log"], "默认 task"),
                 "action": { "type": "string", "enum": ["add", "edit", "done", "undone", "log", "skip"] },
@@ -516,7 +516,9 @@ fn act_on_task(c: &Connection, a: &Args, action: &str, today: &str) -> Result<Ch
         }
         ("log", _) => Err("log 只给进度任务；打卡、重复任务用 done".into()),
         ("skip", _) => changed(c, Kind::Task, id, format!("跳过一次{name}"), || todo::skip_on(c, id, today)),
-        ("done", T::Normal | T::Repeat | T::Progress) if t.done && day.is_some() => changed(c, Kind::Task, id, format!("改完成日{name} → {on}"), || todo::set_done_day(c, id, true, Some(&on), today)),
+        // over already: no day, nothing to do (it keeps its own); a day is when it was done
+        ("done", _) if t.done && day.is_none() => changed(c, Kind::Task, id, format!("完成{name}"), || Ok(())),
+        ("done", T::Normal | T::Repeat | T::Progress) if t.done => changed(c, Kind::Task, id, format!("改完成日{name} → {on}"), || todo::set_done_day(c, id, true, Some(&on), today)),
         ("done", T::Progress) => Err("进度任务用 log 记数量，记满了自动完成；不是今天的写 day".into()),
         // checking a day twice would uncheck it (the module's toggle): only when it isn't as asked yet
         (_, T::Checkin) => {
@@ -524,7 +526,11 @@ fn act_on_task(c: &Connection, a: &Args, action: &str, today: &str) -> Result<Ch
             let checked = !that_day.is_empty();
             // what was logged while it was a 进度任务 would all go at once
             if action == "undone" && that_day.len() > 1 {
-                return Err(format!("{on} 有 {} 条记录（{}），取消打卡会一起删掉：问用户要删哪条，用 pomelo_delete 删", that_day.len(), that_day.iter().map(|l| format!("{}+{}", Kind::Log.tag(l.id), l.amount)).collect::<Vec<_>>().join("、")).into());
+                return Err(format!("{on} 有 {} 条记录（{}），取消打卡会一起删掉：问 Elen 要删哪条，用 pomelo_delete 删", that_day.len(), that_day.iter().map(|l| format!("{}+{}", Kind::Log.tag(l.id), l.amount)).collect::<Vec<_>>().join("、")).into());
+            }
+            // over, and nothing to fill in on that day: it is meant as the 完成日
+            if action == "done" && t.done && (checked || todo::check_scheduled(&t, &on).is_err()) {
+                return Err("打卡任务已经结束，done 只补没打的那天：改完成日用 edit 写 done_date".into());
             }
             let what = format!("{}{name}{when}", if action == "done" { "打卡" } else { "取消打卡" });
             changed(c, Kind::Task, id, what, || if checked == (action == "done") { Ok(()) } else if on == today && action == "undone" { todo::set_done_on(c, id, false, today) } else { todo::log_on(c, id, &on, 1, today) })

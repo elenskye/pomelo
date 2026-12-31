@@ -105,12 +105,16 @@ export const markDone = (t: TTask, at = now()) => {
     c = p;
   }
 };
-/** Moves a done task's day; parents done along with it follow. */
+/** Moves a done task's day; a parent done on the day of the last of its children follows. */
 const redate = (t: TTask, day: string) => {
-  const was = dayOf(t.doneAt);
-  if (was === day) return;
-  t.doneAt = stamp(day, t.doneAt);
-  for (let p = tTasks.find((x) => x.id === t.parentId); p?.done && was && dayOf(p.doneAt) === was; p = tTasks.find((x) => x.id === p!.parentId)) p.doneAt = lastDone(p.id);
+  let at = stamp(day, t.doneAt);
+  for (let x: TTask | undefined = t; x && x.doneAt !== at; ) {
+    const p: TTask | undefined = tTasks.find((y) => y.id === x!.parentId);
+    const follows = p?.done && p.doneAt && dayOf(p.doneAt) === dayOf(lastDone(p.id));
+    x.doneAt = at;
+    x = follows ? p : undefined;
+    if (x) at = lastDone(x.id);
+  }
 };
 const putDoneOn = (t: TTask, day: string | null) => {
   if (day) checkDone(day);
@@ -148,6 +152,13 @@ const settle = (t: TTask) => {
 const followLogs = (t: TTask, was: string) => {
   const last = lastLog(t.id);
   if (t.done && last && t.taskType !== "normal" && dayOf(t.doneAt) === was) redate(t, last);
+};
+/** An open 完成后再过多久 whose next date came from the last record (`before`) counts from the last one now; none: from its start. */
+const recount = (t: TTask, before: string) => {
+  const rule = t.repeatRule;
+  if (t.taskType !== "repeat" || t.done || !rule || counted(rule) || t.dueDate !== ruleNext(rule, before, before)) return;
+  const after = lastLog(t.id);
+  t.dueDate = after ? ruleNext(rule, after, after) : (t.planDate ?? mockToday());
 };
 const advance = (t: TTask, completed: string) => {
   const anchor = t.dueDate!;
@@ -341,6 +352,11 @@ export const todoHandlers: Record<string, (a: Args) => unknown> = {
       .filter((t) => (a.goalId ? t.goalId === a.goalId : t.groupId === a.groupId && t.goalId === null))
       .sort((x, y) => x.sortOrder - y.sortOrder || x.id - y.id)
       .map(tTaskOut),
+  todo_task: (a) => {
+    const t = tTasks.find((x) => x.id === a.id);
+    if (!t) throw "找不到这个任务，可能已经被删除了";
+    return tTaskOut(t);
+  },
   todo_task_create: undoable("添加任务", (a) => {
     const { attachments, ...p } = a.patch as TTask & { doneCount?: number; doneOn?: string | null; attachments?: number[] };
     const t = addTTask(p);
@@ -414,8 +430,10 @@ export const todoHandlers: Record<string, (a: Args) => unknown> = {
   }),
   todo_log_delete: undoable("删除记录", (a) => {
     const l = tLogs.find((x) => x.id === a.id)!;
+    const before = lastLog(l.taskId)!;
     tLogs = tLogs.filter((x) => x.id !== a.id);
     const t = tTasks.find((x) => x.id === l.taskId)!;
+    recount(t, before);
     settle(t);
     followLogs(t, l.day);
     return null;
@@ -432,8 +450,7 @@ export const todoHandlers: Record<string, (a: Args) => unknown> = {
     }
     const before = lastLog(t.id)!;
     l.day = day;
-    const after = lastLog(t.id)!;
-    if (t.taskType === "repeat" && !t.done && !counted(t.repeatRule) && t.dueDate === ruleNext(t.repeatRule!, before, before)) t.dueDate = ruleNext(t.repeatRule!, after, after);
+    recount(t, before);
     followLogs(t, was);
     settle(t);
     return null;
