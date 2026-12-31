@@ -1505,6 +1505,14 @@
                 "description": "无其他条件时填 true",
                 "type": "boolean"
               },
+              "done_from": {
+                "description": "任务完成日的起日（含），没做完的不算",
+                "type": "string"
+              },
+              "done_to": {
+                "description": "完成日的止日（含）",
+                "type": "string"
+              },
               "flow": {
                 "enum": [
                   "out",
