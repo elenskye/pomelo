@@ -219,7 +219,7 @@ function DayGrid(props: { value: string; onPick: (v: string) => void; onClear?: 
               aria-selected={selected}
               aria-label={`${Number(d.slice(5, 7))} 月 ${Number(d.slice(8))} 日`}
               onClick={() => props.onPick(d)}
-              onMouseEnter={() => enabled && setActive(d)}
+              onMouseEnter={() => enabled && inMonth && setActive(d)} // (another month's: the days would turn under the pointer)
               className={`aspect-square rounded-full tabular-nums transition-colors duration-100 disabled:opacity-30 ${
                 selected ? "bg-primary text-primary-foreground" : d === active ? "bg-muted" : "hover:bg-muted"
               } ${!inMonth && !selected ? "text-muted-foreground/60" : ""} ${d === today && !selected ? "ring-1 ring-ring" : ""}`}
