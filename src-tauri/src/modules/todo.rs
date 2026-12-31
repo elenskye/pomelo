@@ -3,7 +3,9 @@
 //! and only root tasks can be moved. Siblings are ordered by sort_order (new ones append).
 //! Completion (`set_done`): checking a task checks its whole subtree, and a parent whose children are
 //! all done is checked too (recursively); unchecking a task (or adding an undone subtask) unchecks
-//! its ancestors. Goal status stays manual; progress = done leaf tasks / leaf tasks.
+//! its ancestors. When: done_at, shown and set as a day (完成时间, never a future one): today is now, another day its
+//! local noon. A parent checked by its children was done when the last of them was; what records complete, on the last
+//! record's day (tasks.rs `set_done_day`, `put_done_on`, `move_log`). Goal status stays manual; progress = done leaf tasks / leaf tasks.
 //! Dates: normal / progress tasks have none or a [start, due] range (start optional); a repeat task's
 //! due date is its current occurrence, derived from the rule (see `TaskFields::validated`).
 //! 今天 (`agenda`): undone tasks outside paused/closed goals that are due today or earlier, or have
@@ -553,9 +555,10 @@ pub fn todo_task_create(state: State<AppState>, patch: TaskPatch) -> Result<Task
 pub fn todo_task_update(state: State<AppState>, id: i64, patch: TaskPatch) -> Result<Task, String> {
     state.with_undo("修改任务", |c| update_task(c, id, patch))
 }
+/// `day`: when it was done (none: now).
 #[tauri::command]
-pub fn todo_task_set_done(state: State<AppState>, id: i64, done: bool) -> Result<(), String> {
-    state.with_undo(if done { "完成任务" } else { "取消完成" }, |c| set_done(c, id, done))
+pub fn todo_task_set_done(state: State<AppState>, id: i64, done: bool, day: Option<String>) -> Result<(), String> {
+    state.with_undo(if done { "完成任务" } else { "取消完成" }, |c| set_done_day(c, id, done, day.as_deref(), &today(c)?))
 }
 #[tauri::command]
 pub fn todo_task_skip(state: State<AppState>, id: i64) -> Result<(), String> {
@@ -576,6 +579,10 @@ pub fn todo_log(state: State<AppState>, task_id: i64, day: Option<String>, amoun
 #[tauri::command]
 pub fn todo_log_delete(state: State<AppState>, id: i64) -> Result<(), String> {
     state.with_undo("删除记录", |c| delete_log(c, id))
+}
+#[tauri::command]
+pub fn todo_log_move(state: State<AppState>, id: i64, day: String) -> Result<(), String> {
+    state.with_undo("修改记录", |c| move_log(c, id, &day, &today(c)?))
 }
 #[tauri::command]
 pub fn todo_month(state: State<AppState>, from: String, to: String) -> Result<Vec<CalItem>, String> {

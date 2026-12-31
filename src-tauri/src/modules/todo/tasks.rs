@@ -45,7 +45,7 @@ pub struct Task {
 }
 
 /// Create: place by `parentId` > `goalId` > `groupId`. Update: `groupId` / `goalId` move a root task
-/// (with its subtree); `parentId` is create-only. Completion goes through `set_done` / logs.
+/// (with its subtree); `parentId` is create-only. Completion goes through `set_done` / logs, or `doneOn`.
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TaskPatch {
@@ -92,6 +92,10 @@ pub struct TaskPatch {
     /// Create only: the note it is made from.
     #[serde(default)]
     pub from_note: Option<i64>,
+    /// 完成时间 (a day, see `put_done_on`): checks a normal task as done that day or moves its day, null unchecks it;
+    /// moves the day an ended repeat / progress / check-in ended.
+    #[serde(default, deserialize_with = "some")]
+    pub done_on: Option<Option<String>>,
 }
 
 pub(super) const TASK_COLS: &str = "t.id, t.group_id, t.goal_id, t.parent_id, t.title, t.note, t.link, t.plan_date, t.start_date,
@@ -461,6 +465,10 @@ pub fn create_task(conn: &Connection, patch: TaskPatch) -> Result<Task, String> 
 pub fn create_task_on(conn: &Connection, patch: TaskPatch, today: &str) -> Result<Task, String> {
     let place = resolve_place(conn, patch.group_id, patch.goal_id.flatten(), patch.parent_id)?;
     let mut f = TaskFields::default().apply(&patch).validated(false)?;
+    let done_on = common::clean(patch.done_on.clone().flatten());
+    if done_on.is_some() && f.task_type != TaskType::Normal {
+        return Err("只有普通任务能直接加成已完成的".into());
+    }
     if f.task_type == TaskType::Repeat {
         f.set_done_count(patch.done_count, 0)?;
         f.due_date = Some(f.first_due(today)?);
@@ -483,7 +491,10 @@ pub fn create_task_on(conn: &Connection, patch: TaskPatch, today: &str) -> Resul
     .map_err(err)?;
     let id = tx.last_insert_rowid();
     attachments::set(&tx, Owner::Task, id, &files)?;
-    reopen_ancestors(&tx, id)?;
+    match done_on {
+        Some(_) => put_done_on(&tx, id, done_on, today)?, // a done parent stays done
+        None => reopen_ancestors(&tx, id)?,
+    }
     settle(&tx, id, today)?;
     tx.commit().map_err(err)?;
     task_view(conn, id)
@@ -548,20 +559,57 @@ pub fn update_task_on(conn: &Connection, id: i64, patch: TaskPatch, today: &str)
         attachments::set(&tx, Owner::Task, id, files)?;
     }
     settle(&tx, id, today)?; // e.g. a lowered target may complete it
+    if let Some(day) = patch.done_on {
+        put_done_on(&tx, id, day, today)?;
+    }
     tx.commit().map_err(err)?;
     task_view(conn, id)
 }
 
-/// Checks the task and its subtree, then any parent whose children are now all done.
-pub(super) fn mark_done(conn: &Connection, id: i64) -> Result<(), String> {
+/// `day` as a done_at (no day: now). Today is now, the day `had` already is on keeps `had`, another day is its local noon.
+/// Today is the Mac's (not a caller's `today`): a timestamp has to land on the day it is for.
+fn stamp(conn: &Connection, had: Option<&str>, day: Option<&str>) -> Result<String, String> {
+    conn.query_row(
+        &format!(
+            "SELECT CASE WHEN date(?1, 'localtime') = ?2 THEN ?1 WHEN ?2 IS NULL OR ?2 = date('now', 'localtime') THEN {NOW}
+               ELSE strftime('%Y-%m-%dT%H:%M:%fZ', ?2 || ' 12:00:00', 'utc') END"
+        ),
+        [had, day],
+        |r| r.get(0),
+    )
+    .map_err(err)
+}
+
+/// The local day of a done_at.
+fn day_of(conn: &Connection, at: &Option<String>) -> Result<Option<String>, String> {
+    conn.query_row("SELECT date(?1, 'localtime')", [at], |r| r.get(0)).map_err(err)
+}
+
+/// The day something was done: a real date, not a future one.
+fn check_done_day(day: &str, today: &str) -> Result<(), String> {
+    common::check_date(&Some(day.to_string()), "完成时间")?;
+    if day > today {
+        return Err("不能是未来的日子".into());
+    }
+    Ok(())
+}
+
+/// The day of the last record.
+fn last_log(conn: &Connection, id: i64) -> Result<Option<String>, String> {
+    conn.query_row("SELECT max(day) FROM todo_logs WHERE task_id = ?1", [id], |r| r.get(0)).map_err(err)
+}
+
+/// Checks the task and its subtree as done `at` (what is already done keeps its own time), then any parent whose
+/// children are now all done, as done when the last of them was.
+pub(super) fn mark_done(conn: &Connection, id: i64, at: &str) -> Result<(), String> {
     conn.execute(
         &format!(
             "WITH RECURSIVE sub(id) AS (
                SELECT ?1 UNION ALL SELECT t.id FROM todo_tasks t JOIN sub ON t.parent_id = sub.id)
-             UPDATE todo_tasks SET done = 1, done_at = {NOW}, updated_at = {NOW}
+             UPDATE todo_tasks SET done = 1, done_at = ?2, updated_at = {NOW}
              WHERE id IN (SELECT id FROM sub) AND done = 0"
         ),
-        [id],
+        params![id, at],
     )
     .map_err(err)?;
     let mut child = id;
@@ -569,11 +617,59 @@ pub(super) fn mark_done(conn: &Connection, id: i64) -> Result<(), String> {
         if count_of(conn, "SELECT count(*) FROM todo_tasks WHERE parent_id = ?1 AND done = 0", &[&parent])? > 0 {
             break;
         }
-        conn.execute(&format!("UPDATE todo_tasks SET done = 1, done_at = {NOW}, updated_at = {NOW} WHERE id = ?1 AND done = 0"), [parent])
-            .map_err(err)?;
+        conn.execute(
+            &format!(
+                "UPDATE todo_tasks SET done = 1, updated_at = {NOW}, done_at = coalesce((SELECT max(c.done_at) FROM todo_tasks c WHERE c.parent_id = ?1), ?2)
+                 WHERE id = ?1 AND done = 0"
+            ),
+            params![parent, at],
+        )
+        .map_err(err)?;
         child = parent;
     }
     Ok(())
+}
+
+/// Moves a done task's completion to `day`. A parent done on the day the task was (= checked along with it) moves to
+/// when the last of its children was done, level by level; one done on another day stays.
+fn redate(conn: &Connection, id: i64, day: &str) -> Result<(), String> {
+    let had = task(conn, id)?.done_at;
+    let (at, was) = (stamp(conn, had.as_deref(), Some(day))?, day_of(conn, &had)?);
+    let put = |id: i64, at: &str| conn.execute(&format!("UPDATE todo_tasks SET done_at = ?2, updated_at = {NOW} WHERE id = ?1"), params![id, at]).map_err(err);
+    if had.as_ref() == Some(&at) {
+        return Ok(());
+    }
+    put(id, &at)?;
+    let mut child = id;
+    while let Some(parent) = task(conn, child)?.parent_id {
+        let p = task(conn, parent)?;
+        if !p.done || was.is_none() || day_of(conn, &p.done_at)? != was {
+            break;
+        }
+        let last: String = conn.query_row("SELECT max(done_at) FROM todo_tasks WHERE parent_id = ?1", [parent], |r| r.get(0)).map_err(err)?;
+        put(parent, &last)?;
+        child = parent;
+    }
+    Ok(())
+}
+
+/// The 完成时间 field: see `TaskPatch::done_on`.
+fn put_done_on(conn: &Connection, id: i64, day: Option<String>, today: &str) -> Result<(), String> {
+    let t = task(conn, id)?;
+    let day = common::clean(day);
+    if let Some(d) = &day {
+        check_done_day(d, today)?;
+    }
+    match (t.task_type, t.done, day) {
+        (TaskType::Normal, false, Some(d)) => mark_done(conn, id, &stamp(conn, None, Some(&d))?),
+        (_, true, Some(d)) => redate(conn, id, &d),
+        (TaskType::Normal, true, None) => mark_undone(conn, id),
+        (TaskType::Normal, false, None) => Ok(()),
+        (_, true, None) => Err("只有普通任务能清空完成时间".into()),
+        (TaskType::Repeat, ..) => Err("重复任务还没结束，没有完成时间：完成这一次，写是哪天做的".into()),
+        (TaskType::Checkin, ..) => Err("打卡任务还没结束，没有完成时间：给那天打卡".into()),
+        (TaskType::Progress, ..) => Err("进度条任务还没做满，没有完成时间：记那天的数量".into()),
+    }
 }
 
 pub(super) fn mark_undone(conn: &Connection, id: i64) -> Result<(), String> {
@@ -583,24 +679,29 @@ pub(super) fn mark_undone(conn: &Connection, id: i64) -> Result<(), String> {
 }
 
 /// Completes / reopens a counted repeat or progress task from its count, and a check-in whose
-/// 时间段 is over or fully checked (un-checking a day before the end reopens it).
+/// 时间段 is over or fully checked (un-checking a day before the end reopens it). What the records complete was done on
+/// the day of the last one; a 时间段 that is just over closes now.
 pub(super) fn settle(conn: &Connection, id: i64, today: &str) -> Result<(), String> {
     let mut t = task(conn, id)?;
     enrich(conn, &mut t, today)?;
+    let mut by_records = true;
     let reached = match t.task_type {
         TaskType::Repeat => match t.repeat_total {
             Some(n) => t.count >= n,
             None => return Ok(()),
         },
         TaskType::Checkin => match &t.due_date {
-            Some(end) => end.as_str() < today || all_checked(conn, &t, end)?, // over, or nothing left to check
+            Some(end) => {
+                by_records = all_checked(conn, &t, end)?;
+                by_records || end.as_str() < today // nothing left to check, or over
+            }
             None => return Ok(()),
         },
         TaskType::Progress => t.total_amount >= t.target.unwrap_or(i64::MAX),
         TaskType::Normal => return Ok(()),
     };
     match (reached, t.done) {
-        (true, false) => mark_done(conn, id),
+        (true, false) => mark_done(conn, id, &stamp(conn, None, last_log(conn, id)?.filter(|_| by_records).as_deref())?),
         (false, true) => mark_undone(conn, id),
         _ => Ok(()),
     }
@@ -630,7 +731,7 @@ pub(super) fn advance(conn: &Connection, t: &Task, completed: &str, count: i64) 
     let next = rule.next(anchor.max(completed), completed);
     let ended = t.repeat_total.is_some_and(|n| count >= n) || t.repeat_until.as_deref().is_some_and(|u| next.as_str() > u);
     if ended {
-        return mark_done(conn, t.id);
+        return mark_done(conn, t.id, &stamp(conn, None, Some(completed))?);
     }
     conn.execute(&format!("UPDATE todo_tasks SET due_date = ?1, updated_at = {NOW} WHERE id = ?2"), params![next, t.id])
         .map_err(err)?;
@@ -641,20 +742,39 @@ pub(super) fn advance(conn: &Connection, t: &Task, completed: &str, count: i64) 
 /// dates move on). checkin: check in / undo today. progress: +1 today. Unchecking a finished
 /// repeat / progress task reopens it.
 pub fn set_done_on(conn: &Connection, id: i64, done: bool, today: &str) -> Result<(), String> {
+    set_done_day(conn, id, done, None, today)
+}
+
+/// The same, done on `day` (none: now): this occurrence, this day's check, this +1. A task already done moves its
+/// completion there (a check-in: back-fills that day). Unchecking has no day.
+pub fn set_done_day(conn: &Connection, id: i64, done: bool, day: Option<&str>, today: &str) -> Result<(), String> {
     let t = task(conn, id)?;
+    if let Some(d) = day.filter(|_| done) {
+        check_done_day(d, today)?;
+        if t.task_type == TaskType::Checkin {
+            check_scheduled(&t, d)?;
+        }
+    }
+    let on = day.filter(|_| done).unwrap_or(today);
     let tx = common::Tx::begin(conn)?;
     match (t.task_type, done) {
-        (TaskType::Normal, true) => mark_done(&tx, id)?,
+        (TaskType::Normal | TaskType::Repeat | TaskType::Progress, true) if t.done => {
+            if let Some(d) = day {
+                redate(&tx, id, d)?;
+            }
+        }
+        (TaskType::Normal, true) => mark_done(&tx, id, &stamp(&tx, None, day)?)?,
         (TaskType::Normal, false) => mark_undone(&tx, id)?,
-        (TaskType::Repeat, true) if !t.done => {
-            tx.execute("INSERT INTO todo_logs (task_id, day) VALUES (?1, ?2)", params![id, today]).map_err(err)?;
+        (TaskType::Repeat, true) => {
+            tx.execute("INSERT INTO todo_logs (task_id, day) VALUES (?1, ?2)", params![id, on]).map_err(err)?;
             let count = t.done_before + count_of(&tx, "SELECT count(*) FROM todo_logs WHERE task_id = ?1", &[&id])?;
-            advance(&tx, &t, today, count)?;
+            // the last one done: an older one filled in late doesn't pull 完成后再过多久 back
+            advance(&tx, &t, &last_log(&tx, id)?.unwrap_or_else(|| on.into()), count)?;
         }
         (TaskType::Checkin, true) => {
             tx.execute(
                 "INSERT INTO todo_logs (task_id, day) SELECT ?1, ?2 WHERE NOT EXISTS (SELECT 1 FROM todo_logs WHERE task_id = ?1 AND day = ?2)",
-                params![id, today],
+                params![id, on],
             )
             .map_err(err)?;
             settle(&tx, id, today)?;
@@ -663,8 +783,8 @@ pub fn set_done_on(conn: &Connection, id: i64, done: bool, today: &str) -> Resul
             tx.execute("DELETE FROM todo_logs WHERE task_id = ?1 AND day = ?2", params![id, today]).map_err(err)?;
             settle(&tx, id, today)?;
         }
-        (TaskType::Progress, true) if !t.done => {
-            tx.execute("INSERT INTO todo_logs (task_id, day, amount) VALUES (?1, ?2, 1)", params![id, today]).map_err(err)?;
+        (TaskType::Progress, true) => {
+            tx.execute("INSERT INTO todo_logs (task_id, day, amount) VALUES (?1, ?2, 1)", params![id, on]).map_err(err)?;
             settle(&tx, id, today)?;
         }
         (TaskType::Repeat | TaskType::Progress, false) if t.done => mark_undone(&tx, id)?,
@@ -744,6 +864,15 @@ pub fn logs(conn: &Connection, task_id: i64) -> Result<Vec<Log>, String> {
     rows.collect::<Result<Vec<_>, _>>().map_err(err)
 }
 
+/// Check-in: `day` is one of its days (scheduled, inside its 时间段).
+fn check_scheduled(t: &Task, day: &str) -> Result<(), String> {
+    let rule = Rule::parse(t.repeat_rule.as_deref().unwrap_or_default())?;
+    if !rule.scheduled(day) || t.start_date.as_deref().is_some_and(|s| day < s) || t.due_date.as_deref().is_some_and(|e| day > e) {
+        return Err("这天不用打卡".into());
+    }
+    Ok(())
+}
+
 /// Progress: count `amount` on `day`. Check-in: check in (or back-fill) `day` — a scheduled day
 /// between the start and today; checking a checked day again un-checks it.
 pub fn log_on(conn: &Connection, task_id: i64, day: &str, amount: i64, today: &str) -> Result<(), String> {
@@ -762,10 +891,7 @@ pub fn log_on(conn: &Connection, task_id: i64, day: &str, amount: i64, today: &s
                 .map_err(err)?;
         }
         TaskType::Checkin => {
-            let rule = Rule::parse(t.repeat_rule.as_deref().unwrap_or_default())?;
-            if !rule.scheduled(day) || t.start_date.as_deref().is_some_and(|s| day < s) || t.due_date.as_deref().is_some_and(|e| day > e) {
-                return Err("这天不用打卡".into());
-            }
+            check_scheduled(&t, day)?;
             if tx.execute("DELETE FROM todo_logs WHERE task_id = ?1 AND day = ?2", params![task_id, day]).map_err(err)? == 0 {
                 tx.execute("INSERT INTO todo_logs (task_id, day) VALUES (?1, ?2)", params![task_id, day]).map_err(err)?;
             }
@@ -783,14 +909,50 @@ pub fn log(conn: &Connection, id: i64) -> Result<Log, String> {
         .ok_or_else(|| gone("记录"))
 }
 
+/// A repeat / progress / check-in task that ended with the record of `was` ends with the last one left.
+fn follow_logs(conn: &Connection, task_id: i64, was: &str) -> Result<(), String> {
+    let t = task(conn, task_id)?;
+    match last_log(conn, task_id)? {
+        Some(last) if t.done && day_of(conn, &t.done_at)?.as_deref() == Some(was) => redate(conn, task_id, &last),
+        _ => Ok(()),
+    }
+}
+
+/// Moves a record to another day. An open after-rule (完成后再过多久) task whose next date came from the last time done
+/// counts it from the new last time; other rules keep their next date. An ended task: see `follow_logs`.
+pub fn move_log(conn: &Connection, id: i64, day: &str, today: &str) -> Result<(), String> {
+    let l = log(conn, id)?;
+    check_done_day(day, today)?;
+    if l.day == day {
+        return Ok(());
+    }
+    let t = task(conn, l.task_id)?;
+    if t.task_type == TaskType::Checkin {
+        check_scheduled(&t, day)?;
+        if count_of(conn, "SELECT count(*) FROM todo_logs WHERE task_id = ?1 AND day = ?2", &[&t.id, &day])? > 0 {
+            return Err("这天已经打过卡了".into());
+        }
+    }
+    let tx = common::Tx::begin(conn)?;
+    let before = last_log(&tx, t.id)?.unwrap_or_default();
+    tx.execute("UPDATE todo_logs SET day = ?2 WHERE id = ?1", params![id, day]).map_err(err)?;
+    let after = last_log(&tx, t.id)?.unwrap_or_default();
+    if t.task_type == TaskType::Repeat && !t.done {
+        let rule = Rule::parse(t.repeat_rule.as_deref().unwrap_or_default())?;
+        if matches!(rule, Rule::After(..)) && t.due_date.as_deref() == Some(rule.next(&before, &before).as_str()) {
+            tx.execute(&format!("UPDATE todo_tasks SET due_date = ?2, updated_at = {NOW} WHERE id = ?1"), params![t.id, rule.next(&after, &after)]).map_err(err)?;
+        }
+    }
+    follow_logs(&tx, t.id, &l.day)?;
+    settle(&tx, t.id, today)?;
+    tx.commit().map_err(err)
+}
+
 pub fn delete_log(conn: &Connection, id: i64) -> Result<(), String> {
-    let task_id: i64 = conn
-        .query_row("SELECT task_id FROM todo_logs WHERE id = ?1", [id], |r| r.get(0))
-        .optional()
-        .map_err(err)?
-        .ok_or_else(|| gone("记录"))?;
+    let l = log(conn, id)?;
     let tx = common::Tx::begin(conn)?;
     tx.execute("DELETE FROM todo_logs WHERE id = ?1", [id]).map_err(err)?;
-    settle(&tx, task_id, &today(&tx)?)?;
+    settle(&tx, l.task_id, &today(&tx)?)?;
+    follow_logs(&tx, l.task_id, &l.day)?; // still full without it
     tx.commit().map_err(err)
 }

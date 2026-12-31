@@ -910,6 +910,7 @@ pub fn run() {
             modules::todo::todo_logs,
             modules::todo::todo_log,
             modules::todo::todo_log_delete,
+            modules::todo::todo_log_move,
             modules::todo::todo_month,
             modules::todo::todo_groups_reorder,
             modules::todo::todo_goals_reorder,

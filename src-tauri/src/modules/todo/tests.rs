@@ -498,3 +498,276 @@ fn reorder_siblings_goals_groups() {
     reorder_goals(&c, a, &[g2, g1]).unwrap();
     assert_eq!(goals(&c).unwrap().iter().map(|g| g.id).collect::<Vec<_>>(), [g2, g1]);
 }
+
+// ---------- 完成时间 ----------
+
+/// The local day a task was done.
+fn done_day(c: &Connection, id: i64) -> Option<String> {
+    c.query_row("SELECT date(done_at, 'localtime') FROM todo_tasks WHERE id = ?1", [id], |r| r.get(0)).unwrap()
+}
+
+fn log_days(c: &Connection, id: i64) -> Vec<String> {
+    logs(c, id).unwrap().into_iter().map(|l| l.day).collect()
+}
+
+#[test]
+fn done_on_another_day_is_its_local_noon() {
+    let c = memory_db();
+    let a = create_group(&c, "A").unwrap().id;
+    let today = today(&c).unwrap();
+    let (yesterday, before) = (common::add_days(&today, -1), common::add_days(&today, -2));
+    let t = create_task(&c, tp(json!({"groupId": a, "title": "t"}))).unwrap().id;
+    let at = |id: i64| task(&c, id).unwrap().done_at.unwrap();
+    let local = |s: &str| -> String { c.query_row("SELECT strftime('%Y-%m-%d %H:%M:%S', ?1, 'localtime')", [s], |r| r.get(0)).unwrap() };
+
+    set_done_day(&c, t, true, Some(&yesterday), &today).unwrap();
+    let noon = at(t);
+    assert_eq!(local(&noon), format!("{yesterday} 12:00:00"));
+    assert!(noon.len() == 24 && noon.ends_with(".000Z"), "{noon}");
+    assert_eq!(done_between(&c, &yesterday, &yesterday).unwrap().len(), 1);
+    assert!(done_between(&c, &today, &today).unwrap().is_empty() && agenda(&c, &today).unwrap().done_today.is_empty());
+    assert!(month(&c, &yesterday, &yesterday).unwrap().iter().any(|x| x.what == "done" && x.day == yesterday));
+
+    // done again on a day: moves there; the same day keeps the time it has; no day: stays
+    set_done_day(&c, t, true, Some(&before), &today).unwrap();
+    assert_eq!(done_day(&c, t), Some(before.clone()));
+    c.execute("UPDATE todo_tasks SET done_at = strftime('%Y-%m-%dT%H:%M:%fZ', ?1 || ' 21:15:03', 'utc') WHERE id = ?2", params![before, t]).unwrap();
+    let evening = at(t);
+    update_task(&c, t, tp(json!({"doneOn": before, "title": "t2"}))).unwrap();
+    assert_eq!(at(t), evening);
+    set_done(&c, t, true).unwrap();
+    assert_eq!(at(t), evening);
+    // today: now
+    update_task(&c, t, tp(json!({"doneOn": today}))).unwrap();
+    let now: f64 = c.query_row("SELECT (julianday('now') - julianday(?1)) * 86400", [at(t)], |r| r.get(0)).unwrap();
+    assert!((0.0..60.0).contains(&now), "{now}");
+
+    let tomorrow = common::add_days(&today, 1);
+    for e in [
+        set_done_day(&c, t, true, Some(&tomorrow), &today).unwrap_err(),
+        update_task(&c, t, tp(json!({"doneOn": tomorrow}))).unwrap_err(),
+        create_task(&c, tp(json!({"groupId": a, "title": "x", "doneOn": tomorrow}))).unwrap_err(),
+    ] {
+        assert_eq!(e, "不能是未来的日子");
+    }
+    assert!(update_task(&c, t, tp(json!({"doneOn": "昨天"}))).is_err() && set_done_day(&c, t, true, Some("2026-02-30"), &today).is_err());
+    assert_eq!((count(&c).unwrap(), done_day(&c, t)), (2, Some(today.clone()))); // the group and t
+
+    // null: not done; a patch without the field leaves it, an old one done at no known time too
+    assert!(!update_task(&c, t, tp(json!({"doneOn": null}))).unwrap().done);
+    assert!(!update_task(&c, t, tp(json!({"doneOn": null}))).unwrap().done);
+    assert!(update_task(&c, t, tp(json!({"doneOn": yesterday}))).unwrap().done); // not ticked: filling the day ticks it
+    c.execute("UPDATE todo_tasks SET done_at = NULL WHERE id = ?1", [t]).unwrap();
+    let old = update_task(&c, t, tp(json!({"title": "t3"}))).unwrap();
+    assert!(old.done && old.done_at.is_none());
+    update_task(&c, t, tp(json!({"doneOn": yesterday}))).unwrap();
+    assert_eq!(done_day(&c, t), Some(yesterday));
+}
+
+#[test]
+fn done_days_go_down_and_up_the_tree() {
+    let c = memory_db();
+    let a = create_group(&c, "A").unwrap().id;
+    let today = "2026-10-20";
+    let on = |id: i64, day: &str| set_done_day(&c, id, true, Some(day), today).unwrap();
+    let day = |id: i64| done_day(&c, id).unwrap_or_default();
+    let top = create_task(&c, tp(json!({"groupId": a, "title": "top"}))).unwrap().id;
+    let mid = create_task(&c, tp(json!({"parentId": top, "title": "mid"}))).unwrap().id;
+    let k1 = create_task(&c, tp(json!({"parentId": mid, "title": "k1"}))).unwrap().id;
+    let k2 = create_task(&c, tp(json!({"parentId": mid, "title": "k2"}))).unwrap().id;
+
+    // the last child ticked was done before the other one: the ones above were done when the later one was
+    on(k1, "2026-10-10");
+    on(k2, "2026-10-05");
+    assert_eq!((day(k1).as_str(), day(k2).as_str(), day(mid).as_str(), day(top).as_str()), ("2026-10-10", "2026-10-05", "2026-10-10", "2026-10-10"));
+    // k2 wasn't what ended them: they stay until it is the last
+    update_task_on(&c, k2, tp(json!({"doneOn": "2026-10-07"})), today).unwrap();
+    assert_eq!((day(mid).as_str(), day(top).as_str()), ("2026-10-10", "2026-10-10"));
+    // k1 was: they follow it, to the last of the children
+    on(k1, "2026-10-01");
+    assert_eq!((day(mid).as_str(), day(top).as_str()), ("2026-10-07", "2026-10-07"));
+    // a level done on a day of its own stays, and so does what is above it
+    on(mid, "2026-10-15");
+    assert_eq!((day(k1).as_str(), day(k2).as_str(), day(top).as_str()), ("2026-10-01", "2026-10-07", "2026-10-15"));
+    on(k2, "2026-10-08");
+    assert_eq!((day(mid).as_str(), day(top).as_str()), ("2026-10-15", "2026-10-15"));
+
+    // down: what gets ticked along takes the day, what was done keeps its own
+    set_done_on(&c, k2, false, today).unwrap();
+    assert_eq!(done_ids(&c), [k1]);
+    on(top, "2026-10-18");
+    assert_eq!((day(top).as_str(), day(mid).as_str(), day(k2).as_str(), day(k1).as_str()), ("2026-10-18", "2026-10-18", "2026-10-18", "2026-10-01"));
+
+    // added as done: a done parent stays as it is; the last open child missing, the parent closes
+    let k3 = create_task_on(&c, tp(json!({"parentId": mid, "title": "k3", "doneOn": "2026-10-02"})), today).unwrap();
+    assert!(k3.done && day(k3.id) == "2026-10-02" && day(mid) == "2026-10-18");
+    create_task_on(&c, tp(json!({"parentId": mid, "title": "k4", "doneOn": null})), today).unwrap();
+    assert_eq!(done_ids(&c), [k1, k2, k3.id]);
+    let lone = create_task_on(&c, tp(json!({"groupId": a, "title": "lone"})), today).unwrap().id;
+    create_task_on(&c, tp(json!({"parentId": lone, "title": "only", "doneOn": "2026-10-03"})), today).unwrap();
+    assert_eq!(day(lone), "2026-10-03");
+    // clearing it is unchecking: the ones above open again
+    update_task_on(&c, k3.id, tp(json!({"doneOn": null})), today).unwrap();
+    assert!(!task(&c, k3.id).unwrap().done);
+}
+
+#[test]
+fn a_repeat_done_on_an_earlier_day() {
+    let c = memory_db();
+    let a = create_group(&c, "A").unwrap().id;
+    let mk = |rule: &str, more: serde_json::Value, today: &str| {
+        let mut p = json!({"groupId": a, "title": rule, "taskType": "repeat", "repeatRule": rule});
+        p.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+        create_task_on(&c, tp(p), today).unwrap().id
+    };
+    let due = |id: i64| task(&c, id).unwrap().due_date.unwrap();
+    let today = "2026-10-20";
+
+    // 完成后再过多久: from the day it was done
+    let hair = mk("after:30d", json!({}), "2026-10-01");
+    set_done_day(&c, hair, true, Some("2026-10-05"), today).unwrap();
+    assert_eq!((log_days(&c, hair), due(hair)), (vec!["2026-10-05".to_string()], "2026-11-04".to_string()));
+    // one before that filled in late: the last one still counts
+    set_done_day(&c, hair, true, Some("2026-09-01"), today).unwrap();
+    assert_eq!(due(hair), "2026-11-04");
+    // moving the last one moves the next date; moving an older one doesn't, unless it becomes the last
+    let id = |day: &str| logs(&c, hair).unwrap().into_iter().find(|l| l.day == day).unwrap().id;
+    move_log(&c, id("2026-10-05"), "2026-10-08", today).unwrap();
+    assert_eq!(due(hair), "2026-11-07");
+    move_log(&c, id("2026-09-01"), "2026-09-02", today).unwrap();
+    assert_eq!(due(hair), "2026-11-07");
+    move_log(&c, id("2026-10-08"), "2026-08-20", today).unwrap();
+    assert_eq!((log_days(&c, hair), due(hair)), (vec!["2026-09-02".to_string(), "2026-08-20".into()], "2026-10-02".to_string()));
+    move_log(&c, id("2026-08-20"), "2026-10-10", today).unwrap();
+    assert_eq!(due(hair), "2026-11-09");
+    // a skipped one: the date no longer comes from the last record
+    skip_on(&c, hair, today).unwrap();
+    assert_eq!(due(hair), "2026-11-19");
+    move_log(&c, id("2026-10-10"), "2026-10-11", today).unwrap();
+    assert_eq!(due(hair), "2026-11-19");
+    assert_eq!(move_log(&c, id("2026-10-11"), "2026-10-21", today).unwrap_err(), "不能是未来的日子");
+    assert!(move_log(&c, id("2026-10-11"), "10/11", today).is_err() && move_log(&c, 9999, "2026-10-11", today).is_err());
+
+    // the other rules count from the date itself
+    let paper = mk("weekly:6", json!({"repeatTotal": 2}), "2026-10-01"); // 10-03
+    set_done_day(&c, paper, true, Some("2026-10-02"), today).unwrap();
+    assert_eq!(due(paper), "2026-10-10");
+    let first = logs(&c, paper).unwrap()[0].id;
+    move_log(&c, first, "2026-10-01", today).unwrap();
+    assert_eq!(due(paper), "2026-10-10");
+    // not over yet: no 完成时间 of its own
+    assert!(update_task_on(&c, paper, tp(json!({"doneOn": "2026-10-02"})), today).unwrap_err().contains("这一次"));
+    assert!(update_task_on(&c, paper, tp(json!({"doneOn": null})), today).is_err());
+    assert!(create_task_on(&c, tp(json!({"groupId": a, "title": "r", "taskType": "repeat", "repeatRule": "daily", "doneOn": "2026-10-02"})), today).is_err());
+
+    // done as many times as it takes: over on the day of the last one, which moves with its record
+    set_done_day(&c, paper, true, Some("2026-10-09"), today).unwrap();
+    assert_eq!((task(&c, paper).unwrap().done, done_day(&c, paper).as_deref()), (true, Some("2026-10-09")));
+    let last = logs(&c, paper).unwrap()[0].id;
+    move_log(&c, last, "2026-10-12", today).unwrap();
+    assert_eq!(done_day(&c, paper).as_deref(), Some("2026-10-12"));
+    move_log(&c, first, "2026-10-14", today).unwrap(); // was not the last
+    assert_eq!(done_day(&c, paper).as_deref(), Some("2026-10-12"));
+    move_log(&c, last, "2026-10-04", today).unwrap(); // now the other one is
+    assert_eq!(done_day(&c, paper).as_deref(), Some("2026-10-14"));
+    // its own day can be set too; it can't be cleared there
+    assert_eq!(done_day(&c, update_task_on(&c, paper, tp(json!({"doneOn": "2026-10-16"})), today).unwrap().id).as_deref(), Some("2026-10-16"));
+    assert!(update_task_on(&c, paper, tp(json!({"doneOn": null})), today).is_err());
+    move_log(&c, first, "2026-10-13", today).unwrap(); // a day of its own: stays
+    assert_eq!((done_day(&c, paper).as_deref(), logs(&c, paper).unwrap().len()), (Some("2026-10-16"), 2));
+    set_done_day(&c, paper, true, Some("2026-10-15"), today).unwrap(); // over: no third time
+    assert_eq!((done_day(&c, paper).as_deref(), logs(&c, paper).unwrap().len()), (Some("2026-10-15"), 2));
+}
+
+#[test]
+fn progress_filled_up_late_ended_with_its_last_record() {
+    let c = memory_db();
+    let a = create_group(&c, "A").unwrap().id;
+    let today = "2026-10-20";
+    let parent = create_task(&c, tp(json!({"groupId": a, "title": "p"}))).unwrap().id;
+    let t = create_task(&c, tp(json!({"parentId": parent, "title": "读书", "taskType": "progress", "target": 3}))).unwrap().id;
+    assert!(update_task_on(&c, t, tp(json!({"doneOn": "2026-10-01"})), today).unwrap_err().contains("数量"));
+    set_done_day(&c, t, true, Some("2026-10-09"), today).unwrap(); // +1 on that day
+    log_on(&c, t, "2026-10-06", 2, today).unwrap(); // full, by an earlier day
+    assert_eq!((done_day(&c, t).as_deref(), done_day(&c, parent).as_deref()), (Some("2026-10-09"), Some("2026-10-09")));
+    let ls = logs(&c, t).unwrap();
+    move_log(&c, ls[0].id, "2026-10-11", today).unwrap(); // the parent was done along with it
+    assert_eq!((done_day(&c, t).as_deref(), done_day(&c, parent).as_deref()), (Some("2026-10-11"), Some("2026-10-11")));
+    log_on(&c, t, "2026-10-12", 5, today).unwrap();
+    assert_eq!(done_day(&c, t).as_deref(), Some("2026-10-11")); // more of it later doesn't move the day it was full
+    update_task_on(&c, t, tp(json!({"target": 9})), today).unwrap();
+    assert!(!task(&c, t).unwrap().done && !task(&c, parent).unwrap().done);
+    update_task_on(&c, t, tp(json!({"target": 6})), today).unwrap();
+    assert_eq!(done_day(&c, t).as_deref(), Some("2026-10-12"));
+    delete_log(&c, ls[0].id).unwrap(); // 7 left: still full, still ended with the same record
+    assert_eq!(done_day(&c, t).as_deref(), Some("2026-10-12"));
+    log_on(&c, t, "2026-10-13", 5, today).unwrap();
+    update_task_on(&c, t, tp(json!({"doneOn": "2026-10-13"})), today).unwrap();
+    let last = logs(&c, t).unwrap()[0].id;
+    delete_log(&c, last).unwrap(); // the record it ended with is gone, the rest fill it
+    assert_eq!((task(&c, t).unwrap().done, done_day(&c, t).as_deref()), (true, Some("2026-10-12")));
+}
+
+#[test]
+fn checkins_done_on_a_day_and_moved() {
+    let c = memory_db();
+    let a = create_group(&c, "A").unwrap().id;
+    let t = create_task_on(&c, tp(json!({"groupId": a, "title": "晨跑", "taskType": "checkin", "repeatRule": "weekly:1,2,3,4,5", "startDate": "2026-10-05", "dueDate": "2026-10-08"})), "2026-10-05").unwrap().id;
+    let today = "2026-10-08";
+    set_done_day(&c, t, true, Some("2026-10-05"), today).unwrap();
+    set_done_day(&c, t, true, Some("2026-10-05"), today).unwrap(); // stays checked
+    assert_eq!(log_days(&c, t), ["2026-10-05"]);
+    for off in ["2026-10-04", "2026-10-02"] {
+        assert_eq!(set_done_day(&c, t, true, Some(off), today).unwrap_err(), "这天不用打卡");
+    }
+    assert!(update_task_on(&c, t, tp(json!({"doneOn": "2026-10-05"})), today).unwrap_err().contains("打卡"));
+    set_done_day(&c, t, true, Some("2026-10-06"), today).unwrap();
+    let last = logs(&c, t).unwrap()[0].id;
+    assert_eq!(move_log(&c, last, "2026-10-05", today).unwrap_err(), "这天已经打过卡了");
+    assert_eq!(move_log(&c, last, "2026-10-02", today).unwrap_err(), "这天不用打卡");
+    move_log(&c, last, "2026-10-07", today).unwrap();
+    assert_eq!(log_days(&c, t), ["2026-10-07", "2026-10-05"]);
+    // every day checked, the last one filled in late: done on the last day checked
+    set_done_day(&c, t, true, Some("2026-10-08"), today).unwrap();
+    set_done_day(&c, t, true, Some("2026-10-06"), today).unwrap();
+    assert_eq!(done_day(&c, t).as_deref(), Some("2026-10-08"));
+    // over with days missing: closed by the sweep, on the day it runs
+    let over = create_task_on(&c, tp(json!({"groupId": a, "title": "喝水", "taskType": "checkin", "repeatRule": "daily", "startDate": "2026-10-05", "dueDate": "2026-10-08"})), today).unwrap().id;
+    set_done_day(&c, over, true, Some("2026-10-06"), today).unwrap();
+    assert_eq!(close_ended(&c, "2026-10-09").unwrap(), 1);
+    assert_eq!(done_day(&c, over), Some(super::today(&c).unwrap()));
+}
+
+/// 导出 keeps when things were done to the millisecond, and every record's day, amount and time.
+#[test]
+fn done_times_and_records_roundtrip() {
+    let c = memory_db();
+    let a = create_group(&c, "A").unwrap().id;
+    let today = "2026-10-20";
+    let p = create_task(&c, tp(json!({"groupId": a, "title": "p"}))).unwrap().id;
+    create_task_on(&c, tp(json!({"parentId": p, "title": "k", "doneOn": "2026-10-02"})), today).unwrap();
+    create_task_on(&c, tp(json!({"groupId": a, "title": "now"})), today).map(|t| set_done(&c, t.id, true)).unwrap().unwrap();
+    let r = create_task_on(&c, tp(json!({"groupId": a, "title": "r", "taskType": "repeat", "repeatRule": "daily", "repeatTotal": 2})), "2026-10-01").unwrap().id;
+    set_done_day(&c, r, true, Some("2026-10-03"), today).unwrap();
+    set_done_day(&c, r, true, Some("2026-10-05"), today).unwrap();
+    move_log(&c, logs(&c, r).unwrap()[0].id, "2026-10-06", today).unwrap();
+    let g = create_task_on(&c, tp(json!({"groupId": a, "title": "g", "taskType": "progress", "target": 9})), today).unwrap().id;
+    log_on(&c, g, "2026-10-04", 7, today).unwrap();
+    let all = |c: &Connection| -> Vec<String> {
+        let mut st = c
+            .prepare(
+                "SELECT title || '|' || done || '|' || coalesce(done_at, '-') || '|' || coalesce(
+                   (SELECT group_concat(day || '+' || amount || '@' || created_at) FROM (SELECT * FROM todo_logs WHERE task_id = t.id ORDER BY day, id)), '-')
+                 FROM todo_tasks t ORDER BY title",
+            )
+            .unwrap();
+        let rows = st.query_map([], |r| r.get(0)).unwrap();
+        rows.map(|x| x.unwrap()).collect()
+    };
+    let out = serde_json::to_value(export(&c).unwrap()).unwrap();
+    let c2 = memory_db();
+    replace_all(&c2, &serde_json::from_value(out.clone()).unwrap()).unwrap();
+    assert_eq!(all(&c), all(&c2));
+    assert!(all(&c).iter().any(|x| x.starts_with("r|1|2026-10-06T") && x.contains("2026-10-03+1@")), "{:?}", all(&c));
+    assert_eq!(out, serde_json::to_value(export(&c2).unwrap()).unwrap());
+}
