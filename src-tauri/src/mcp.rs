@@ -10,7 +10,7 @@
 //! - The switch is youzi.db pref `mcp.enabled`, off by default: initialize, tools/list and every call say it is off.
 //!   Set from the 手册 (`youzi_mcp_set`; a setting: no undo).
 //! - Over HTTP too: `pomelo-mcp --http` (`http.rs`, scratch data only) and the app's own 云端 MCP (`remote.rs`: the real data, a tunnel, OAuth).
-//! - The 云端 one (`Server::remote`) also writes 待办、书单、影单、游戏单 (`write.rs`, through a `Desk`), so what it reads of
+//! - The 云端 one (`Server::remote`) also writes 待办、书单、影单、游戏单、一网打尽 (`write.rs`, through a `Desk`), so what it reads of
 //!   those says each record's kind and id (`records.rs`). A server without a desk has none of it.
 //! - Every call is logged in `<data dir>/mcp.log` (JSON lines appended, cut to the last `LOG_KEEP`; tool, label, state — no data but the names in a label), not
 //!   in a database; the 手册 shows it (`youzi_mcp`).
@@ -106,7 +106,7 @@ fn access_with(hidden: Vec<String>, made: Vec<data::Made>, youzi: &Connection) -
 }
 
 /// pomelo_search's description here: by words only, no conversations.
-const SEARCH_DESCRIPTION: &str = "按字跨模块搜 Elen 在柚儿园里的记录\n内容分散在各处时用，如「有没有提到过某某」\n- 范围：待办、书影、绘画、出行、记账、投递、笔记、文章\n  - 重要的日子、收藏的网址、自建的清单 list 和进度 progress\n- 只按字找，换几个关键词多搜几次\n- 结果带编号 [n]，看某条的全部内容用 pomelo_read";
+const SEARCH_DESCRIPTION: &str = "按字跨模块搜 Elen 在柚儿园里的记录\n内容分散在各处时用，如「有没有提到过某某」\n- 范围：待办、书影游、绘画、出行、记账、投递、笔记、文章\n  - 重要的日子、收藏的网址、自建的清单 list 和进度 progress\n- 只按字找，换几个关键词多搜几次\n- 结果带编号 [n]，看某条的全部内容用 pomelo_read";
 
 /// The tools as MCP lists them.
 pub fn list(access: &data::Access) -> Vec<Value> {
@@ -114,12 +114,17 @@ pub fn list(access: &data::Access) -> Vec<Value> {
         .into_iter()
         .map(|(spec, def)| {
             let f = &def["function"];
-            let description = if spec.name == cite::SEARCH { SEARCH_DESCRIPTION } else { f["description"].as_str().unwrap_or("") };
+            let mut input = f["parameters"].clone();
+            let mut description = f["description"].as_str().unwrap_or("");
+            if spec.name == cite::SEARCH {
+                description = SEARCH_DESCRIPTION;
+                input["properties"]["query"]["description"] = json!("要找的字，如「租房」，空格隔开几个词");
+            }
             json!({
                 "name": spec.name,
                 "title": spec.label,
                 "description": description,
-                "inputSchema": f["parameters"],
+                "inputSchema": input,
                 "annotations": { "title": spec.label, "readOnlyHint": true, "openWorldHint": false },
             })
         })

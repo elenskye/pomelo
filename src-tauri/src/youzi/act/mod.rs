@@ -288,7 +288,8 @@ pub fn instructions(conn: &Connection, access: &Access, today: &str) -> Result<S
            - 可以用任务名、公司、书名、笔记里的字、文章的编号或标题、收支的备注\n  \
            - 找到几条会列在卡片里供选择\n  \
            - 一条都没找到会告诉你，那就先问清楚\n\
-         - 日期写 YYYY-MM-DD，没说的不写\n\
+         - 日期写 YYYY-MM-DD，没说的不写\n  \
+           - 不是今天做完的任务（「昨天就交了」）写上那天，不写就算今天\n\
          - 分类、分组、目标、状态、渠道、类型、课程、模板、账户的名称从下面列出的里选\n\
          \n\
          ## 改卡片\n\
@@ -615,7 +616,7 @@ pub fn mock_calls(question: &str, system: &str, today: &str) -> Vec<(&'static st
         }
     }
     if let Some(t) = q.strip_prefix("完成了").or_else(|| q.strip_suffix("做完了")).or_else(|| q.strip_suffix("打卡了")).or_else(|| q.strip_suffix("打卡")) {
-        return vec![("pomelo_write_task", json!({ "action": "edit", "task": without_date_words(t), "done": true }))];
+        return vec![("pomelo_write_task", with_day(json!({ "action": "edit", "task": without_date_words(t), "done": true }), "day"))];
     }
     if let Some((t, _)) = q.split_once("推到") {
         return vec![("pomelo_write_task", with_day(json!({ "action": "edit", "task": t.trim_start_matches('把').trim() }), "due_date"))];

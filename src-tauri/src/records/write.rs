@@ -37,29 +37,30 @@ pub fn definition(tool: &str, kinds: &[Kind], find: bool) -> Option<Definition> 
     let bare = json!({ "type": "string" });
     let (what, mut props, required): (&str, Value, &'static [&'static str]) = match tool {
         TASK => (
-            "待办：分组 → 目标 → 任务 → 子任务\n- add 新加，edit 只写要改的字段\n- 只给任务的\n  - done 完成、打卡或做完这一次，undone 取消\n  - log 记进度，skip 跳过这一次",
+            "待办：分组 → 目标 → 任务 → 子任务\n- add 新加，edit 只写要改的字段\n- 任务\n  - done 完成、打卡或做完这一次，undone 取消\n  - log 记进度，skip 跳过这一次\n  - 不是今天做的写 day，已完成的再 done 改完成日\n- object=log 用 edit 改某次的 day",
             json!({
-                "object": one(&["task", "goal", "group"], "默认 task"),
+                "object": one(&["task", "goal", "group", "log"], "默认 task"),
                 "action": { "type": "string", "enum": ["add", "edit", "done", "undone", "log", "skip"] },
                 "name": s("名称，去掉时间词"),
-                "group": s("分组名"),
-                "goal": s("目标名"),
-                "parent": s("上一层任务名"),
+                "group": bare,
+                "goal": bare,
+                "parent": s("上一层任务"),
                 "note": s("备注，整段换掉"),
                 "link": bare,
-                "start_date": s("YYYY-MM-DD，任务要同时有截止"),
-                "due_date": s("截止日，重复任务不写"),
+                "start_date": s("YYYY-MM-DD，任务要有截止"),
+                "due_date": s("截止日，重复的不写"),
+                "done_date": s("完成日，写了就算做完"),
                 "status": one(&["active", "paused", "done"], "目标状态"),
                 "review": s("目标复盘"),
-                "type": one(&["normal", "repeat", "checkin", "progress"], "普通 / 重复 / 打卡 / 进度"),
-                "repeat": s("daily、weekly:1,3、monthly:1,15、yearly:10-01（每两年加 /2）、every:3d、every:2w\n- 做完再过多久 after:3d / 1w / 1m / 1y\n- 打卡只能 daily、weekly"),
-                "repeat_total": n("一共几次"),
+                "type": { "type": "string", "enum": ["normal", "repeat", "checkin", "progress"] },
+                "repeat": s("daily、weekly:1,3、monthly:1,15、yearly:10-01（每两年加 /2）、every:3d / 2w\n- 做完再过多久 after:3d / 1w / 1m / 1y\n- 打卡只能前两种"),
+                "repeat_total": { "type": "integer" },
                 "repeat_done": n("做了几次"),
                 "repeat_start": s("after 从哪天起"),
-                "target": n("进度目标数"),
+                "target": n("进度目标"),
                 "unit": bare,
-                "amount": n("log 数量，默认 1"),
-                "day": s("默认今天"),
+                "amount": n("默认 1"),
+                "day": s("哪天，默认今天"),
             }),
             &["action"],
         ),
@@ -77,8 +78,8 @@ pub fn definition(tool: &str, kinds: &[Kind], find: bool) -> Option<Definition> 
                 "rating": n("1～5 星"),
                 "year": s("第一次完成的年份"),
                 "note": s("备注，整段换掉"),
-                "again_add": { "type": "object", "description": "再加一次重读、重看、下一周目 {year, rating}" },
-                "again": { "type": "array", "items": { "type": "object" }, "description": "上面那种的全部次数，整串换掉" },
+                "again_add": { "type": "object", "description": "再加一次 {year, rating}" },
+                "again": { "type": "array", "items": { "type": "object" }, "description": "重读、重看、周目，整串换掉" },
             }),
             &["kind", "action"],
         ),
@@ -311,6 +312,7 @@ pub const TASK_FIELDS: &[(&str, &str)] = &[
     ("link", "link"),
     ("start_date", "startDate"),
     ("due_date", "dueDate"),
+    ("done_date", "doneOn"),
     ("type", "taskType"),
     ("repeat", "repeatRule"),
     ("repeat_total", "repeatTotal"),
@@ -327,7 +329,7 @@ pub fn known(own: &[(&'static str, &str)], more: &[&'static str]) -> Vec<&'stati
 }
 
 fn write_task(c: &Connection, a: &Args, today: &str) -> Result<Change, Stop> {
-    let object = a.choice("object", &["task", "goal", "group"])?.unwrap_or("task");
+    let object = a.choice("object", &["task", "goal", "group", "log"])?.unwrap_or("task");
     let action = Args::needed(a.choice("action", &["add", "edit", "done", "undone", "log", "skip"])?, "action")?;
     match (object, action) {
         ("task", "add") => add_task(c, a, today),
@@ -368,6 +370,8 @@ fn write_task(c: &Connection, a: &Args, today: &str) -> Result<Change, Stop> {
             let (id, name) = (a.id()?, Args::needed(a.text("name")?, "name（新名称）")?);
             changed(c, Kind::Group, id, format!("改分组{}", super::name(c, Kind::Group, id)?), || todo::update_group(c, id, &name, None).map(|_| ()))
         }
+        ("log", "edit") => edit_log(c, a, today),
+        ("log", _) => Err("object=log 只能 edit 改日期：新记一次用任务的 done 或 log，删用 pomelo_delete".into()),
         (_, other) => Err(format!("{other} 只给任务；目标做完用 edit 把 status 改成 done").into()),
     }
 }
@@ -434,12 +438,20 @@ fn add_task(c: &Connection, a: &Args, today: &str) -> Result<Change, Stop> {
 }
 
 fn edit_task(c: &Connection, a: &Args, today: &str) -> Result<Change, Stop> {
-    a.only("改任务", &known(TASK_FIELDS, &["id", "group", "goal"]), &["note", "link", "start_date", "due_date", "goal", "repeat_total", "repeat_start", "unit"])?;
+    a.only("改任务", &known(TASK_FIELDS, &["id", "group", "goal"]), &["note", "link", "start_date", "due_date", "done_date", "goal", "repeat_total", "repeat_start", "unit"])?;
     let id = a.id()?;
     let old = todo::task(c, id)?;
     let mut p = patch(a, TASK_FIELDS, TASK_INTS)?;
     let rule = a.text("repeat")?.or(old.repeat_rule);
-    fits(a, type_of(a)?.unwrap_or(old.task_type), rule.as_deref())?;
+    let ty = type_of(a)?.unwrap_or(old.task_type);
+    fits(a, ty, rule.as_deref())?;
+    if a.has("done_date") && !old.done {
+        match ty {
+            todo::TaskType::Normal => {}
+            todo::TaskType::Progress => return Err("进度任务还没记满，没有 done_date：用 log 写 day 和 amount，记满了自动完成".into()),
+            _ => return Err("重复、打卡任务还没结束，没有 done_date：用 done 写 day，是这一次哪天做的".into()),
+        }
+    }
     let (group, goal) = place(c, a)?;
     if let Some(g) = group {
         p.insert("groupId".into(), json!(g));
@@ -455,17 +467,44 @@ fn edit_task(c: &Connection, a: &Args, today: &str) -> Result<Change, Stop> {
     changed(c, Kind::Task, id, format!("改任务{}", name(c, Kind::Task, id)?), || todo::update_task_on(c, id, p, today).map(|_| ()))
 }
 
+/// Another day for one time it was done (〔log 5〕), and what of its task moves with it.
+fn edit_log(c: &Connection, a: &Args, today: &str) -> Result<Change, Stop> {
+    a.only("改记录", &["object", "action", "id", "day"], &[])?;
+    let id = a.int("id")?.ok_or("缺 id：读到那个任务，用它记录里〔log 5〕的编号")?;
+    let day = Args::needed(a.text("day")?, "day（改成哪天）")?;
+    let what = format!("改记录{} → {day}", name(c, Kind::Log, id)?);
+    let of = |c: &Connection| -> Result<[(&'static str, Option<String>); 2], String> {
+        let t = todo::task(c, todo::log(c, id)?.task_id)?;
+        Ok([("下一次", next_day(&t)), ("完成时间", done_day(c, &t))])
+    };
+    let before = of(c)?;
+    let mut change = changed(c, Kind::Log, id, what, || todo::move_log(c, id, &day, today))?;
+    for ((label, was), (_, now)) in before.into_iter().zip(of(c)?) {
+        if let (Some(was), Some(now)) = (was, now) {
+            if was != now {
+                change.text.push_str(&format!("\n{label}跟着变了：{was} → {now}"));
+            }
+        }
+    }
+    Ok(change)
+}
+
 fn act_on_task(c: &Connection, a: &Args, action: &str, today: &str) -> Result<Change, Stop> {
     use todo::TaskType as T;
     let more: &[&str] = match action {
         "log" => &["object", "action", "id", "amount", "day"],
         "skip" => &["object", "action", "id"],
+        "done" => &["object", "action", "id", "day", "done_date"],
         _ => &["object", "action", "id", "day"],
     };
     a.only(action, more, &[])?;
     let id = a.id()?;
     let (t, view) = (todo::task(c, id)?, todo::task_view(c, id)?);
-    let day = a.text("day")?;
+    // (done_date: meant as the day)
+    let day = match (a.text("day")?, a.text("done_date")?) {
+        (Some(d), Some(other)) if d != other => return Err("day 和 done_date 不一样，只写 day".into()),
+        (d, other) => d.or(other),
+    };
     common::check_date(&day, "日期")?;
     let name = name(c, Kind::Task, id)?;
     let on = day.clone().unwrap_or_else(|| today.to_string());
@@ -477,7 +516,8 @@ fn act_on_task(c: &Connection, a: &Args, action: &str, today: &str) -> Result<Ch
         }
         ("log", _) => Err("log 只给进度任务；打卡、重复任务用 done".into()),
         ("skip", _) => changed(c, Kind::Task, id, format!("跳过一次{name}"), || todo::skip_on(c, id, today)),
-        ("done", T::Progress) => Err("进度任务用 log 记数量，记满了自动完成".into()),
+        ("done", T::Normal | T::Repeat | T::Progress) if t.done && day.is_some() => changed(c, Kind::Task, id, format!("改完成日{name} → {on}"), || todo::set_done_day(c, id, true, Some(&on), today)),
+        ("done", T::Progress) => Err("进度任务用 log 记数量，记满了自动完成；不是今天的写 day".into()),
         // checking a day twice would uncheck it (the module's toggle): only when it isn't as asked yet
         (_, T::Checkin) => {
             let that_day = todo::logs(c, id)?.into_iter().filter(|l| l.day == on).collect::<Vec<_>>();
@@ -489,11 +529,11 @@ fn act_on_task(c: &Connection, a: &Args, action: &str, today: &str) -> Result<Ch
             let what = format!("{}{name}{when}", if action == "done" { "打卡" } else { "取消打卡" });
             changed(c, Kind::Task, id, what, || if checked == (action == "done") { Ok(()) } else if on == today && action == "undone" { todo::set_done_on(c, id, false, today) } else { todo::log_on(c, id, &on, 1, today) })
         }
-        _ if day.is_some() => Err("day 只给打卡任务和 log；别的任务完成就是今天".into()),
-        ("done", T::Repeat) => changed(c, Kind::Task, id, format!("完成这一次{name}"), || todo::set_done_on(c, id, true, today)),
+        ("undone", _) if day.is_some() => Err("undone 的 day 只给打卡任务；重复任务做错了的那一次，用 pomelo_delete 删它的记录".into()),
+        ("done", T::Repeat) => changed(c, Kind::Task, id, format!("完成这一次{name}{when}"), || todo::set_done_day(c, id, true, Some(&on), today)),
         ("undone", T::Repeat) if !t.done => Err("这个重复任务还没结束，没有可以取消的；做错了的那一次，在它的记录里找到〔log …〕，用 pomelo_delete 删".into()),
         ("undone", T::Repeat) if t.repeat_total.is_some_and(|n| view.count >= n) => Err(format!("已经做满 {} 次，直接打开会多出一次：做错了的那一次，在它的记录里找到〔log …〕，用 pomelo_delete 删", view.count).into()),
-        ("done", _) => changed(c, Kind::Task, id, format!("完成{name}"), || todo::set_done_on(c, id, true, today)),
+        ("done", _) => changed(c, Kind::Task, id, format!("完成{name}{when}"), || todo::set_done_day(c, id, true, day.as_deref(), today)),
         _ => changed(c, Kind::Task, id, format!("取消完成{name}"), || todo::set_done_on(c, id, false, today)),
     }
 }

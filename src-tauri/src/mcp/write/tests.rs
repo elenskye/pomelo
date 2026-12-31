@@ -167,11 +167,36 @@ fn todo_every_action_is_one_step() {
     let text = step(&mut r, TODO, json!({ "object": "task", "action": "log", "id": read }), "Muse：记进度「看论文」 +1");
     assert!(text.contains("已完成") && text.contains("〔log "), "{text}");
 
+    // when it was done: at once, put right after, taken away; added as done
+    let ago = |n: i64| crate::modules::common::add_days(&today, -n);
+    let text = step(&mut r, TODO, json!({ "object": "task", "action": "done", "id": sub, "day": ago(1) }), &format!("Muse：完成「打电话问价」（{}）", ago(1)));
+    assert!(text.contains(&format!("已完成（{}）", ago(1))) && text.contains(&format!("〔task {task}〕「订搬家的车」完成了")), "{text}");
+    let text = step(&mut r, TODO, json!({ "object": "task", "action": "done", "id": sub, "day": ago(3) }), &format!("Muse：改完成日「打电话问价」 → {}", ago(3)));
+    assert!(text.contains(&format!("已完成（{}）", ago(3))), "{text}");
+    assert!(ok(&mut r.muse, "pomelo_read", json!({ "kind": "task", "id": task })).contains(&format!("已完成（{}）", ago(3)))); // done along with it
+    assert!(ok(&mut r.muse, TODO, json!({ "object": "task", "action": "done", "id": sub, "day": ago(3) })).starts_with("没有变化"));
+    assert!(step(&mut r, TODO, json!({ "object": "task", "action": "edit", "id": sub, "done_date": ago(2) }), "Muse：改任务「打电话问价」").contains(&format!("已完成（{}）", ago(2))));
+    assert!(step(&mut r, TODO, json!({ "object": "task", "action": "edit", "id": sub, "clear": ["done_date"] }), "Muse：改任务「打电话问价」").contains("没完成"));
+    assert!(step(&mut r, TODO, json!({ "object": "task", "action": "add", "name": "打包", "group": "家务", "done_date": ago(1) }), "Muse：新任务「打包」").contains(&format!("已完成（{}）", ago(1))));
+
+    // one time's day: the next date moves with it, and is said
+    let hair = id_in(&step(&mut r, TODO, json!({ "object": "task", "action": "add", "name": "理发", "group": "家务", "type": "repeat", "repeat": "after:30d" }), "Muse：新任务「理发」"), "task");
+    let text = step(&mut r, TODO, json!({ "object": "task", "action": "done", "id": hair, "day": ago(5) }), &format!("Muse：完成这一次「理发」（{}）", ago(5)));
+    assert!(text.contains(&format!("下一次：{}", ago(-25))), "{text}");
+    let log = id_in(&text, "log");
+    let text = step(&mut r, TODO, json!({ "object": "log", "action": "edit", "id": log, "day": ago(2) }), &format!("Muse：改记录「理发」{} → {}", ago(5), ago(2)));
+    assert!(text.contains(&format!("〔log {log}〕{}", ago(2))) && text.contains(&format!("下一次跟着变了：{} → {}", ago(-25), ago(-28))), "{text}");
+    assert!(ok(&mut r.muse, TODO, json!({ "object": "log", "action": "edit", "id": log, "day": ago(2) })).starts_with("没有变化"));
+    let last = id_in(&ok(&mut r.muse, "pomelo_read", json!({ "kind": "task", "id": read })), "log");
+    let text = step(&mut r, TODO, json!({ "object": "log", "action": "edit", "id": last, "day": ago(4) }), &format!("Muse：改记录「看论文」{today} → {}", ago(4)));
+    assert!(text.contains("任务状态：已完成"), "{text}");
+    refused(&mut r, TODO, json!({ "object": "task", "action": "edit", "id": hair, "done_date": ago(1) }), "用 done 写 day");
+
     // an unchanged edit leaves no step
     let before = dump(&r.app);
     assert!(ok(&mut r.muse, TODO, json!({ "object": "group", "action": "edit", "id": g, "name": "家务" })).starts_with("没有变化"));
     assert_eq!(dump(&r.app), before);
-    assert_eq!(undo(&r.app).as_deref(), Some("Muse：记进度「看论文」 +1"));
+    assert_eq!(undo(&r.app), Some(format!("Muse：改记录「看论文」{today} → {}", ago(4))));
 }
 
 #[test]
@@ -211,7 +236,16 @@ fn todo_refusals_say_how_to_put_it_right() {
     refused(r, TODO, json!({ "object": "task", "action": "edit", "id": task, "parent": "x" }), "不能改");
     refused(r, TODO, json!({ "object": "task", "action": "log", "id": task }), "只给进度任务");
     refused(r, TODO, json!({ "object": "task", "action": "skip", "id": task }), "重复任务");
-    refused(r, TODO, json!({ "object": "task", "action": "done", "id": task, "day": "2026-01-01" }), "day 只给");
+    refused(r, TODO, json!({ "object": "task", "action": "undone", "id": task, "day": "2026-01-01" }), "undone 的 day 只给");
+    refused(r, TODO, json!({ "object": "task", "action": "done", "id": task, "day": "2999-01-01" }), "日期");
+    refused(r, TODO, json!({ "object": "task", "action": "done", "id": task, "day": "2099-01-01" }), "不能是未来的日子");
+    refused(r, TODO, json!({ "object": "task", "action": "edit", "id": task, "done_date": "2099-01-01" }), "不能是未来的日子");
+    refused(r, TODO, json!({ "object": "task", "action": "done", "id": task, "day": "2026-01-01", "done_date": "2026-01-02" }), "只写 day");
+    refused(r, TODO, json!({ "object": "task", "action": "undone", "id": task, "done_date": "2026-01-01" }), "done_date");
+    refused(r, TODO, add(json!({ "group": "工作", "type": "repeat", "repeat": "daily", "done_date": "2026-01-01" })), "只有普通任务");
+    refused(r, TODO, json!({ "object": "log", "action": "edit", "day": "2026-01-01" }), "〔log 5〕");
+    refused(r, TODO, json!({ "object": "log", "action": "edit", "id": 9999, "day": "2026-01-01" }), "没有写");
+    refused(r, TODO, json!({ "object": "log", "action": "add", "day": "2026-01-01" }), "只能 edit");
     refused(r, TODO, json!({ "object": "goal", "action": "done", "id": 1 }), "status 改成 done");
     refused(r, TODO, json!({ "object": "task", "action": "remove", "id": task }), "action 只能是");
     // tried last: the step on top is still the last write that worked

@@ -304,7 +304,7 @@ fn every_module_adds_and_edits_with_its_own_rules() {
     assert_eq!(field(&p, "在").after, "学业");
     assert!(field(&p, "时间").after.starts_with("截止"));
     let (p, _) = write(&c, EDIT_TASK, r#"{"task": "列提纲", "done": true}"#, "列提纲做完了");
-    assert_eq!(field(&p, "状态").after, "已完成");
+    assert_eq!(field(&p, "状态").after, format!("已完成（{}）", today.replace('-', "/")));
     assert!(todo::task(&c, w.id).unwrap().done); // its only subtask done: the parent too
     assert!(propose(&c, EDIT_TASK, r#"{"task": "列提纲", "done": true}"#, "x", &today).unwrap_err().contains("没找到")); // done ones aren't looked at
     let prog = todo::create_task(&c, serde_json::from_value(json!({"groupId": 1, "title": "背单词", "taskType": "progress", "target": 100, "unit": "个"})).unwrap()).unwrap();
@@ -443,6 +443,7 @@ fn the_mock_model_proposes_by_plain_patterns() {
     assert_eq!(calls("把出行甲地的名称改成乙地"), [r#"pomelo_write_trip {"action":"edit","name":"乙地","trip":"甲地"}"#]);
     assert_eq!(calls("给写论文加个子任务列提纲"), [r#"pomelo_write_task {"action":"add","parent":"写论文","title":"列提纲"}"#]);
     assert_eq!(calls("交房租做完了"), [r#"pomelo_write_task {"action":"edit","done":true,"task":"交房租"}"#]);
+    assert_eq!(calls("昨天交房租做完了"), [r#"pomelo_write_task {"action":"edit","day":"2026-10-13","done":true,"task":"交房租"}"#]);
     assert_eq!(calls("甲公司进面试了"), [r#"pomelo_write_job {"action":"edit","job":"甲公司","status":"面试"}"#]);
     assert_eq!(calls("读完了《三体》五星"), [r#"pomelo_write_work {"action":"edit","kind":"book","rating":5,"status":"done","title":"三体"}"#]);
     assert_eq!(calls("想看《沙丘》"), [r#"pomelo_write_work {"action":"add","kind":"film","status":"todo","title":"沙丘"}"#]);
@@ -890,7 +891,7 @@ fn the_shared_tools_reach_all_of_todo_and_games() {
     assert_eq!((field(&p, "内容").after.as_str(), field(&p, "链接").after.as_str()), ("（空）", "https://example.com"));
     // an edit and its circle in one call
     let (p, _) = write(&c, WRITE_TASK, r#"{"action":"edit","task":"交房租","title":"交十月房租","done":true}"#, "x");
-    assert_eq!((field(&p, "任务").after.as_str(), field(&p, "状态").after.as_str()), ("交十月房租", "已完成"));
+    assert_eq!((field(&p, "任务").after.as_str(), field(&p, "状态").after.as_str()), ("交十月房租", format!("已完成（{}）", today.replace('-', "/")).as_str()));
 
     write(&c, WRITE_TASK, r#"{"action":"add","name":"浇花","type":"repeat","repeat":"every:3d"}"#, "x");
     let (p, _) = write(&c, WRITE_TASK, r#"{"action":"skip","find":"浇花"}"#, "x");
@@ -913,6 +914,99 @@ fn the_shared_tools_reach_all_of_todo_and_games() {
     assert_eq!((p.module.as_str(), p.label.as_str(), w.kind.as_str(), field(&p, "平台").after.as_str(), field(&p, "状态").after.as_str()), ("games", "新游戏", "game", platform.as_str(), "在玩"));
     let (p, _) = write(&c, WRITE_WORK, r#"{"kind":"游戏","action":"edit","find":"山谷","status":"done","year":"2025","again_add":{"year":"2026","rating":5},"note":"好玩"}"#, "x");
     assert_eq!((p.label.as_str(), field(&p, "二周目起").after.as_str(), field(&p, "备注").after.as_str()), ("改游戏", "2026 年 5 星", "好玩"));
+}
+
+/// 「昨天就做完了」: the day it was done goes along, may be put right after, for a task and for each time of a 重复.
+#[test]
+fn done_days_are_proposed_and_put_right() {
+    let c = seeded();
+    let today = todo::today(&c).unwrap();
+    let ago = |n: i64| add_days(&today, -n);
+    let slash = |d: &str| d.replace('-', "/");
+    let state = |p: &Proposal| { let f = field(p, "状态"); (f.before.clone().unwrap_or_default(), f.after.clone()) };
+    let on = |n: i64| format!("已完成（{}）", slash(&ago(n)));
+    let no = |args: Value, q: &str| propose(&c, WRITE_TASK, &args.to_string(), q, &today).unwrap_err();
+
+    let (_, t) = write(&c, WRITE_TASK, r#"{"action":"add","name":"交房租"}"#, "x");
+    // the question's 昨天 wins over the model's arithmetic
+    let (p, w) = write(&c, WRITE_TASK, r#"{"action":"done","find":"交房租","day":"2020-01-01"}"#, "房租昨天就交了");
+    assert_eq!((p.label.as_str(), w.id, state(&p)), ("完成任务", t.id, ("没完成".into(), on(1))));
+    // done already: found by its name, its day moves; done_date there is the day too
+    assert_eq!(state(&write(&c, WRITE_TASK, &json!({"action":"done","find":"交房租","day":ago(3)}).to_string(), "x").0), (on(1), on(3)));
+    assert_eq!(state(&write(&c, WRITE_TASK, &json!({"action":"done","find":"交房租","done_date":ago(2)}).to_string(), "x").0), (on(3), on(2)));
+    assert_eq!(state(&write(&c, WRITE_TASK, &json!({"action":"edit","find":"交房租","done_date":ago(4)}).to_string(), "x").0), (on(2), on(4)));
+    assert!(no(json!({"action":"done","find":"交房租","day":ago(4)}), "x").contains("不用改"));
+    assert!(no(json!({"action":"done","find":"交房租"}), "x").contains("没找到")); // no day: a done one isn't meant
+    assert!(no(json!({"action":"done","id":t.id,"day":ago(-1)}), "x").contains("不能是未来的日子"));
+    assert_eq!(state(&write(&c, WRITE_TASK, r#"{"action":"edit","find":"交房租","clear":["done_date"]}"#, "x").0), (on(4), "没完成".into()));
+    // the old way of saying it, with the day and with another change
+    let (p, _) = write(&c, WRITE_TASK, &json!({"action":"edit","task":"交房租","title":"交十月房租","done":true,"done_date":ago(5)}).to_string(), "x");
+    assert_eq!((field(&p, "任务").after.as_str(), state(&p).1), ("交十月房租", on(5)));
+    // added as done: the card says so
+    let (p, w) = write(&c, WRITE_TASK, r#"{"action":"add","name":"寄快递","done_date":"x"}"#, "昨天寄了快递，记一下");
+    assert_eq!((field(&p, "状态").after.as_str(), todo::task(&c, w.id).unwrap().done), (on(1).as_str(), true));
+
+    // 重复: this time, then any time's day by the task's name; what hangs on it shows
+    let (_, hair) = write(&c, WRITE_TASK, r#"{"action":"add","name":"理发","type":"repeat","repeat":"after:30d"}"#, "x");
+    let next = |n: i64| slash(&ago(n - 30));
+    let (p, _) = write(&c, WRITE_TASK, &json!({"action":"done","find":"理发","day":ago(3)}).to_string(), "x");
+    assert_eq!(field(&p, "时间").after, format!("下一次 {}", next(3)));
+    assert!(no(json!({"action":"edit","id":hair.id,"done_date":ago(3)}), "x").contains("用 done 写 day"));
+    let (p, w) = write(&c, WRITE_TASK, r#"{"object":"log","action":"edit","find":"理发","day":"x"}"#, "上次理发其实是昨天");
+    assert_eq!((p.label.as_str(), w.kind.as_str(), field(&p, "日期").after.as_str(), field(&p, "下一次").after.as_str()), ("改记录", "log", slash(&ago(1)).as_str(), next(1).as_str()));
+    assert_eq!(field(&p, "日期").before.as_deref(), Some(slash(&ago(3)).as_str()));
+    assert!(p.choices[0].title.starts_with("理发 "), "{}", p.choices[0].title);
+    // several times: which one is asked on the card, the last first
+    write(&c, WRITE_TASK, &json!({"action":"done","find":"理发","day":ago(40)}).to_string(), "x");
+    let p = propose(&c, WRITE_TASK, &json!({"object":"log","action":"edit","find":"理发","day":ago(2)}).to_string(), "x", &today).unwrap();
+    assert_eq!(p.choices.iter().map(|x| x.title.split('：').next().unwrap().to_string()).collect::<Vec<_>>(), [format!("理发 {}", slash(&ago(1))), format!("理发 {}", slash(&ago(40)))]);
+    assert!(no(json!({"object":"log","action":"edit","find":"没有的","day":ago(2)}), "x").contains("哪一次"));
+    assert!(no(json!({"object":"log","action":"edit","find":"理发"}), "x").contains("day"));
+    assert!(no(json!({"object":"log","action":"done","find":"理发"}), "x").contains("只能 edit"));
+    // she reads their ids with the task
+    let text = crate::youzi::data::record_text(&c, &today, &crate::youzi::data::PageRef { kind: "task".into(), id: hair.id }).unwrap().1;
+    assert!(text.contains(&format!("〔log {}〕{}", w.id, ago(1))), "{text}");
+
+    // 进度: full with a record of days ago, then its day moved
+    write(&c, WRITE_TASK, r#"{"action":"add","name":"看论文","type":"progress","target":2,"unit":"篇"}"#, "x");
+    assert!(no(json!({"action":"edit","find":"看论文","done_date":ago(3)}), "x").contains("用 log"));
+    let (p, _) = write(&c, WRITE_TASK, &json!({"action":"log","find":"看论文","amount":2,"day":ago(6)}).to_string(), "x");
+    assert_eq!(state(&p).1, format!("已完成（2 / 2，{}）", slash(&ago(6))));
+    let (p, _) = write(&c, WRITE_TASK, &json!({"action":"edit","task":"看论文","done":true,"day":ago(5)}).to_string(), "x"); // not +1: it is full
+    assert_eq!(state(&p).1, format!("已完成（2 / 2，{}）", slash(&ago(5))));
+}
+
+/// A moved record on a confirmed card: opens as its task, and shows as taken back after ⌘Z.
+#[test]
+fn a_moved_record_is_one_step_and_opens_its_task() {
+    let dir = crate::db::tests::temp_dir("act-log");
+    let st = crate::AppState::init(crate::paths::DataPaths::new(dir.to_path_buf()), &dir, crate::youzi::Mode::Mock);
+    st.youzi
+        .with_db(|c| c.execute_batch("INSERT INTO sessions (title) VALUES ('t'); INSERT INTO runs (session_id, model, model_name, state) VALUES (1, 'local:x', 'X', 'completed');").map_err(crate::modules::common::err))
+        .unwrap();
+    let today = st.with_db(|c| todo::today(c)).unwrap();
+    let task = st
+        .with_db(|c| {
+            let g = todo::create_group(c, "生活")?.id;
+            let t = todo::create_task(c, serde_json::from_value(json!({"groupId": g, "title": "理发", "taskType": "repeat", "repeatRule": "after:30d"})).unwrap())?.id;
+            todo::set_done(c, t, true).map(|_| t)
+        })
+        .unwrap();
+    let day = || st.with_db(|c| Ok(todo::logs(c, task)?[0].day.clone())).unwrap();
+    let args = json!({"object":"log","action":"edit","find":"理发","day":add_days(&today, -2)}).to_string();
+    let p = st.with_db(|c| propose(c, WRITE_TASK, &args, "x", &today)).unwrap();
+    st.youzi.with_db(|c| add(c, 1, &p)).unwrap();
+    confirm(&st, 1, &[Pick { position: 0, option: None, skip: vec![] }]).unwrap();
+    assert_eq!(day(), add_days(&today, -2));
+    let written = || {
+        let mut card = st.youzi.with_db(|c| card_of(c, 1)).unwrap().unwrap();
+        st.with_db(|c| Ok(mark_gone(c, &mut card))).unwrap();
+        card.items[0].written.clone().unwrap()
+    };
+    let w = written();
+    assert_eq!((w.kind.as_str(), w.id, w.parent, w.gone), ("task", task, Some(1), false));
+    assert_eq!(crate::undo::step_back(&st, false).unwrap().label.as_deref(), Some("柚子：改记录"));
+    assert_eq!((day(), written().gone), (today.clone(), true));
 }
 
 #[test]

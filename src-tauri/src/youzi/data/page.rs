@@ -10,6 +10,8 @@ pub const PAGE_CALL: &str = "page";
 pub(super) const MAX_PICKED: usize = 20;
 /// An article's text as one record goes up to this many characters (the rest: pomelo_articles read).
 pub(super) const ARTICLE_CHARS: usize = 20_000;
+/// A task's records given with it, the last ones.
+const TASK_LOGS: usize = 10;
 
 /// A locked article or one in the trash as a page may say it: its title only.
 pub(super) fn shut_article(conn: &Connection, r: &PageRef) -> Option<String> {
@@ -158,6 +160,12 @@ pub(crate) fn record_text(conn: &Connection, today: &str, r: &PageRef) -> Result
                 todo::TaskType::Progress => format!("进度条（{} / {}{}）", t.count, t.target.unwrap_or(0), t.unit.as_deref().map(|u| format!(" {u}")).unwrap_or_default()),
             };
             let subs: Vec<String> = todo::tasks(conn, Some(t.group_id), t.goal_id)?.into_iter().filter(|x| x.parent_id == Some(t.id)).map(|x| format!("{}{}", plain(&x.title), if x.done { "（已完成）" } else { "" })).collect();
+            // (their ids: what a record's day is changed by)
+            let logs = todo::logs(conn, t.id)?;
+            let mut logged: Vec<String> = logs.iter().take(TASK_LOGS).map(|l| format!("{}{}{}", tag("log", l.id), l.day, if t.task_type == todo::TaskType::Progress { format!(" +{}", l.amount) } else { String::new() })).collect();
+            if logs.len() > TASK_LOGS {
+                logged.push(format!("……一共 {} 条", logs.len()));
+            }
             let title = plain(&t.title);
             (
                 title.clone(),
@@ -175,6 +183,7 @@ pub(crate) fn record_text(conn: &Connection, today: &str, r: &PageRef) -> Result
                     line("链接", t.link.clone()),
                     line("来自笔记", t.from_note.and_then(|n| notes::get(conn, n).ok()).map(|n| notes::excerpt(&n.content))),
                     line("子任务", (!subs.is_empty()).then(|| subs.join("、"))),
+                    line("记录", Some(logged.join("、"))),
                 ],
                 Rec { parent: Some(t.goal_id.map_or(t.group_id, |g| -g)), day: t.due_date.clone(), ..rec(module, "task", t.id, &title) },
             )

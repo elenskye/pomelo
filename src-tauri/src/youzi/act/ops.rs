@@ -355,6 +355,7 @@ pub fn fingerprint(c: &Connection, kind: &str, id: i64) -> Option<String> {
         "entry" => &["SELECT * FROM fin_entries WHERE id = ?1"],
         "account" => &["SELECT id FROM fin_accounts WHERE id = ?1", "SELECT * FROM fin_balances WHERE account_id = ?1 ORDER BY day"],
         "task" => &["SELECT * FROM todo_tasks WHERE id = ?1", "SELECT * FROM todo_logs WHERE task_id = ?1 ORDER BY id"],
+        "log" => &["SELECT * FROM todo_logs WHERE id = ?1"],
         "goal" => &["SELECT * FROM todo_goals WHERE id = ?1"],
         "group" => &["SELECT * FROM todo_groups WHERE id = ?1"],
         "bookmark" => &["SELECT id, parent_id, kind, title, url, on_home FROM bookmarks WHERE id = ?1"],
@@ -438,11 +439,12 @@ fn when(t: &todo::Task) -> Option<String> {
     }
 }
 
-fn task_state(t: &todo::Task) -> String {
+fn task_state(c: &Connection, t: &todo::Task) -> String {
+    let on = records::done_day(c, t).map(|d| slash(&d));
     match t.task_type {
         // (3 / 3 may still go to 4 / 3)
-        todo::TaskType::Progress if t.done => format!("已完成（{}{}）", t.count, t.target.map(|n| format!(" / {n}")).unwrap_or_default()),
-        _ if t.done => "已完成".into(),
+        todo::TaskType::Progress if t.done => format!("已完成（{}{}{}）", t.count, t.target.map(|n| format!(" / {n}")).unwrap_or_default(), on.map(|d| format!("，{d}")).unwrap_or_default()),
+        _ if t.done => format!("已完成{}", on.map(|d| format!("（{d}）")).unwrap_or_default()),
         todo::TaskType::Normal => "没完成".into(),
         todo::TaskType::Repeat => format!("做了 {} 次", t.count),
         todo::TaskType::Checkin => format!("打卡 {} 天{}", t.count, if t.logged_today { "，今天打过了" } else { "" }),
@@ -552,10 +554,17 @@ pub fn show(c: &Connection, w: &Written, today: &str, fresh: bool) -> Result<Vec
                 place.push(todo::task(c, p)?.title);
             }
             let mut v = vec![line("任务", Some(t.title.clone())), line("在", Some(place.join(" / "))), line("时间", when(&t)), Line { label: "内容".into(), value: t.note.clone(), long: true }, line("链接", t.link.clone()), line("类型", task_type(&t))];
-            if !fresh {
-                v.push(line("状态", Some(task_state(&t))));
+            if !fresh || t.done {
+                v.push(line("状态", Some(task_state(c, &t))));
             }
             v
+        }
+        // one time a task was done: its day, and what of the task hangs on it
+        "log" => {
+            let l = todo::log(c, w.id)?;
+            let t = todo::task_view(c, l.task_id)?;
+            let next = t.due_date.as_deref().filter(|_| t.task_type == todo::TaskType::Repeat && !t.done).map(slash);
+            vec![line("任务", Some(t.title.clone())), line("日期", Some(slash(&l.day))), line("数量", (t.task_type == todo::TaskType::Progress).then(|| format!("+{}", l.amount))), line("下一次", next), line("状态", t.done.then(|| task_state(c, &t)))]
         }
         "job" => {
             let j = jobs::job(c, w.id, today)?;
@@ -670,6 +679,7 @@ const IDENTITY: &[(&str, &[&str])] = &[
     ("entry", &["日期", "备注", "金额"]),
     ("account", &["账户"]),
     ("task", &["任务", "在"]),
+    ("log", &["任务", "日期", "数量"]),
     ("job", &["公司", "岗位"]),
     ("book", &["名称"]),
     ("film", &["名称"]),
@@ -699,6 +709,7 @@ pub fn name_of(kind: &str, lines: &[Line]) -> String {
         "bookmark" => v("名称").filter(|n| !n.is_empty()).or(v("网址")).unwrap_or_default().into(),
         "account" => v("账户").unwrap_or_default().to_string(),
         "task" => v("任务").unwrap_or_default().to_string(),
+        "log" => [v("任务"), v("日期"), v("数量")].into_iter().flatten().collect::<Vec<_>>().join(" "),
         "job" => [v("公司"), v("岗位")].into_iter().flatten().collect::<Vec<_>>().join(" · "),
         "lesson" => [v("课程"), v("课节")].into_iter().flatten().collect::<Vec<_>>().join(" · "),
         "trip" => v("出行").unwrap_or_default().to_string(),

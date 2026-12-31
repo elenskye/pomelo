@@ -245,6 +245,21 @@ fn mark(done: bool) -> &'static str {
     if done { "（已完成）" } else { "" }
 }
 
+/// The day a task was done (none: not done, or no one knows when).
+pub(crate) fn done_day(c: &Connection, t: &todo::Task) -> Option<String> {
+    let at = t.done_at.as_deref().filter(|_| t.done)?;
+    c.query_row("SELECT date(?1, 'localtime')", [at], |r| r.get(0)).ok().flatten()
+}
+
+/// An open repeat task's next date.
+fn next_day(t: &todo::Task) -> Option<String> {
+    t.due_date.clone().filter(|_| t.task_type == todo::TaskType::Repeat && !t.done)
+}
+
+fn task_state(c: &Connection, t: &todo::Task) -> String {
+    if t.done { format!("已完成{}", done_day(c, t).map(|d| format!("（{d}）")).unwrap_or_default()) } else { "没完成".into() }
+}
+
 fn task(c: &Connection, id: i64, full: bool) -> Result<String, String> {
     let t = todo::task_view(c, id)?;
     let mut place = vec![format!("{}{}", Kind::Group.tag(t.group_id), todo::group(c, t.group_id)?.name)];
@@ -263,7 +278,6 @@ fn task(c: &Connection, id: i64, full: bool) -> Result<String, String> {
     if logged > most {
         listed.push_str(&format!("……一共 {logged} 条"));
     }
-    let done_on = t.done_at.as_deref().and_then(|d| c.query_row("SELECT date(?1, 'localtime')", [d], |r| r.get::<_, Option<String>>(0)).ok().flatten());
     Ok(sheet(
         Kind::Task,
         id,
@@ -271,8 +285,8 @@ fn task(c: &Connection, id: i64, full: bool) -> Result<String, String> {
         vec![
             ("在", Some(place.join(" / "))),
             ("类型", Some(task_type(&t))),
-            (if t.task_type == todo::TaskType::Repeat && !t.done { "下一次" } else { "日期" }, if t.task_type == todo::TaskType::Repeat { t.due_date.clone().filter(|_| !t.done) } else { days(&t.start_date, &t.due_date) }),
-            ("状态", Some(if t.done { format!("已完成{}", done_on.map(|d| format!("（{d}）")).unwrap_or_default()) } else { "没完成".into() })),
+            (if t.task_type == todo::TaskType::Repeat && !t.done { "下一次" } else { "日期" }, if t.task_type == todo::TaskType::Repeat { next_day(&t) } else { days(&t.start_date, &t.due_date) }),
+            ("状态", Some(task_state(c, &t))),
             ("内容", long(&t.note, full)),
             ("链接", t.link.clone()),
             ("子任务", Some(joined(subs, NAMES))),
@@ -383,7 +397,9 @@ pub fn show(c: &Connection, kind: Kind, id: i64, full: bool) -> Result<String, S
         Kind::Task => task(c, id, full),
         Kind::Log => {
             let l = todo::log(c, id)?;
-            Ok(sheet(kind, id, &format!("{} +{}", l.day, l.amount), vec![("任务", Some(format!("{}{}", Kind::Task.tag(l.task_id), todo::task(c, l.task_id)?.title)))]))
+            let t = todo::task(c, l.task_id)?;
+            let of = format!("{}{}", Kind::Task.tag(t.id), t.title);
+            Ok(sheet(kind, id, &format!("{} +{}", l.day, l.amount), vec![("任务", Some(of)), ("下一次", next_day(&t)), ("任务状态", Some(task_state(c, &t)))]))
         }
         Kind::Bookmark => bookmark(c, id),
         Kind::Book | Kind::Film | Kind::Game => media(c, kind, id, full),
