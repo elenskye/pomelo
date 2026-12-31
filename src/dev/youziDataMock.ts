@@ -2,7 +2,7 @@
 // ---- lookups (youzi/data.rs, its mock_calls / mock_answer): a few views for real, the rest generic ----
 import { pky, ipc, pOnCloud, type Args, youziHandlers, type PArtifact } from "./youziMock";
 import type { Cur, FEntry } from "./financeMock";
-import { addDays } from "@/shared/dates";
+import { addDays, toYmd } from "@/shared/dates";
 import { pkb } from "./youziKbMock";
 import type { PItem } from "./packingMock";
 import type { TTask } from "./todoMock";
@@ -325,7 +325,7 @@ export const pActCalls = (q0: string): [string, Record<string, unknown>][] => {
     return title ? keep([["pomelo_write_task", withDay({ action: "add", title }, "due_date")]]) : [];
   }
   m = q.match(/^完成了(.+)$/) ?? q.match(/^(.+?)(?:做完了|打卡了|打卡)$/);
-  if (m) return keep([["pomelo_write_task", { action: "edit", task: pNoDates(m[1]), done: true }]]);
+  if (m) return keep([["pomelo_write_task", withDay({ action: "edit", task: pNoDates(m[1]), done: true }, "day")]]);
   m = q.match(/^把?(.+?)推到/);
   if (m) return keep([["pomelo_write_task", withDay({ action: "edit", task: m[1].trim() }, "due_date")]]);
   const applied = after("投了");
@@ -532,7 +532,8 @@ const actPlan = (tool: string, a: Record<string, unknown>, q: string): PPlan => 
       let found = pFit(pOpenTasks(), (t) => t.title, name);
       if (!found.length && !done && !amount) found = pFit(ipc.tTasks.filter((t) => t.done).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || b.id - a.id), (t) => t.title, name);
       if (!found.length) throw `没找到叫「${name}」的任务：请问 Elen 是哪一个`;
-      return pSome(found.map((t) => ({ op: "edit_task", id: t.id, patch: edits ? patch : null, done: done && !amount, log: amount })));
+      const day = done || amount ? (pDates(a, ["day"], q)[0] ?? null) : null;
+      return pSome(found.map((t) => ({ op: "edit_task", id: t.id, patch: edits ? patch : null, done: done && !amount, log: amount, day })));
     }
     case "pomelo_add_job": {
       const statuses = ipc.jSorted().filter((s) => s.stage !== "wish");
@@ -772,8 +773,8 @@ export const pApply = (o: POp): PWritten => {
     case "edit_task": {
       const id = o.id as number;
       if (o.patch) H("todo_task_update", { id, patch: o.patch });
-      if (o.done) H("todo_task_set_done", { id, done: true });
-      if (o.log) H("todo_log", { taskId: id, day: today, amount: o.log });
+      if (o.done) H("todo_task_set_done", { id, done: true, day: o.day ?? null });
+      if (o.log) H("todo_log", { taskId: id, day: o.day ?? today, amount: o.log });
       return pTaskRec(ipc.tTasks.find((t) => t.id === id)!);
     }
     case "add_job":
@@ -871,7 +872,7 @@ const actShow = (w: PWritten, fresh: boolean): PLine[] => {
       const t = ipc.tTaskOut(ipc.tTasks.find((x) => x.id === w.id)!);
       const place = [ipc.tGroups.find((g) => g.id === t.groupId)?.name, ipc.tGoals.find((g) => g.id === t.goalId)?.name, ipc.tTasks.find((x) => x.id === t.parentId)?.title].filter(Boolean).join(" / ");
       const when = t.taskType === "repeat" && t.dueDate ? `下一次 ${pSlash(t.dueDate)}` : t.startDate && t.dueDate ? `${pSlash(t.startDate)} 至 ${pSlash(t.dueDate)}` : t.startDate ? `${pSlash(t.startDate)} 起` : t.dueDate ? `截止 ${pSlash(t.dueDate)}` : null;
-      const state = t.done ? "已完成" : t.taskType === "normal" ? "没完成" : t.taskType === "repeat" ? `做了 ${t.count} 次` : t.taskType === "checkin" ? `打卡 ${t.count} 天${t.loggedToday ? "，今天打过了" : ""}` : `${t.count}${t.target ? ` / ${t.target}` : ""}${t.unit ?? ""}`;
+      const state = t.done ? `已完成${t.doneAt ? `（${pSlash(toYmd(new Date(t.doneAt)))}）` : ""}` : t.taskType === "normal" ? "没完成" : t.taskType === "repeat" ? `做了 ${t.count} 次` : t.taskType === "checkin" ? `打卡 ${t.count} 天${t.loggedToday ? "，今天打过了" : ""}` : `${t.count}${t.target ? ` / ${t.target}` : ""}${t.unit ?? ""}`;
       return [{ label: "任务", value: t.title }, { label: "在", value: place }, { label: "时间", value: when }, { label: "内容", value: t.note, long: true }, ...(fresh ? [] : [{ label: "状态", value: state }])];
     }
     case "job": {

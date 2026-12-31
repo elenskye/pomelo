@@ -22,6 +22,8 @@ export function DateInput(props: {
   clearable?: boolean;
   min?: string;
   max?: string;
+  /** In a list row: only the date, no box. */
+  bare?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
@@ -90,12 +92,15 @@ export function DateInput(props: {
             setOpen(true);
           }
         }}
-        className={`pm-field pm-compact inline-flex items-center gap-2 text-sm tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring ${open ? "is-focus" : ""}`}
-        data-hand="field"
-        data-seed="1416"
+        className={
+          props.bare
+            ? `rounded px-1 text-sm tabular-nums outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring ${open ? "bg-muted" : ""}`
+            : `pm-field pm-compact inline-flex items-center gap-2 text-sm tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring ${open ? "is-focus" : ""}`
+        }
+        {...(props.bare ? {} : { "data-hand": "field", "data-seed": "1416" })}
       >
         <span className={props.value ? "" : "text-muted-foreground"}>{props.value ? slashDate(props.value) : "年 / 月 / 日"}</span>
-        <CalendarDays size={14} className="ml-auto shrink-0 text-muted-foreground" />
+        {!props.bare && <CalendarDays size={14} className="ml-auto shrink-0 text-muted-foreground" />}
       </button>
       {props.clearable && props.value && (
         <button
