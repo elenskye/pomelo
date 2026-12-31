@@ -202,6 +202,9 @@ pub fn update(conn: &Connection, id: i64, patch: BookPatch) -> Result<Book, Stri
     kinds::check(conn, KEY, f.kind_id)?;
     common::auto_finished(conn, f.status, old.status == Status::Done, &mut f.finished_year, year_given, 4)?;
     let tx = common::Tx::begin(conn)?;
+    if f.title != old.title {
+        links::before_gone(&tx, &[(KEY, id)])?;
+    }
     tx.execute(
         "UPDATE books SET title = ?1, author = ?2, country = ?3, kind_id = ?4, status = ?5, rating = ?6,
            finished_year = ?7, note = ?8, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')

@@ -11,18 +11,18 @@ import { errorText, useToast } from "@/shared/feedback";
 import { attachmentsApi } from "@/shared/attachments/api";
 import { useDropTarget } from "@/shared/attachments/target";
 import { useOpenThing } from "@/shared/links/LinkParts";
-import { LINKS_KEY, linksApi, linksChanged, shortDay, targetOf, useBacklinks, type Ask, type LinkModule } from "@/shared/links/links";
+import { foundIn, LINKS_KEY, linksApi, linksChanged, shortDay, targetOf, useBacklinks, type Ask, type LinkModule, type Pick, type Thing } from "@/shared/links/links";
 import { api } from "@/shared/ipc";
 import { showDialog } from "@/shared/dialog";
 import { Button } from "@/shared/ui";
 import { ARTICLES_KEY, nativeSaved, oneKey, type Article } from "./api";
 import type { EditorHandle, EditorProps } from "./types";
 import { NativeBody } from "./NativeBody";
-import { NativeTools, type NativeAsk, type NativeSuggest, type ToolsHandle } from "./NativeTools";
+import { NativeTools, type NativeAsk, type NativePicked, type NativeSuggest, type ToolsHandle } from "./NativeTools";
 
 export type Stuck = { kind: "stuck"; open: number; id: number | null; seed: string };
 type Opened = { kind: "open"; article: Article | null } | Stuck | { kind: "gone" };
-type Target = { open: number } & ({ kind: "web" | "link" | "tag"; to: string } | { kind: "file" | "note"; id: number } | { kind: "record"; module: LinkModule; id: number } | { kind: "fold"; to: number } | { kind: "carry"; on: boolean } | { kind: "pin" } | { kind: "targets"; to: string[] } | NativeAsk | NativeSuggest);
+type Target = { open: number } & ({ kind: "web" | "link" | "tag"; to: string } | { kind: "file" | "note"; id: number } | { kind: "record"; module: LinkModule; id: number } | { kind: "fold"; to: number } | { kind: "carry"; on: boolean } | { kind: "pin" } | { kind: "targets"; to: string[] } | NativeAsk | NativeSuggest | NativePicked);
 type SaveResult = "ok" | "failed" | "conflict" | "composing";
 let sequence = Date.now();
 
@@ -66,7 +66,7 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & NativeProps>(
   // What the article's links name, asked again with whatever links show; the editor says when they name something else
   // (Tools.swift `aim`). Kept nowhere longer: the article may be encrypted.
   const [targets, setTargets] = useState<string[]>([]);
-  const article = props.article?.id ?? null;
+  const article = props.article?.id ?? props.adopt?.id ?? null;
   const things = useQuery({ queryKey: [...LINKS_KEY, "things", article, ...targets], enabled: ready !== null && targets.length > 0, staleTime: 0, gcTime: 0, queryFn: async () => {
     const from: Ask["from"] = article === null ? null : ["articles", article];
     const found = await linksApi.lookup(targets.map((target) => ({ target, from })));
@@ -88,11 +88,12 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & NativeProps>(
     else if (t.kind === "targets") setTargets(t.to);
     else if (t.kind === "ask") tools.current?.ask(t);
     else if (t.kind === "suggest") tools.current?.suggest(t);
+    else if (t.kind === "picked") chose({ target: t.to, module: t.module, id: t.id });
     else if (t.kind === "carry") carried.current?.(t.on);
     else if (t.kind === "note") openThing({ module: "notes", id: t.id, title: "" });
     else if (t.kind === "link") {
       const to = t.to.trim();
-      const [hit] = await linksApi.lookup([{ target: to, from: now.current.article ? ["articles", now.current.article.id] : null }]);
+      const [hit] = await linksApi.lookup([{ target: to, from: id.current !== null ? ["articles", id.current] : null }]);
       if (active.current !== t.open) return;
       if (hit) openThing(hit);
       else toast(`找不到「${targetOf(to).name}」`);
@@ -275,6 +276,16 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & NativeProps>(
       }
     } catch (e) { report(e); return "failed" as const; }
   };
+  // Picked from a list, and the name alone says another one (two have it; or that link had lost its thing): kept with the
+  // article once the link is in its saved text.
+  const chose = (p: Pick) => void (async () => {
+    const target = foundIn(`[[${p.target}]]`)[0]?.target ?? p.target, open = active.current;
+    const says = async () => (await linksApi.lookup([{ target, from: id.current !== null ? ["articles", id.current] : null }]))[0];
+    const same = (t: Thing | null) => t?.module === p.module && t.id === p.id;
+    if (same(await says()) || (await save("native_flush")) !== "ok" || active.current !== open || id.current === null || same(await says())) return;
+    await linksApi.repick(id.current, { target, module: p.module, id: p.id });
+    linksChanged(qc);
+  })().catch(report);
   const saver: LeaveSaver = {
     native: true,
     leave: () => save("native_leave"),
@@ -294,16 +305,16 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & NativeProps>(
       carried.current = told;
       void send({ act: "carry", ...box, gx: at.x, gy: at.y }).catch(console.error);
     },
-    end: (at, line) => {
+    end: (at, line, note) => {
       carried.current = null;
-      return send<boolean>({ act: "drop", ...at, line }).then((ok) => ok === true);
+      return send<boolean>({ act: "drop", ...at, line }).then((ok) => { if (ok && note) chose(note); return ok === true; });
     },
   } }));
   return (
     <div ref={root} className={`ar-editor ${dropping ? "dropping" : ""}`}>
       {props.head}
       {ready !== null && <NativeBody key={ready} open={ready} look={props.look} />}
-      {ready !== null && <NativeTools key={`t${ready}`} open={ready} editor={props} id={() => id.current} save={async () => (await save("native_flush")) === "ok"} send={send} handle={tools} />}
+      {ready !== null && <NativeTools key={`t${ready}`} open={ready} editor={props} id={() => id.current} save={async () => (await save("native_flush")) === "ok"} send={send} chose={chose} handle={tools} />}
       {conflict && <dialog ref={dialog} onCancel={(e) => { e.preventDefault(); if (!resolving) done(false); }} onClick={(e) => {
         const r = e.currentTarget.getBoundingClientRect();
         if (e.target === e.currentTarget && !resolving && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) done(false);

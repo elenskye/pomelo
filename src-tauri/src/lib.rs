@@ -584,6 +584,7 @@ pub fn run() {
             modules::links::links_suggest,
             modules::links::links_backlinks,
             modules::links::links_thing,
+            modules::links::article_link_pick,
             modules::kinds::kinds_list,
             modules::kinds::kinds_create,
             modules::kinds::kinds_rename,

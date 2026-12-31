@@ -104,6 +104,24 @@ func registerToolsTests() {
     try equal(try b.act(1, ["act": "write", "from": 0, "to": 1, "rev": e.document.revision, "text": "别的"]), "false")
     try equal(e.document.string, was)
   }
+  check("tools: which one was taken from the list is said, and whose text it is goes with a note set in") {
+    let b = Bridge(), e = b.h.editor
+    try b.show("", at: 0)
+    b.h.window?.makeFirstResponder(e.text)
+    for c in "[[测" { e.text.insertText(String(c), replacementRange: NSRange(location: NSNotFound, length: 0)); RunLoop.main.run(until: Date().addingTimeInterval(0.004)) }
+    let no = b.told("suggest")!["no"] as! Int
+    try b.act(1, ["act": "suggested", "no": no, "items": [["title": "测试", "mark": "articles", "insert": "测试", "id": 4], ["title": "测试", "mark": "articles", "insert": "测试", "id": 9]]])
+    let down = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "", charactersIgnoringModifiers: "", isARepeat: false, keyCode: 125)!
+    let enter = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0, context: nil, characters: "\r", charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36)!
+    try expect(e.bars.suggests.key(down) && e.bars.suggests.key(enter), "the list's keys")
+    try equal(e.document.string, "[[测试]]")
+    let t = b.told("picked")!
+    try equal([t["to"] as? String, t["module"] as? String], ["测试", "articles"])
+    try equal(t["id"] as? Int, 9)
+    e.document.load("![[念念不忘/一条]]\n\n尾")
+    e.text.drawings.article = 7
+    try equal(e.text.renderKey(0..<1)?.article, 7)
+  }
   check("tools: written into the cell it was asked in") {
     let b = Bridge(), text = "| 甲乙 | 丙 |\n| --- | --- |\n| 一 | 二 |"
     try b.show(text, at: 0)

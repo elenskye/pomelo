@@ -126,8 +126,8 @@ func registerRenderTests() {
     try equal(came, [key("a"), key("b")])
     try expect(picture(r.get(key("a"))) != nil, "cached")
     try equal(fake.asked.count, 2)
-    // whatever changes the look, or the version of the note, is another key
-    var v = key("a"); v.version = "2"
+    // whatever changes the look, or the article a note stands in, is another key
+    var v = key("a"); v.article = 2
     try expect(r.get(key("a", dark: true)) == nil && r.get(v) == nil, "its own")
     try expect(Renders(nil).get(key("a")) == nil, "no source")
   }
@@ -225,7 +225,7 @@ func registerRenderTests() {
     guard case .spans(let x)? = r.get(a), case .spans(let y)? = r.get(b) else { throw Failure(what: "spans") }
     try equal([x.last!.range.location, y.last!.range.location], [13, 14])
     var v = key("a"), w = key("a")
-    (v.version, w.version) = ("é", "e\u{301}")
+    (v.colour, w.colour) = ("é", "e\u{301}")
     try expect(v != w && key("", .mark("é")) != key("", .mark("e\u{301}")) && key("", .code(lang: "é")) != key("", .code(lang: "e\u{301}")), "wherever it is")
     try expect(a == key(one, .code(lang: "js")) && key("a", .note) != key("a", .diagram) && key("a") != key("a", .math(display: true)), "the rest as ever")
   }

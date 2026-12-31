@@ -79,8 +79,8 @@ final class Drawings {
   /// (another text is coming in)
   func forgetLinks() { links = [:] }
 
-  /// Which version of a set-in note is asked for (its target → anything that changes with it).
-  var versions: [String: String] = [:]
+  /// Whose text it is (0: a new one): two articles may set in different notes by the same target (links.rs).
+  var article = 0
 
   /// It is asked for the first time only: what had to make room for others would push those out again, and so on.
   func get(_ k: RenderKey) -> Rendered? {

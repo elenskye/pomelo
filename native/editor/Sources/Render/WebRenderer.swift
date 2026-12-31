@@ -205,6 +205,6 @@ final class WebRenderer: NSObject, RenderSource, WKScriptMessageHandler {
     case .note: kind = "note"
     case .mark(let m): (kind, mark) = ("mark", m)
     }
-    return ["kind": kind, "source": key.source, "display": display, "lang": lang, "mark": mark, "size": Double(key.size), "width": Double(key.width), "dark": key.dark, "colour": key.colour]
+    return ["kind": kind, "source": key.source, "display": display, "lang": lang, "mark": mark, "size": Double(key.size), "width": Double(key.width), "dark": key.dark, "colour": key.colour, "article": key.article]
   }
 }

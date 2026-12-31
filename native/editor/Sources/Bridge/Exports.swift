@@ -252,7 +252,7 @@ func editorFrame(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ x: Double, _ y:
 @_cdecl("pomelo_editor_load")
 func editorLoad(
   _ p: UnsafeMutableRawPointer, _ open: UInt64, _ old: UInt64, _ text: UnsafePointer<UInt8>, _ n: Int, _ readOnly: Bool, _ caret: Int,
-  _ spot: UnsafePointer<UInt8>?, _ spotN: Int, _ same: Bool, _ given: UnsafePointer<UInt8>?, _ givenN: Int
+  _ spot: UnsafePointer<UInt8>?, _ spotN: Int, _ same: Bool, _ given: UnsafePointer<UInt8>?, _ givenN: Int, _ article: Int
 ) -> Bool {
   let h = host(p)
   guard h.open == old, old == 0 || h.editor.frozen else { return false }
@@ -269,6 +269,7 @@ func editorLoad(
   h.away = true
   h.editor.frozen = true
   h.give(given, givenN)
+  h.editor.text.drawings.article = article
   h.editor.load(String(decoding: UnsafeBufferPointer(start: text, count: n), as: UTF8.self))
   h.editor.readOnly = readOnly
   h.editor.frozen = false

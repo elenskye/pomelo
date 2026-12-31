@@ -528,11 +528,11 @@ pub(crate) fn names_in(text: &str) -> HashSet<String> {
     out
 }
 
-fn hex(b: &[u8]) -> String {
+pub(super) fn hex(b: &[u8]) -> String {
     b.iter().map(|x| format!("{x:02x}")).collect()
 }
 
-fn unhex(s: &str) -> Option<Vec<u8>> {
+pub(super) fn unhex(s: &str) -> Option<Vec<u8>> {
     if !s.len().is_multiple_of(2) {
         return None;
     }
@@ -797,6 +797,10 @@ fn put_text(conn: &Connection, id: i64, text: &str, key: Option<&Key>) -> Result
     let text = clean_content(text)?;
     let r = load(conn, id)?;
     let title = title_of(&text);
+    // (in its first minutes a title is still being typed: on its way it may be another's for a moment)
+    if title.to_lowercase() != r.title.to_lowercase() && conn.query_row("SELECT ?1 < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-10 minutes')", [&r.created_at], |x| x.get(0)).map_err(err)? {
+        super::links::before_gone(conn, &[(KEY, id)])?;
+    }
     match &r.sealed {
         None => conn.execute(&format!("UPDATE articles SET content = ?1, title = ?2, updated_at = {NOW} WHERE id = ?3"), params![text, title, id]),
         Some(_) => {
@@ -805,8 +809,9 @@ fn put_text(conn: &Connection, id: i64, text: &str, key: Option<&Key>) -> Result
         }
     }
     .map_err(err)?;
-    if r.sealed.is_none() {
-        super::links::wrote(conn, (KEY, id), &text, &[])?;
+    match (&r.sealed, key) {
+        (Some(old), Some(k)) => super::links::wrote_locked(conn, id, k, &vault::unseal_article(k, old)?, &r.updated_at, &text)?,
+        _ => super::links::wrote(conn, (KEY, id), &text, &[])?,
     }
     tags::sync(conn, &TABLES, id, &tags::tags_in(&text, true))
 }
@@ -980,12 +985,12 @@ pub fn set_locked(conn: &Connection, id: i64, lock: bool, key: &Key) -> Result<A
     match (&r.sealed, lock) {
         (None, true) => {
             conn.execute("UPDATE articles SET sealed = ?1, content = '' WHERE id = ?2", params![vault::seal_article(key, &r.content), id]).map_err(err)?;
-            super::links::forget(conn, (KEY, id))?;
+            super::links::locked(conn, id, key, &r.content)?;
         }
         (Some(blob), false) => {
             let text = vault::unseal_article(key, blob)?;
             conn.execute("UPDATE articles SET content = ?1, sealed = NULL WHERE id = ?2", params![text, id]).map_err(err)?;
-            super::links::unlocked(conn, id, &text)?;
+            super::links::unlocked(conn, id, key, &text)?;
         }
         _ => {}
     }

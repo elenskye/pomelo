@@ -40,6 +40,8 @@ type Job = {
   width: number;
   dark: boolean;
   colour: string;
+  /** The article a set-in note stands in; 0: none yet. */
+  article: number;
 };
 type Spot = { x: number; y: number; w: number; h: number; action: string };
 /** `scale`: how many times larger than w × h it stands in the window. */
@@ -123,7 +125,7 @@ async function draw(job: Job): Promise<Answer> {
       return shown(".diagram > svg");
     }
     case "note": {
-      const [[found], sticker] = await Promise.all([linksApi.lookup([{ target: job.source, from: null }]), stickers(), palette()]);
+      const [[found], sticker] = await Promise.all([linksApi.lookup([{ target: job.source, from: job.article ? ["articles", job.article] : null }]), stickers(), palette()]);
       if (found?.module !== "notes") return { gone: true };
       await show(noteCardHtml(found, sticker), job);
       // (its shadow is 1 px under it)

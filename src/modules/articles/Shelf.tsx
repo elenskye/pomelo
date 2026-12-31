@@ -10,7 +10,7 @@ import { errorText, useToast } from "@/shared/feedback";
 import { IconButton, SearchInput } from "@/shared/ui";
 import { useNotes, useOverview, type Note } from "@/modules/notes/api";
 import { NoteBody } from "@/modules/notes/NoteBody";
-import { linksApi } from "@/shared/links/links";
+import { linksApi, type Thing } from "@/shared/links/links";
 import { LinkLookup, LinkMark } from "@/shared/links/LinkParts";
 import { pad } from "@/shared/dates";
 import { listDate } from "./api";
@@ -40,7 +40,7 @@ export function Shelf(props: {
   const tags = useOverview().data?.tags ?? [];
   const toast = useToast();
   const [drag, setDrag] = useState<Drag | null>(null);
-  const targetOf = useRef(new Map<number, string>());
+  const targetOf = useRef(new Map<number, Thing>());
   const copy = useRef<HTMLDivElement>(null);
   const drop = useRef<(() => void) | null>(null);
   useEffect(() => () => drop.current?.(), []);
@@ -63,7 +63,7 @@ export function Shelf(props: {
       setTimeout(() => { if (d) setDrag(d = { ...d, flat: false }); }, 80);
     }));
     // what the note is written as in a link (asked now, there by the time it's dropped)
-    if (!targetOf.current.has(n.id)) void linksApi.thing("notes", n.id).then((t) => t && targetOf.current.set(n.id, t.target));
+    if (!targetOf.current.has(n.id)) void linksApi.thing("notes", n.id).then((t) => t && targetOf.current.set(n.id, t));
     const move = (ev: PointerEvent) => {
       if (!d && Math.hypot(ev.clientX - sx, ev.clientY - sy) < 6) return;
       const first = !d;
@@ -85,7 +85,7 @@ export function Shelf(props: {
       stop();
       if (!d) return;
       const target = targetOf.current.get(n.id);
-      void carry.end(target ? { x: ev.clientX, y: ev.clientY } : null, target ? `![[${target}]]` : null).catch((e) => toast(errorText(e), "error"));
+      void carry.end(target ? { x: ev.clientX, y: ev.clientY } : null, target ? `![[${target.target}]]` : null, target).catch((e) => toast(errorText(e), "error"));
       if (!target) toast("这条还没准备好", "error");
     };
     const cancel = () => {

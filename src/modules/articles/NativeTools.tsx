@@ -12,13 +12,14 @@ import { handNs } from "@/shared/hand";
 import { languages } from "@/shared/highlight";
 import { ClipBox } from "@/shared/links/ClipBox";
 import { LinkPicker, linkable, linkText } from "@/shared/links/LinkPicker";
-import { dayText, escapeName, linksApi } from "@/shared/links/links";
+import { dayText, linksApi, type LinkModule, type Pick } from "@/shared/links/links";
 import { markSvg } from "@/shared/marks";
-import { articlesApi } from "./api";
 import type { EditorProps } from "./types";
 
 /** Chosen in a menu of the editor's: about these words, at this place on the page, in this revision. */
 export type NativeAsk = { kind: "ask"; what: "clip" | "link" | "icons" | "siteIcons"; from: number; to: number; rev: number; words: string; left: number; top: number; bottom: number };
+/** One of those was taken. */
+export type NativePicked = { kind: "picked"; to: string; module: LinkModule; id: number };
 export type NativeSuggest = { kind: "suggest"; no: number; what: "link" | "tag" | "lang"; query: string };
 export type NativeDo = <T>(what: object) => Promise<T | null>;
 
@@ -34,11 +35,11 @@ function dress(sizes: [number, number][]) {
 
 export type ToolsHandle = { ask: (a: NativeAsk) => void; suggest: (s: NativeSuggest) => void };
 
-export function NativeTools(props: { open: number; editor: EditorProps; id: () => number | null; save: () => Promise<boolean>; send: NativeDo; handle: React.RefObject<ToolsHandle | null> }) {
+export function NativeTools(props: { open: number; editor: EditorProps; id: () => number | null; save: () => Promise<boolean>; send: NativeDo; chose: (p: Pick) => void; handle: React.RefObject<ToolsHandle | null> }) {
   const { editor: p, send } = props;
   const toast = useToast();
   const [hidden] = useHiddenModules();
-  const [clip, setClip] = useState<{ at: Anchor; text: string } | null>(null);
+  const [clip, setClip] = useState<{ at: Anchor; text: string; to?: Pick } | null>(null);
   const [linking, setLinking] = useState<NativeAsk | null>(null);
   const [icons, setIcons] = useState<NativeAsk | null>(null);
   // a box closed: the keyboard goes back to the text, unless it was taken elsewhere
@@ -52,8 +53,8 @@ export function NativeTools(props: { open: number; editor: EditorProps; id: () =
   useEffect(() => { void send<[number, number][]>({ act: "sizes" }).then((s) => s && send({ act: "dress", ...dress(s) })).catch(console.error); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { void send({ act: "bar", mode: p.readOnly ? "none" : p.look.bar }).catch(console.error); }, [p.look.bar, p.readOnly]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const write = (a: NativeAsk, from: number, to: number, text: string) =>
-    void send<boolean>({ act: "write", from, to, rev: a.rev, text }).then((ok) => { if (!ok) toast("正文变了，没写进去", "error"); }).catch(report);
+  const write = (a: NativeAsk, from: number, to: number, text: string, then?: () => void) =>
+    void send<boolean>({ act: "write", from, to, rev: a.rev, text }).then((ok) => { if (!ok) toast("正文变了，没写进去", "error"); else then?.(); }).catch(report);
   const anchor = (a: NativeAsk): Anchor => ({ left: a.left - 8, top: a.top, bottom: a.bottom });
   const clipNote = async (a: NativeAsk) => {
     const words = a.words.trim();
@@ -61,8 +62,8 @@ export function NativeTools(props: { open: number; editor: EditorProps; id: () =
     // (saved first, for the title the link names)
     await props.save();
     const id = props.id();
-    const title = id !== null ? (await articlesApi.get(id).catch(() => null))?.title : null;
-    setClip({ at: anchor(a), text: title ? `${words}\n来自 [[${escapeName(title)}]]\n` : `${words}\n` });
+    const it = id !== null ? await linksApi.thing("articles", id).catch(() => null) : null;
+    setClip({ at: anchor(a), ...(it?.title ? { text: `${words}\n来自 [[${it.target}]]\n`, to: it } : { text: `${words}\n` }) });
   };
   props.handle.current = {
     ask: (a) => {
@@ -72,9 +73,9 @@ export function NativeTools(props: { open: number; editor: EditorProps; id: () =
       else setIcons(a);
     },
     suggest: (s) => {
-      const answer = (items: { title: string; mark: string | null; insert: string; meta?: string | null }[]) => void send({ act: "suggested", no: s.no, items }).catch(console.error);
+      const answer = (items: { title: string; mark: string | null; id?: number; insert: string; meta?: string | null }[]) => void send({ act: "suggested", no: s.no, items }).catch(console.error);
       if (s.what === "link") {
-        void linksApi.suggest(s.query, hidden, p.article ? ["articles", p.article.id] : null).then((r) => answer(r.map((t) => ({ title: t.title || "无标题", mark: t.module, insert: t.target, meta: (t.module === "articles" || t.module === "notes" ? dayText(t.date) : t.meta) || null })))).catch(() => answer([]));
+        void linksApi.suggest(s.query, hidden, p.article ? ["articles", p.article.id] : null).then((r) => answer(r.map((t) => ({ title: t.title || "无标题", mark: t.module, id: t.id, insert: t.target, meta: (t.module === "articles" || t.module === "notes" ? dayText(t.date) : t.meta) || null })))).catch(() => answer([]));
         return;
       }
       if (s.what === "lang") {
@@ -87,8 +88,8 @@ export function NativeTools(props: { open: number; editor: EditorProps; id: () =
   };
   return (
     <>
-      {clip && <ClipBox at={clip.at} text={clip.text} onClose={() => setClip(null)} />}
-      {linking && <LinkPicker at={anchor(linking)} except={p.article ? ["articles", p.article.id] : null} onPick={(t) => { setLinking(null); write(linking, linkable(linking.words) ? linking.from : linking.to, linking.to, linkText(t.target, linkable(linking.words) ? linking.words : "")); }} onClose={() => setLinking(null)} />}
+      {clip && <ClipBox at={clip.at} text={clip.text} to={clip.to} onClose={() => setClip(null)} />}
+      {linking && <LinkPicker at={anchor(linking)} except={p.article ? ["articles", p.article.id] : null} onPick={(t) => { setLinking(null); write(linking, linkable(linking.words) ? linking.from : linking.to, linking.to, linkText(t.target, linkable(linking.words) ? linking.words : ""), () => props.chose(t)); }} onClose={() => setLinking(null)} />}
       {icons && <MdMenu x={icons.left} y={icons.bottom + 6} formats={[]} libraries={[icons.what === "icons" ? "pomelo" : "site"]} host={document.body} onFormat={() => {}} onInsert={(text) => write(icons, icons.from, icons.to, text)} onClose={() => setIcons(null)} />}
     </>
   );

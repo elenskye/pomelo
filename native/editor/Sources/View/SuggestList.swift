@@ -14,6 +14,8 @@ struct Suggestion: Equatable {
   var insert: String
   /// A soft line under it.
   var meta: String?
+  /// Which one it is there (a link's): others may have its name.
+  var id: Int?
 }
 
 /// Something being typed right before the caret, in a line (or a cell's words) up to there: from where on, what of it is there.
@@ -52,6 +54,8 @@ final class Suggests {
   private weak var editor: EditorView?
   /// The page's: what fits, best first; the answer may take its time.
   var ask: ((SuggestKind, String, @escaping ([Suggestion]) -> Void) -> Void)?
+  /// One was taken.
+  var took: ((Suggestion) -> Void)?
   private(set) var list: SuggestList?
   /// What the list is for, or was asked for.
   private var typing: Typing?, at = 0, cell: CellPlace?
@@ -194,6 +198,7 @@ final class Suggests {
     e.document.history.cut()
     done = start
     close()
+    took?(s)
   }
 
   // MARK: stickers

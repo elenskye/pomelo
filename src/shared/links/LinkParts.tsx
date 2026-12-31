@@ -81,13 +81,13 @@ export function BacklinkList(props: { module: string; id: number }) {
   const { data = [] } = useBacklinks(props.module, props.id);
   const open = useOpenThing();
   const [hidden] = useHiddenModules();
-  const [jot, setJot] = useState<{ at: Anchor; text: string } | null>(null);
+  const [jot, setJot] = useState<{ at: Anchor; to: Thing } | null>(null);
   const notes = !hidden.includes("notes");
   if (!data.length && !notes) return null;
   const start = async (e: React.MouseEvent<HTMLElement>) => {
     const at = buttonAnchor(e.currentTarget);
     const t = await linksApi.thing(props.module, props.id).catch(() => null);
-    if (t) setJot({ at, text: `[[${t.target}]] ` });
+    if (t) setJot({ at, to: t });
   };
   return (
     <Field
@@ -100,7 +100,7 @@ export function BacklinkList(props: { module: string; id: number }) {
         ) : undefined
       }
     >
-      {jot && <ClipBox at={jot.at} text={jot.text} label="记一条" onClose={() => setJot(null)} />}
+      {jot && <ClipBox at={jot.at} text={`[[${jot.to.target}]] `} to={jot.to} label="记一条" onClose={() => setJot(null)} />}
       <div className="pm-bkl">
         {data.map((b) => (
           <button key={`${b.module}${b.id}`} type="button" className="pm-bkr" onClick={() => open(b)}>

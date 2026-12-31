@@ -11,9 +11,10 @@ import { useLeaveGuard } from "@/app/leave";
 import { Button } from "@/shared/ui";
 import { useNoteMutations, useOverview } from "@/modules/notes/api";
 import { LinkMark } from "./LinkParts";
+import { dropPicks, picked, type Pick } from "./links";
 import "./links.css";
 
-export function ClipBox(props: { at: Anchor; text: string; label?: string; onClose: () => void }) {
+export function ClipBox(props: { at: Anchor; text: string; /** What the link in it is to. */ to?: Pick; label?: string; onClose: () => void }) {
   const [draft, setDraft] = useState(props.text);
   // what was written here goes with the page: leaving asks first (app/leave.tsx)
   useLeaveGuard(() => draft !== props.text && draft.trim() !== "");
@@ -24,6 +25,8 @@ export function ClipBox(props: { at: Anchor; text: string; label?: string; onClo
   const box = useRef<HTMLDivElement>(null);
   const { style: place, grab } = useDragFit(box, props.at);
   useEffect(() => {
+    dropPicks(null);
+    if (props.to) picked(null, props.to);
     requestAnimationFrame(() => {
       editor.current?.focus();
       editor.current?.select(props.text.length);

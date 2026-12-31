@@ -22,6 +22,7 @@ import { NOTES_KEY, useNoteMutations, useNotes, useOverview, useSimilarNotes, ty
 import { LiteEditor, type LiveTextHandle } from "@/shared/editor/LiteEditor";
 import { excerpt } from "./NoteBody";
 import { LinkLookup } from "@/shared/links/LinkParts";
+import { dropPicks } from "@/shared/links/links";
 
 /** 柚子链接 in a new note: nothing to leave out. */
 const NEW_NOTE = { except: null };
@@ -72,6 +73,7 @@ function Composer(props: { tags: string[]; activeTag: string | null; quoting: Br
     prefill.current = next;
   }, [props.activeTag]);
   const empty = !draft.trim() || draft === prefill.current;
+  useEffect(() => dropPicks(null), []);
   // leaving the page with a note not yet 记下 asks first (app/leave.tsx)
   useLeaveGuard(() => !empty || files.length > 0);
   const submit = () => {

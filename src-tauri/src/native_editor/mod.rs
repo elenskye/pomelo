@@ -18,7 +18,7 @@ extern "C" {
     fn pomelo_editor_attach(web: *mut c_void, due: extern "C" fn(u64), moved: extern "C" fn(u64), opened: extern "C" fn(u64, *const u8, usize), attach: extern "C" fn(u64, u64, bool, *const u8, usize), active: extern "C" fn()) -> *mut c_void;
     fn pomelo_editor_lang(e: *mut c_void, lang: *const u8, n: usize);
     fn pomelo_editor_frame(e: *mut c_void, open: u64, x: f64, y: f64, w: f64, h: f64);
-    fn pomelo_editor_load(e: *mut c_void, open: u64, old: u64, text: *const u8, n: usize, read_only: bool, caret: isize, spot: *const u8, spot_n: usize, same: bool, files: *const u8, files_n: usize) -> bool;
+    fn pomelo_editor_load(e: *mut c_void, open: u64, old: u64, text: *const u8, n: usize, read_only: bool, caret: isize, spot: *const u8, spot_n: usize, same: bool, files: *const u8, files_n: usize, article: i64) -> bool;
     fn pomelo_editor_adopt(e: *mut c_void, open: u64, old: u64) -> bool;
     fn pomelo_editor_snap(e: *mut c_void, open: u64, freeze: i32, rev: *mut u64, n: *mut usize, out: *mut *mut c_void) -> i32;
     fn pomelo_editor_thaw(e: *mut c_void, open: u64);
@@ -53,8 +53,8 @@ pub(super) struct Snap { rev: u64, text: String }
 pub(super) enum Frozen { Snap(Snap), Composing, Gone }
 /// Where an article opens. Only a new one takes the keyboard.
 pub(super) enum Start { New(usize), Top, Left { spot: Spot, same: bool } }
-/// An article for the editor to show; `files`: its attachments, by the name its text has.
-pub(super) struct Page { text: String, read_only: bool, start: Start, files: Files }
+/// An article for the editor to show (`id`: 0, a new one); `files`: its attachments, by the name its text has.
+pub(super) struct Page { id: i64, text: String, read_only: bool, start: Start, files: Files }
 pub(super) trait Editor {
     fn peek(&self, open: u64) -> Option<Snap>;
     fn freeze(&self, open: u64) -> Frozen;
@@ -136,7 +136,7 @@ impl Editor for Native {
         };
         let files = json(&page.files);
         on_main(move || with(false, |e| unsafe {
-            pomelo_editor_load(e, open, old, page.text.as_ptr(), page.text.len(), page.read_only, caret, spot.as_ptr(), spot.len(), same, files.as_ptr(), files.len())
+            pomelo_editor_load(e, open, old, page.text.as_ptr(), page.text.len(), page.read_only, caret, spot.as_ptr(), spot.len(), same, files.as_ptr(), files.len(), page.id)
         }))
     }
     fn spot(&self, open: u64) -> Option<(u64, Spot)> {
@@ -293,6 +293,7 @@ impl Coordinator {
         };
         let text = more.as_deref().unwrap_or_else(|| article.as_ref().map_or(seed.as_str(), |a| a.content.as_str()));
         let page = Page {
+            id: article.as_ref().map_or(0, |a| a.id),
             text: text.into(),
             read_only: article.as_ref().is_some_and(|a| a.trashed_at.is_some()),
             start: match &article {

@@ -30,7 +30,7 @@ extension EditorTextView {
     let p = document.parsed, theme = styler.theme
     func text(_ r: Range<Int>) -> String { r.isEmpty ? "" : p.string.substring(with: NSRange(location: p.starts[r.lowerBound], length: NSMaxRange(p.lineRange(r.upperBound - 1)) - p.starts[r.lowerBound])) }
     switch p.lines[lines.lowerBound].kind {
-    case .embed(let target): return RenderKey(kind: .note, source: target, size: theme.size, width: column, dark: drawings.dark, colour: "", version: drawings.versions[target] ?? "")
+    case .embed(let target): return RenderKey(kind: .note, source: target, size: theme.size, width: column, dark: drawings.dark, colour: "", article: drawings.article)
     case .math:
       var s = text(lines).trimmingCharacters(in: .whitespacesAndNewlines)
       if s.hasPrefix("$$") { s.removeFirst(2) }

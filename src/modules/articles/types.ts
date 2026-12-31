@@ -1,6 +1,7 @@
 // What the page (ArticlesPage.tsx, Shelf.tsx) and the writing box (NativeEditor.tsx) hand each other.
 import type { ReactNode } from "react";
 import type { LeaveSaver } from "@/app/leaveProtocol";
+import type { Pick } from "@/shared/links/links";
 import type { Article } from "./api";
 
 export type BarMode = "always" | "select";
@@ -17,8 +18,8 @@ export type EditorHandle = LeaveSaver & {
   /** 书架: the editor draws the dragged card itself (Carry.swift). `told`: it has it now; false: Esc put it back. */
   carry: {
     start: (box: { x: number; y: number; w: number; h: number }, grab: { x: number; y: number }, told: (on: boolean) => void) => void;
-    /** Let go: `line` goes into the text there (none: nothing does). */
-    end: (at: { x: number; y: number } | null, line: string | null) => Promise<boolean>;
+    /** Let go: `line` goes into the text there (none: nothing does), with the `note` in it. */
+    end: (at: { x: number; y: number } | null, line: string | null, note?: Pick) => Promise<boolean>;
   };
 };
 

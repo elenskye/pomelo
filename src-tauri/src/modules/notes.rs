@@ -595,7 +595,7 @@ pub fn validate_records(rec: &NotesRecord) -> Result<(), String> {
         let ctx = |e: String| format!("{LABEL}第 {} 条：{e}", i + 1);
         clean_content(&n.content).map_err(ctx)?;
         attachments::check_records(&n.attachments).map_err(ctx)?;
-        super::links::check_records(&n.links).map_err(ctx)?;
+        super::links::check_records(&n.links, &n.created_at).map_err(ctx)?;
         if let Some(s) = &n.created_at {
             check_stamp(s).map_err(ctx)?;
             if let Some(j) = stamps.insert(s, i) {

@@ -375,6 +375,7 @@ pub fn import_bear(conn: &Connection, dir: &Path, bear: &dyn Bear) -> Result<Rep
     let tx = Tx::begin(conn)?;
     let mut changed = BTreeMap::new();
     let mut made: Vec<(i64, String)> = Vec::new();
+    let mut binned = Vec::new();
     for n in readable {
         let title = n.shown();
         let text = n.content.as_deref().unwrap_or("").replace("\r\n", "\n").replace('\r', "\n");
@@ -418,9 +419,12 @@ pub fn import_bear(conn: &Connection, dir: &Path, bear: &dyn Bear) -> Result<Rep
         report.files += files.ids.len();
         if trashed.is_none() {
             made.push((id, title));
+        } else {
+            binned.push(id);
         }
     }
     dead_links(&tx, &made, &mut report)?;
+    crate::modules::links::binned(&tx, &binned, &made.iter().map(|(id, _)| *id).collect::<Vec<_>>())?;
     report.tags = tag_count(&tx, &made)?;
     report.fixes.extend(changed.into_iter().map(|((from, to), n)| format!("标签 #{from} 写成了 #{to}（{n} 处：Bear 里它们是同一个标签）")));
     tx.commit()?;
@@ -813,10 +817,11 @@ mod tests {
         Fake {
             notes: vec![
                 note(json!({"id": "A", "title": "东京的第三天", "locked": "no", "tags": ["#旅行", "#旅行/日本"], "created": "2026-11-06T01:00:00Z", "modified": "2026-11-07T02:00:00Z", "pins": ["global"], "location": "notes", "attachments": ["Big Fish.jpg"],
-                    "content": "# 东京的第三天\n#旅行/日本\n## 上午 <!-- {\"fold\":true} -->\n![](Big%20Fish.jpg)\n见 [[计划]] 和 [[不存在的]]"})),
+                    "content": "# 东京的第三天\n#旅行/日本\n## 上午 <!-- {\"fold\":true} -->\n![](Big%20Fish.jpg)\n见 [[计划]] 和 [[不存在的]] [[旧稿]]"})),
                 note(json!({"id": "B", "title": "计划", "locked": "no", "tags": ["#nus-iss/asd", "#NUS-ISS", "#multi word#"], "created": "2026-11-06T01:00:00Z", "modified": "2026-11-06T01:00:00Z", "pins": [], "location": "archive", "attachments": ["a.pdf"],
                     "content": "# 计划\n#nus-iss/asd 和 #multi word#"})),
                 note(json!({"id": "C", "title": "", "locked": "no", "tags": [], "created": "2026-11-01T00:00:00Z", "modified": "2026-11-02T00:00:00Z", "pins": [], "location": "trash", "attachments": [], "content": "# \n"})),
+                note(json!({"id": "E", "title": "旧稿", "locked": "no", "tags": [], "created": "2026-11-01T00:00:00Z", "modified": "2026-11-02T00:00:00Z", "pins": [], "location": "trash", "attachments": [], "content": "# 旧稿\n[[计划]]"})),
                 note(json!({"id": "D", "title": "锁着的", "locked": "yes", "tags": [], "created": "2026-11-01T00:00:00Z", "modified": "2026-11-02T00:00:00Z", "pins": [], "location": "notes", "attachments": []})),
             ],
             tags: vec!["#NUS-ISS".into(), "#nus-iss/asd".into(), "#旅行".into(), "#旅行/日本".into()],
@@ -830,9 +835,9 @@ mod tests {
         let dir = tmp();
         let bear = fake();
         let p = bear_preview(&c, &bear).unwrap();
-        assert_eq!((p.notes, p.archived, p.trashed, p.locked, p.files, p.here), (2, 1, 1, 1, 2, 0));
+        assert_eq!((p.notes, p.archived, p.trashed, p.locked, p.files, p.here), (2, 1, 2, 1, 2, 0));
         let r = import_bear(&c, &dir, &bear).unwrap();
-        assert_eq!((r.imported, r.files), (3, 2));
+        assert_eq!((r.imported, r.files), (4, 2));
         let all = list(&c, &Filter { view: Some("any".into()), ..Default::default() }).unwrap();
         let tokyo = all.iter().find(|s| s.title == "东京的第三天").unwrap();
         assert!(tokyo.pinned && tokyo.thumb.is_some());
@@ -857,7 +862,11 @@ mod tests {
         assert!(r.fixes.iter().any(|f| f.contains("#nus-iss/asd 写成了 #NUS-ISS/asd")));
         // once only
         assert!(import_bear(&c, &dir, &bear).unwrap_err().contains("只做一次"));
-        assert_eq!(bear_preview(&c, &bear).unwrap().here, 3);
+        assert_eq!(bear_preview(&c, &bear).unwrap().here, 4);
+        // the links in the trash, and to it, are to what they named there
+        let to = |from: i64, t: &str| c.query_row("SELECT to_article FROM links WHERE from_article = ?1 AND target = ?2", rusqlite::params![from, t], |r| r.get::<_, i64>(0)).unwrap();
+        let old = all.iter().find(|s| s.title == "旧稿").unwrap();
+        assert_eq!((to(tokyo.id, "旧稿"), to(old.id, "计划")), (old.id, plan.id));
         // the title ignores Bear's fold mark
         assert_eq!(super::super::title_of("## 上午 <!-- {\"fold\":true} -->"), "上午");
     }

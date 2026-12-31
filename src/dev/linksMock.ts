@@ -124,6 +124,10 @@ export function linkHandlers(d: LinkDeps) {
           .slice(0, 6)
           .map(([, t]) => clean(t));
       },
+      article_link_pick: (a: Args) => {
+        const p = a.pick as { target: string; module: LinkModule; id: number };
+        bound.set(key("articles", Number(a.id), p.target), { module: p.module, id: p.id });
+      },
       links_backlinks: (a: Args) => backlinks(String(a.module), Number(a.id)),
       links_thing: (a: Args) => clean(things().find((t) => t.module === (a.module as LinkModule) && t.id === Number(a.id)) ?? null),
     } as Record<string, (a: Args) => unknown>,

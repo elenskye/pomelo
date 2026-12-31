@@ -20,6 +20,9 @@ extension EditorHost {
       self.wonder = (self.wondered, done)
       self.say(["kind": "suggest", "no": self.wondered, "what": kind.rawValue, "query": query])
     }
+    b.suggests.took = { [weak self] s in
+      if let m = s.mark, let id = s.id { self?.say(["kind": "picked", "to": s.insert, "module": m, "id": id]) }
+    }
     editor.text.lang.told = { [weak self] in self?.say(["kind": "lang", "to": $0]) }
     let stepped = editor.text.stepped
     editor.text.stepped = { [weak self] in

@@ -35,11 +35,11 @@ struct RenderKey: Hashable {
   var dark: Bool
   /// CSS colour of the words around it (math, mark); "" when it doesn't matter.
   var colour: String
-  /// Which version of an embedded note; "" otherwise.
-  var version = ""
+  /// The article a set-in note stands in; 0 when it doesn't matter.
+  var article = 0
 
   static func == (a: RenderKey, b: RenderKey) -> Bool {
-    a.kind == b.kind && a.size == b.size && a.width == b.width && a.dark == b.dark && same(a.colour, b.colour) && same(a.version, b.version) && same(a.source, b.source)
+    a.kind == b.kind && a.size == b.size && a.width == b.width && a.dark == b.dark && same(a.colour, b.colour) && a.article == b.article && same(a.source, b.source)
   }
 }
 

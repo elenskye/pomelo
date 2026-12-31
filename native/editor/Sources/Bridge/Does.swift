@@ -48,7 +48,7 @@ func editorDo(_ p: UnsafeMutableRawPointer, _ open: UInt64, _ given: UnsafePoint
     h.editor.bars.restyle(h.editor.theme)
   case "bar":
     h.editor.barMode = a.mode.flatMap(BarMode.init) ?? .none
-  case "suggested": h.suggested(a.no ?? 0, (a.items ?? []).map { Suggestion(title: $0.title, mark: $0.mark, insert: $0.insert ?? $0.title, meta: $0.meta) })
+  case "suggested": h.suggested(a.no ?? 0, (a.items ?? []).map { Suggestion(title: $0.title, mark: $0.mark, insert: $0.insert ?? $0.title, meta: $0.meta, id: $0.id) })
   case "write":
     guard let from = a.from, let to = a.to, from >= 0, from <= to, let rev = a.rev, let text = a.text else { return answer(false) }
     return answer(h.write(text, NSRange(location: from, length: to - from), rev))

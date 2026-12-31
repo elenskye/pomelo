@@ -43,7 +43,7 @@ final class Bridge {
   func load(_ open: UInt64, _ text: String, caret: Int = -1, spot: Spot? = nil, same: Bool = true, files: [String: String] = [:]) -> Bool {
     if h.open != 0 { editorGiveUp(p, h.open); _ = h.editor.freeze() }
     let t = Array(text.utf8), s = spot.map { Array(try! JSONEncoder().encode($0)) } ?? [], f = Array(try! JSONEncoder().encode(files))
-    return editorLoad(p, open, h.open, t.isEmpty ? [0] : t, t.count, false, caret, s, s.count, same, f, f.count)
+    return editorLoad(p, open, h.open, t.isEmpty ? [0] : t, t.count, false, caret, s, s.count, same, f, f.count, 0)
   }
   var spot: Spot {
     var rev: UInt64 = 0

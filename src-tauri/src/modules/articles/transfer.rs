@@ -57,7 +57,7 @@ pub fn validate_records(rec: &ArticlesRecord) -> Result<(), String> {
         let ctx = |e: String| format!("{LABEL}第 {} 篇：{e}", i + 1);
         clean_content(&a.content).map_err(ctx)?;
         attachments::check_records(&a.attachments).map_err(ctx)?;
-        crate::modules::links::check_records(&a.links).map_err(ctx)?;
+        crate::modules::links::check_records(&a.links, &a.created_at).map_err(ctx)?;
         for s in [&a.created_at, &a.updated_at, &a.trashed_at].into_iter().flatten() {
             super::super::notes::check_stamp(s).map_err(ctx)?;
         }

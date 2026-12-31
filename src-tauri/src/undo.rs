@@ -39,9 +39,10 @@ impl History {
     }
 
     /// Steps (undone ones too) that changed this row are gone: what they hold must not come back.
-    fn drop_row(&mut self, table: &str, id: i64) {
+    /// `links`: the rows of `links` an article has: they go with it.
+    fn drop_row(&mut self, table: &str, id: i64, links: &[i64]) {
         // (one that can't be read goes too)
-        let keep = |e: &Entry| e.store != Store::Pomelo || touches(&e.forward, table, id).is_ok_and(|yes| !yes);
+        let keep = |e: &Entry| e.store != Store::Pomelo || touches(&e.forward, table, id, links).is_ok_and(|yes| !yes);
         self.undo.retain(keep);
         self.redo.retain(keep);
     }
@@ -88,6 +89,7 @@ fn apply(conn: &Connection, changeset: &[u8], check: bool) -> Result<(), String>
     let mut input: &[u8] = changeset;
     let r = crate::modules::common::Tx::begin(conn).and_then(|tx| {
         tx.apply_strm(&mut input, None::<fn(&str) -> bool>, |_: ConflictType, _| ConflictAction::SQLITE_CHANGESET_ABORT).map_err(err)?;
+        crate::modules::links::sweep(&tx)?;
         if check && tx.prepare("PRAGMA foreign_key_check").and_then(|mut st| st.exists([])).map_err(err)? {
             return Err("还有东西指着它".into());
         }
@@ -97,17 +99,23 @@ fn apply(conn: &Connection, changeset: &[u8], check: bool) -> Result<(), String>
     r.map_err(|_| "数据已经变了".to_string())
 }
 
-/// Whether a changeset has a row of `table` whose first column (its id) is `id`.
-fn touches(changeset: &[u8], table: &str, id: i64) -> Result<bool, String> {
+/// Whether a changeset has a row of `table` whose first column (its id) is `id`; or, for an article, one of its `links`
+/// (an update has only a row's id and what changed: by those it has now).
+fn touches(changeset: &[u8], table: &str, id: i64, links: &[i64]) -> Result<bool, String> {
     use rusqlite::fallible_streaming_iterator::FallibleStreamingIterator;
     let mut bytes: &[u8] = changeset;
     let input: &mut dyn std::io::Read = &mut bytes;
     let mut iter = rusqlite::session::ChangesetIter::start_strm(&input).map_err(err)?;
     while let Some(item) = iter.next().map_err(err)? {
         let op = item.op().map_err(err)?;
-        if op.table_name() != table { continue; }
-        let at = if op.code() == rusqlite::hooks::Action::SQLITE_INSERT { item.new_value(0) } else { item.old_value(0) };
-        if at.map_err(err)?.as_i64().map_err(err)? == id { return Ok(true); }
+        let (new, of_article) = (op.code() == rusqlite::hooks::Action::SQLITE_INSERT, table == "articles" && op.table_name() == "links");
+        if op.table_name() != table && !of_article { continue; }
+        let value = |col| if new { item.new_value(col) } else { item.old_value(col) };
+        let row = value(0).map_err(err)?.as_i64().map_err(err)?;
+        if of_article {
+            let whole = op.code() != rusqlite::hooks::Action::SQLITE_UPDATE;
+            if links.contains(&row) || whole && value(2).map_err(err)?.as_i64_or_null().map_err(err)? == Some(id) { return Ok(true); }
+        } else if row == id { return Ok(true); }
     }
     Ok(false)
 }
@@ -174,8 +182,15 @@ impl AppState {
     /// have its text in the clear, and are there until the app quits).
     pub(crate) fn with_no_undo_of<T>(&self, table: &str, id: i64, f: impl FnOnce(&Connection) -> Result<T, String>) -> Result<T, String> {
         self.with_db(|c| {
+            let links = |c: &Connection| -> Result<Vec<i64>, String> {
+                if table != "articles" { return Ok(vec![]); }
+                let mut st = c.prepare("SELECT id FROM links WHERE from_article = ?1").map_err(err)?;
+                let ids = st.query_map([id], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err);
+                ids
+            };
+            let had = links(c)?;
             let out = f(c)?;
-            self.history.lock().map_err(|_| "撤销记录异常，请重启 App".to_string())?.drop_row(table, id);
+            self.history.lock().map_err(|_| "撤销记录异常，请重启 App".to_string())?.drop_row(table, id, &[had, links(c)?].concat());
             Ok(out)
         })
     }
@@ -274,13 +289,32 @@ pub(crate) mod tests {
         undo(&c, &mut h).unwrap();
         assert!(h.contains_text("甲秘密"));
         h.push(Store::Youzi, "柚子的", vec![1, 2, 3]);
-        h.drop_row("articles", a);
+        h.drop_row("articles", a, &[]);
         assert!(!h.contains_text("甲秘密"));
         assert_eq!(h.undo.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["二", "柚子的"]);
         assert!(h.redo.is_empty());
         h.undo.pop();
         assert_eq!(undo(&c, &mut h).unwrap().as_deref(), Some("二"));
         assert_eq!(ar::get(&c, b, None).unwrap().content, "乙");
+    }
+
+    /// What it linked to is only in the steps of the things that went.
+    #[test]
+    fn steps_with_a_locked_articles_links_go_too() {
+        use crate::modules::{articles as ar, links};
+        let c = memory_db();
+        let mut h = History::default();
+        let new = |c: &Connection, text: &str| ar::create(c, ar::Patch { content: Some(text.into()), ..Default::default() }).unwrap().id;
+        let ids = |c: &Connection, a: i64| c.prepare("SELECT id FROM links WHERE from_article = ?1").unwrap().query_map([a], |r| r.get(0)).unwrap().collect::<Result<Vec<i64>, _>>().unwrap();
+        let (x, y) = (new(&c, "# 某某"), new(&c, "# 别的"));
+        let a = new(&c, "# 锁\n\n[[某某]]");
+        step(&c, &mut h, "删", |c| ar::delete(c, x));
+        step(&c, &mut h, "删别的", |c| ar::delete(c, y));
+        let had = ids(&c, a);
+        links::locked(&c, a, &crate::modules::vault::test_key(), "# 锁\n\n[[某某]]").unwrap();
+        h.drop_row("articles", a, &[had, ids(&c, a)].concat());
+        assert_eq!(h.undo.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["删别的"]);
+        assert_eq!(undo(&c, &mut h).unwrap().as_deref(), Some("删别的"));
     }
 
     #[test]

@@ -15,6 +15,7 @@ import { useNoteMutations, type Brief, type Note, type NoteTask } from "./api";
 import { LiteEditor } from "@/shared/editor/LiteEditor";
 import { NoteBody, placeIn } from "./NoteBody";
 import { BacklinkFold } from "@/shared/links/LinkParts";
+import { dropPicks, picksIn } from "@/shared/links/links";
 import { Menu, type MenuAt, type MenuRow } from "@/app/Menu";
 import { useLeaveGuard } from "@/app/leave";
 
@@ -103,9 +104,9 @@ export function NoteCard(props: {
   const card = useRef<HTMLElement>(null);
   const dropping = useAttachTarget(card, (fs) => setDraft((d) => d && { ...d, files: withFiles(d.files, fs) }), (e) => toast(errorText(e), "error"), editing);
 
-  const startEdit = (at?: number) => setDraft({ content: n.content, refs: n.refs, files: n.attachments, at });
+  const startEdit = (at?: number) => { dropPicks(n.id); setDraft({ content: n.content, refs: n.refs, files: n.attachments, at }); };
   const ids = (bs: { id: number }[]) => bs.map((b) => b.id).join();
-  const dirty = draft !== null && (draft.content !== n.content || ids(draft.refs) !== ids(n.refs) || ids(draft.files) !== ids(n.attachments));
+  const dirty = draft !== null && (draft.content !== n.content || ids(draft.refs) !== ids(n.refs) || ids(draft.files) !== ids(n.attachments) || picksIn(n.id, draft.content).length > 0);
   // leaving the page asks (app/leave.tsx); a filter, a search or another note opened asks in the page
   useLeaveGuard(() => dirty);
   const report = useRef(props.onDirty);
@@ -116,6 +117,7 @@ export function NoteCard(props: {
   }, [n.id, dirty]);
   const cancel = async () => {
     if (dirty && !(await confirm(DISCARD))) return;
+    dropPicks(n.id);
     setDraft(null);
   };
   const save = () => {

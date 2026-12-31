@@ -143,6 +143,8 @@ export const linksApi = {
   suggest: (q: string, hidden: string[], except: [string, number] | null) => invoke<Thing[]>("links_suggest", { q, hidden, except }),
   backlinks: (module: string, id: number) => invoke<Backlink[]>("links_backlinks", { module, id }),
   thing: (module: string, id: number) => invoke<Thing | null>("links_thing", { module, id }),
+  /** A link in this article's saved text is to this one. */
+  repick: (id: number, pick: Pick) => invoke<void>("article_link_pick", { id, pick }),
 };
 
 /** A link and whose text it is in (null: one not saved yet): two texts may have the same `[[目标]]` for different things. */
@@ -167,22 +169,28 @@ export function useLookup(all: Ask[]): Map<string, Thing | null> {
 
 // What was picked from a list for the links of a note being written (`from`: which; null: a new one), sent when it is saved
 // (`picksIn`): the name alone can't say which of two it is, nor that a link that had lost its thing is to a new one now.
-type Pick = { target: string; module: LinkModule; id: number };
+export type Pick = { target: string; module: LinkModule; id: number };
 const picks = new Map<string, Pick>();
 const plain = (target: string) => foundIn(`[[${target}]]`)[0]?.target ?? target;
-export function picked(from: number | null, t: Thing) {
+const pickKey = (from: number | null, target: string) => `${from ?? ""} ${target.trim().toLowerCase()}`;
+export function picked(from: number | null, t: Pick) {
   const target = plain(t.target);
-  picks.set(askKey({ target, from: from === null ? null : ["notes", from] }), { target, module: t.module, id: t.id });
+  picks.set(pickKey(from, target), { target, module: t.module, id: t.id });
 }
 /** Those the text about to be saved has. */
 export const picksIn = (from: number | null, text: string): Pick[] =>
-  [...new Set(foundIn(text).map((f) => f.target))].flatMap((target) => picks.get(askKey({ target, from: from === null ? null : ["notes", from] })) ?? []);
+  [...new Set(foundIn(text).map((f) => f.target))].flatMap((target) => picks.get(pickKey(from, target)) ?? []);
 /** They are saved. */
 export function picksDone(from: number | null, done: Pick[]) {
   for (const p of done) {
-    const k = askKey({ target: p.target, from: from === null ? null : ["notes", from] });
+    const k = pickKey(from, p.target);
     if (picks.get(k) === p) picks.delete(k);
   }
+}
+
+/** What was being written is let go of. */
+export function dropPicks(from: number | null) {
+  for (const k of [...picks.keys()]) if (k.startsWith(`${from ?? ""} `)) picks.delete(k);
 }
 
 export function useBacklinks(module: string, id: number | null) {
