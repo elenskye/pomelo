@@ -193,7 +193,8 @@ check("late conflict reply retries after an event was resolved, again reopens", 
   const src = source("src/modules/articles/NativeEditor.tsx");
   const dialogs = [], calls = [];
   let release, resolution = "again", shown = false;
-  const callbacks = evaluate(`${part(src, "const ask =", "  useEffect(() => {")}\n${part(src, "const save =", "  const saver:")}`, {
+  const callbacks = evaluate(`${part(src, "const ask =", "  useEffect(() => {")}\n${part(src, "const save =", "  // Picked from a list")}`, {
+    settle: async () => {},
     pending: ref(null), answered: ref({ ok: false }), active: ref(1), readyRef: ref(1), gone: ref(false), leaving: ref(false), openFailed: ref(false), opened: ref(Promise.resolve()), resolving: false,
     dialog: ref({ open: true, close: () => dialogs.push("close") }), showDialog: () => dialogs.push("open"), setConflict: (v) => { shown = v; }, setResolving: () => {}, report: (e) => { throw e; },
     invoke: async (cmd) => { calls.push(cmd); if (cmd === "native_resolve") return resolution; return calls.filter((c) => c === cmd).length === 1 ? new Promise((r) => { release = r; }) : "ok"; },
@@ -216,6 +217,38 @@ check("late conflict reply retries after an event was resolved, again reopens", 
   void callbacks.ask();
   assert.equal(shown, true);
   await callbacks.choose(false);
+});
+check("a thing picked from the list is kept once its link is saved, on the way out too", async () => {
+  const src = source("src/modules/articles/NativeEditor.tsx");
+  const make = (id, content) => {
+    const s = { id: ref(id), last: ref({ content }), to: 1, picked: [], fail: false };
+    Object.assign(s, evaluate(part(src, "  const wanted =", "  const saver:"), {
+      useRef: ref, id: s.id, last: s.last, settleRef: ref(null), window, qc: {}, linksChanged: () => {}, report: () => {},
+      foundIn: (text) => [...text.matchAll(/\[\[(.+?)\]\]/g)].map((m) => ({ target: m[1] })),
+      linksApi: { lookup: async () => [{ module: "articles", id: s.to }], repick: async (at, p) => { if (s.fail) throw new Error("no"); s.picked.push([at, p.id]); s.to = p.id; } },
+    }, "{ chose, settle, wanted }"));
+    return s;
+  };
+  const pick = { target: "测试", module: "articles", id: 2 };
+  let s = make(7, "");
+  s.chose(pick);
+  await s.settle("别的字");
+  assert.deepEqual([s.picked, s.wanted.current.length], [[], 1]); // the save without it: still waiting
+  s.fail = true;
+  await s.settle("[[测试]]");
+  assert.equal(s.wanted.current.length, 1); // couldn't be kept: the next save tries again
+  s.fail = false;
+  await s.settle("[[测试]]");
+  assert.deepEqual([s.picked, s.wanted.current.length], [[[7, 2]], 0]);
+  s = make(7, "[[测试]]"); // the text as it was saved: no save will come
+  s.chose(pick);
+  await s.settle();
+  assert.deepEqual(s.picked, [[7, 2]]);
+  s = make(null, ""); // a new one left at once, its receipt a little later
+  s.chose(pick);
+  window.setTimeout(() => { s.id.current = 9; }, 60);
+  await s.settle(null);
+  assert.deepEqual(s.picked, [[9, 2]]);
 });
 check("pin and unpin keep the selected article first", async () => {
   const calls = [];
