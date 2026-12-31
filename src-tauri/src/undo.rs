@@ -6,6 +6,7 @@
 
 use crate::backup::Store;
 use crate::modules::common::err;
+use crate::modules::links::{self, Loose};
 use crate::AppState;
 use rusqlite::session::{invert_strm, ConflictAction, ConflictType, Session};
 use rusqlite::Connection;
@@ -23,6 +24,8 @@ struct Entry {
     label: String,
     /// Forward changeset bytes (what the command did).
     forward: Vec<u8>,
+    /// Links its last replay left to nothing (links.rs `sweep`): the next one, the other way, has them back.
+    loose: Vec<Loose>,
 }
 
 #[derive(Debug, Default)]
@@ -58,7 +61,7 @@ impl History {
     }
 
     pub(crate) fn push(&mut self, store: Store, label: &str, forward: Vec<u8>) {
-        self.undo.push(Entry { store, label: label.into(), forward });
+        self.undo.push(Entry { store, label: label.into(), forward, loose: vec![] });
         if self.undo.len() > LIMIT {
             self.undo.remove(0);
         }
@@ -84,23 +87,26 @@ pub fn record<T>(conn: &Connection, f: impl FnOnce(&Connection) -> Result<T, Str
 /// replayed (otherwise a replayed delete would cascade again and collide with its own rows).
 /// Any conflict means the data moved on since the step was recorded → abort (all-or-nothing). `check`: nothing may be left
 /// pointing at a row it takes away either (a group whose task couldn't be taken back).
-fn apply(conn: &Connection, changeset: &[u8], check: bool) -> Result<(), String> {
+fn apply(conn: &Connection, changeset: &[u8], check: bool, loose: &mut Vec<Loose>) -> Result<(), String> {
     conn.execute_batch("PRAGMA foreign_keys = OFF").map_err(err)?;
     let mut input: &[u8] = changeset;
     let r = crate::modules::common::Tx::begin(conn).and_then(|tx| {
         tx.apply_strm(&mut input, None::<fn(&str) -> bool>, |_: ConflictType, _| ConflictAction::SQLITE_CHANGESET_ABORT).map_err(err)?;
-        crate::modules::links::sweep(&tx)?;
+        links::rejoin(&tx, loose)?;
+        let left = links::sweep(&tx)?;
         if check && tx.prepare("PRAGMA foreign_key_check").and_then(|mut st| st.exists([])).map_err(err)? {
             return Err("还有东西指着它".into());
         }
-        tx.commit()
+        tx.commit()?;
+        *loose = left;
+        Ok(())
     });
     conn.execute_batch("PRAGMA foreign_keys = ON").map_err(err)?;
     r.map_err(|_| "数据已经变了".to_string())
 }
 
 /// Whether a changeset has a row of `table` whose first column (its id) is `id`; or, for an article, one of its `links`
-/// (an update has only a row's id and what changed: by those it has now).
+/// (an update has only a row's id and what changed: by those it has now; an id is used again once its row is gone).
 fn touches(changeset: &[u8], table: &str, id: i64, links: &[i64]) -> Result<bool, String> {
     use rusqlite::fallible_streaming_iterator::FallibleStreamingIterator;
     let mut bytes: &[u8] = changeset;
@@ -114,7 +120,7 @@ fn touches(changeset: &[u8], table: &str, id: i64, links: &[i64]) -> Result<bool
         let row = value(0).map_err(err)?.as_i64().map_err(err)?;
         if of_article {
             let whole = op.code() != rusqlite::hooks::Action::SQLITE_UPDATE;
-            if links.contains(&row) || whole && value(2).map_err(err)?.as_i64_or_null().map_err(err)? == Some(id) { return Ok(true); }
+            if !whole && links.contains(&row) || whole && value(2).map_err(err)?.as_i64_or_null().map_err(err)? == Some(id) { return Ok(true); }
         } else if row == id { return Ok(true); }
     }
     Ok(false)
@@ -130,8 +136,8 @@ fn invert(changeset: &[u8]) -> Result<Vec<u8>, String> {
 /// Returns the undone step's label, or None if there is nothing to undo. One that can't be (a daily chore changed its row
 /// since) is left out, the older ones stay.
 pub fn undo(conn: &Connection, h: &mut History) -> Result<Option<String>, String> {
-    let Some(e) = h.undo.pop() else { return Ok(None) };
-    if let Err(msg) = invert(&e.forward).and_then(|inv| apply(conn, &inv, h.skipped)) {
+    let Some(mut e) = h.undo.pop() else { return Ok(None) };
+    if let Err(msg) = invert(&e.forward).and_then(|inv| apply(conn, &inv, h.skipped, &mut e.loose)) {
         h.skipped = true;
         return Err(format!("撤不了「{}」：{msg}", e.label));
     }
@@ -141,8 +147,8 @@ pub fn undo(conn: &Connection, h: &mut History) -> Result<Option<String>, String
 }
 
 pub fn redo(conn: &Connection, h: &mut History) -> Result<Option<String>, String> {
-    let Some(e) = h.redo.pop() else { return Ok(None) };
-    if let Err(msg) = apply(conn, &e.forward, h.skipped) {
+    let Some(mut e) = h.redo.pop() else { return Ok(None) };
+    if let Err(msg) = apply(conn, &e.forward, h.skipped, &mut e.loose) {
         h.skipped = true;
         return Err(format!("重做不了「{}」：{msg}", e.label));
     }
@@ -305,15 +311,18 @@ pub(crate) mod tests {
         let c = memory_db();
         let mut h = History::default();
         let new = |c: &Connection, text: &str| ar::create(c, ar::Patch { content: Some(text.into()), ..Default::default() }).unwrap().id;
+        let write = |c: &Connection, id: i64, text: &str| ar::update(c, id, ar::Patch { content: Some(text.into()), ..Default::default() }, None).map(|_| ());
         let ids = |c: &Connection, a: i64| c.prepare("SELECT id FROM links WHERE from_article = ?1").unwrap().query_map([a], |r| r.get(0)).unwrap().collect::<Result<Vec<i64>, _>>().unwrap();
         let (x, y) = (new(&c, "# 某某"), new(&c, "# 别的"));
-        let a = new(&c, "# 锁\n\n[[某某]]");
+        let (other, a) = (new(&c, "[[别的]]"), new(&c, "# 锁"));
+        step(&c, &mut h, "删另一篇", |c| ar::delete(c, other));
+        write(&c, a, "# 锁\n\n[[某某]]").unwrap(); // (its link has the row that one's had)
         step(&c, &mut h, "删", |c| ar::delete(c, x));
         step(&c, &mut h, "删别的", |c| ar::delete(c, y));
         let had = ids(&c, a);
         links::locked(&c, a, &crate::modules::vault::test_key(), "# 锁\n\n[[某某]]").unwrap();
         h.drop_row("articles", a, &[had, ids(&c, a)].concat());
-        assert_eq!(h.undo.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["删别的"]);
+        assert_eq!(h.undo.iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["删另一篇", "删别的"]);
         assert_eq!(undo(&c, &mut h).unwrap().as_deref(), Some("删别的"));
     }
 

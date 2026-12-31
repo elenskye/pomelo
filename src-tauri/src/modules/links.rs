@@ -15,7 +15,7 @@
 //!   is saved (`wrote`: a target new to it is what has the name then, or what was picked from the list), kept as long as
 //!   the text has that target. That thing gone, in the trash or called something else: the link stays as written, 找不到,
 //!   and a new one of the same name doesn't take it over (taking the link out, saving, and writing it again does; so does
-//!   picking it from the list in a note). A target nothing had the name of yet is by name until the next save of that text,
+//!   picking it from the list). One text has one thing for a target. A target nothing had the name of yet is by name until the next save of that text,
 //!   or until what it names goes (`before_gone`). A locked article has them in one row, sealed with its key (`Sealed`: the
 //!   targets tell what it says), read while it is open and spread out again when it is unlocked.
 //! - Renaming a book / film / game rewrites the links to it in notes and readable articles, in the same step.
@@ -321,6 +321,15 @@ impl Names {
         }
     }
 
+    /// A locked article's links, as what is written down of a readable one's.
+    fn open(&mut self, conn: &Connection, id: i64, key: &Key) -> Result<(), String> {
+        for l in sealed_links(conn, self, id, key)? {
+            let to = l.to.as_deref().map(|s| at(conn, &l.target, s)).transpose()?.flatten();
+            self.bound.insert((("articles", id), l.target), to);
+        }
+        Ok(())
+    }
+
     fn of(&self, module: &str, id: i64) -> Option<&Thing> {
         self.by_id.get(&(known(module)?, id)).map(|&i| &self.things[i])
     }
@@ -351,10 +360,7 @@ pub fn lookup(conn: &Connection, asks: &[Ask], key: Option<&Key>) -> Result<Vec<
     if let Some(key) = key {
         let ids: HashSet<i64> = asks.iter().filter_map(|a| a.from.as_ref()).filter(|(m, _)| m == "articles").map(|(_, id)| *id).collect();
         for id in ids {
-            for l in kept(conn, id, key)?.unwrap_or_default() {
-                let to = l.to.as_deref().map(|s| at(conn, &l.target, s)).transpose()?.flatten();
-                names.bound.insert((("articles", id), l.target), to);
-            }
+            names.open(conn, id, key)?;
         }
     }
     Ok(asks
@@ -375,7 +381,7 @@ pub fn thing(conn: &Connection, module: &str, id: i64) -> Result<Option<Thing>, 
 // ---------- what each link is to (`links`) ----------
 
 /// A thing picked from the list for a target (two may have the name; the one it was to before may be gone).
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Pick {
     pub target: String,
     pub module: String,
@@ -434,6 +440,18 @@ fn kept(conn: &Connection, id: i64, key: &Key) -> Result<Option<Vec<LinkRecord>>
     Ok(row.and_then(|t| articles::unhex(&t[1..])).and_then(|b| vault::unseal_article(key, &b).ok()).and_then(|s| serde_json::from_str(&s).ok()))
 }
 
+/// A locked article's links as its saved text has them (none for a readable one): those kept, or, locked since before
+/// `links`, what they were most likely to (`guess`).
+fn sealed_links(conn: &Connection, names: &Names, id: i64, key: &Key) -> Result<Vec<LinkRecord>, String> {
+    if let Some(had) = kept(conn, id, key)? {
+        return Ok(had);
+    }
+    use rusqlite::OptionalExtension;
+    let row: Option<(Vec<u8>, String)> = conn.query_row("SELECT sealed, updated_at FROM articles WHERE id = ?1 AND sealed IS NOT NULL", [id], |r| Ok((r.get(0)?, r.get(1)?))).optional().map_err(err)?;
+    let Some((text, edited)) = row.and_then(|(blob, edited)| Some((vault::unseal_article(key, &blob).ok()?, edited))) else { return Ok(vec![]) };
+    guessed(conn, names, ("articles", id), &text, &edited)
+}
+
 fn keep(conn: &Connection, id: i64, key: &Key, text: &str, links: &[LinkRecord]) -> Result<(), String> {
     conn.execute("DELETE FROM links WHERE from_article = ?1", [id]).map_err(err)?;
     // (none for one with no links; one whose links name nothing yet has it, or they'd be taken for older than the table)
@@ -459,15 +477,11 @@ pub fn locked(conn: &Connection, id: i64, key: &Key, text: &str) -> Result<(), S
 
 /// A locked article's text was saved (`old`: what it was, last edited at `edited`): as `wrote`.
 pub fn wrote_locked(conn: &Connection, id: i64, key: &Key, old: &str, edited: &str, text: &str) -> Result<(), String> {
+    let names = Names::load(conn)?;
     let had = match kept(conn, id, key)? {
         Some(had) => had,
-        None => {
-            // (locked since before `links`)
-            guess(conn, &Names::load(conn)?, ("articles", id), old, edited)?;
-            records(conn, id)?
-        }
+        None => guessed(conn, &names, ("articles", id), old, edited)?, // (locked since before `links`)
     };
-    let names = Names::load(conn)?;
     let mut now = vec![];
     for t in targets_of(("articles", id), text) {
         match (had.iter().find(|l| l.target == key_of(&t)), names.resolve(&t)) {
@@ -487,7 +501,7 @@ pub fn repick(conn: &Connection, id: i64, key: Option<&Key>, pick: &Pick) -> Res
     match key {
         None => put(conn, ("articles", id), &target, Some(to)),
         Some(key) => {
-            let mut now = kept(conn, id, key)?.unwrap_or_default();
+            let mut now = sealed_links(conn, &names, id, key)?;
             now.retain(|l| l.target != target);
             now.push(LinkRecord { target, to: Some(created(conn, to)?) });
             keep(conn, id, key, "", &now)
@@ -544,7 +558,9 @@ pub fn binned(conn: &Connection, trashed: &[i64], others: &[i64]) -> Result<(), 
         let text: String = conn.query_row("SELECT content FROM articles WHERE id = ?1", [id], |r| r.get(0)).map_err(err)?;
         for t in targets_of(("articles", id), &text) {
             let (module, name) = target_of(&t);
-            let to = gone.get(&name.trim().to_lowercase()).filter(|_| module == "articles" && !name.trim().is_empty());
+            // (its title, or that and a #小标题 / /小标题: as `resolve`)
+            let of = |n: &str| gone.get(&key_of(n)).filter(|_| module == "articles" && !n.trim().is_empty());
+            let to = of(&name).or_else(|| name.rsplit_once('#').and_then(|(a, _)| of(a))).or_else(|| name.rsplit_once('/').and_then(|(a, _)| of(a)));
             if let Some(&to) = to.filter(|_| !had.contains_key(&(("articles", id), key_of(&t)))) {
                 put(conn, ("articles", id), &key_of(&t), Some(("articles", to)))?;
             }
@@ -554,13 +570,39 @@ pub fn binned(conn: &Connection, trashed: &[i64], others: &[i64]) -> Result<(), 
 }
 
 /// Undone or done again with foreign keys off (undo.rs), a step may take a thing away that a link written down outside of
-/// the steps (an article unlocked) is to.
-pub fn sweep(conn: &Connection) -> Result<(), String> {
+/// the steps (an article unlocked) is to. Those let go of, for the way back (`rejoin`).
+pub fn sweep(conn: &Connection) -> Result<Vec<Loose>, String> {
+    let mut out = vec![];
     if !conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'links' AND sql LIKE '%from_article%')", [], |r| r.get(0)).map_err(err)? {
-        return Ok(());
+        return Ok(out);
     }
-    for (module, col) in TO {
-        conn.execute(&format!("UPDATE links SET {col} = NULL WHERE {col} IS NOT NULL AND {col} NOT IN (SELECT id FROM {module})"), []).map_err(err)?;
+    for (i, (module, col)) in TO.iter().enumerate() {
+        let lost = format!("{col} IS NOT NULL AND {col} NOT IN (SELECT id FROM {module})");
+        let mut st = conn.prepare(&format!("SELECT id, target, {col} FROM links WHERE {lost}")).map_err(err)?;
+        for r in st.query_map([], |r| Ok(Loose { link: r.get(0)?, target: r.get(1)?, col: i, to: r.get(2)? })).map_err(err)? {
+            out.push(r.map_err(err)?);
+        }
+        conn.execute(&format!("UPDATE links SET {col} = NULL WHERE {lost}"), []).map_err(err)?;
+    }
+    Ok(out)
+}
+
+/// A link `sweep` let go of: its row and target, the column of `TO` it had and what that was.
+#[derive(Debug, Clone)]
+pub struct Loose {
+    link: i64,
+    target: String,
+    col: usize,
+    to: i64,
+}
+
+/// The step that took their things away went back: they are here again, and so are the links to them (one that has got
+/// another since keeps that).
+pub fn rejoin(conn: &Connection, loose: &[Loose]) -> Result<(), String> {
+    for l in loose {
+        let (module, col) = TO[l.col];
+        let none = TO.map(|(_, c)| format!("{c} IS NULL")).join(" AND ");
+        conn.execute(&format!("UPDATE links SET {col} = ?1 WHERE id = ?2 AND target = ?3 AND {none} AND EXISTS(SELECT 1 FROM {module} WHERE id = ?1)"), params![l.to, l.link, l.target]).map_err(err)?;
     }
     Ok(())
 }
@@ -605,15 +647,15 @@ fn created(conn: &Connection, (module, id): Ref) -> Result<String, String> {
 /// Links whose things were never written down (from before `links`): what has the name now, if it was
 /// there when the text was last edited; else it was about something that is gone.
 fn guess(conn: &Connection, names: &Names, from: Ref, text: &str, edited: &str) -> Result<(), String> {
-    for t in targets_of(from, text) {
-        let to = names.resolve(&t).map(|x| (x.module, x.id));
-        let to = match to {
-            Some(to) if created(conn, to)?.as_str() <= edited => Some(to),
-            _ => None,
-        };
-        put(conn, from, &key_of(&t), to)?;
+    for l in guessed(conn, names, from, text, edited)? {
+        let to = l.to.and_then(|_| names.resolve(&l.target)).map(|x| (x.module, x.id));
+        put(conn, from, &l.target, to)?;
     }
     Ok(())
+}
+fn guessed(conn: &Connection, names: &Names, from: Ref, text: &str, edited: &str) -> Result<Vec<LinkRecord>, String> {
+    let to = |t: &str| names.resolve(t).map(|x| created(conn, (x.module, x.id))).transpose().map(|at| at.filter(|at| at.as_str() <= edited));
+    targets_of(from, text).into_iter().map(|t| Ok(LinkRecord { to: to(&t)?, target: key_of(&t) })).collect()
 }
 
 /// The database just got the table: every link gets its thing (db.rs, in the upgrade's transaction).
@@ -688,13 +730,15 @@ pub fn before_import(conn: &Connection) -> Result<Before, String> {
     Ok(Before { links: out, sealed })
 }
 
-/// The thing of a target's module added at `at` (works may share a moment: the one with the name).
+/// The thing of a target's module added at `at` (works may share a moment, and the one meant may be the one not here: only
+/// one with the name).
 fn at(conn: &Connection, target: &str, at: &str) -> Result<Option<Ref>, String> {
-    use rusqlite::OptionalExtension;
     let (module, name) = target_of(target);
-    let named = if matches!(module, "notes" | "articles") { "?2 = ?2" } else { "lower(trim(title)) = lower(?2)" };
-    let sql = format!("SELECT id FROM {module} WHERE created_at = ?1 AND {named} ORDER BY id LIMIT 1");
-    Ok(conn.query_row(&sql, params![at, name.trim()], |r| r.get(0)).optional().map_err(err)?.map(|id| (module, id)))
+    let title = if module == "notes" { "''" } else { "title" };
+    let mut st = conn.prepare_cached(&format!("SELECT id, {title} FROM {module} WHERE created_at = ?1 ORDER BY id")).map_err(err)?;
+    let all: Vec<(i64, String)> = st.query_map([at], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+    let one = all.iter().find(|(_, t)| matches!(module, "notes" | "articles") || key_of(t) == key_of(&name));
+    Ok(one.map(|(id, _)| (module, *id)))
 }
 
 /// A data file replaced the modules `replaced`: every link gets its thing again. Theirs: as `told` ((module, createdAt) →
@@ -857,6 +901,12 @@ pub fn follow_rename(conn: &Connection, module: &'static str, id: i64, old: &str
     let mut n = 0;
     for (from, text, _) in sources(conn)? {
         let its = |target: &str| names.bound.get(&(from, key_of(target))) == Some(&Some((module, id)));
+        // (one that has a link to another of its new name: rewritten it would be to that one; it stays, 找不到)
+        let key = key_of(&format!("{}/{new}", label(module)));
+        let other = names.linked(from, &key).is_some_and(|t| (t.module, t.id) != (module, id));
+        if other && !its(&key) && targets_of(from, &text).iter().any(|t| key_of(t) == key) {
+            continue;
+        }
         let mut out = text.clone();
         let mut moved = HashSet::new();
         for f in found_in(&text, from.0 == "articles").into_iter().rev().filter(|f| its(&f.target)) {
@@ -867,7 +917,6 @@ pub fn follow_rename(conn: &Connection, module: &'static str, id: i64, old: &str
             continue;
         }
         // its new target first: saving the text then finds it written down
-        let key = key_of(&format!("{}/{new}", label(module)));
         if moved.contains(&key) || names.bound.get(&(from, key.clone())).is_none_or(Option::is_none) {
             put(conn, from, &key, Some((module, id)))?;
         }
@@ -883,13 +932,16 @@ pub fn follow_rename(conn: &Connection, module: &'static str, id: i64, old: &str
 // ---------- exports: a set-in note as a quote ----------
 
 /// An article's text with each `![[念念不忘/…]]` line made a quote of that note (its text, then its time), for the
-/// Markdown, PDF and Word exports. A note that's gone stays as written.
-pub fn quote_embeds(conn: &Connection, article: i64, text: &str) -> Result<String, String> {
+/// Markdown, PDF and Word exports. A note that's gone stays as written. `key`: for a locked one.
+pub fn quote_embeds(conn: &Connection, article: i64, text: &str, key: Option<&Key>) -> Result<String, String> {
     let found: Vec<Found> = found_in(text, true).into_iter().filter(|f| f.embed && target_of(&f.target).0 == "notes").collect();
     if found.is_empty() {
         return Ok(text.to_string());
     }
-    let names = Names::load(conn)?;
+    let mut names = Names::load(conn)?;
+    if let Some(key) = key {
+        names.open(conn, article, key)?;
+    }
     let mut out = text.to_string();
     for f in found.into_iter().rev() {
         let Some(t) = names.linked(("articles", article), &f.target) else { continue };
@@ -934,9 +986,11 @@ pub async fn links_backlinks(state: State<'_, AppState>, module: String, id: i64
 /// Picked from the list for a link in an article: only asked when the name alone says another one (NativeEditor.tsx).
 #[tauri::command]
 pub async fn article_link_pick(state: State<'_, AppState>, id: i64, pick: Pick) -> Result<(), String> {
-    let locked = state.with_db(|c| asks_locked(c, &[Ask { target: pick.target.clone(), from: Some(("articles".into(), id)) }]))?;
-    let key = if locked { Some(state.vault_key()?) } else { None };
-    state.with_undo("柚子链接", |c| repick(c, id, key.as_ref(), &pick))
+    state.with_undo_tx("柚子链接", |c| {
+        let locked = asks_locked(c, &[Ask { target: pick.target.clone(), from: Some(("articles".into(), id)) }])?;
+        let key = if locked { Some(state.vault_key()?) } else { None };
+        repick(c, id, key.as_ref(), &pick)
+    })
 }
 
 /// A note's own target (書架 drags it into an article, 柚子链接 opens it).
@@ -1021,7 +1075,7 @@ mod tests {
 
         // the export quotes a set-in note
         let text = articles::get(&c, a, None).unwrap().content;
-        let q = quote_embeds(&c, a, &text).unwrap();
+        let q = quote_embeds(&c, a, &text, None).unwrap();
         assert!(q.contains("> 地铁上读 [[摸鱼读读/夜航西飞]]") && q.contains("> —— 念念不忘 · "), "{q}");
     }
 
@@ -1161,7 +1215,7 @@ mod tests {
         notes::delete(&c, x.id).unwrap();
         c.execute("UPDATE notes SET created_at = '2026-11-02T13:14:09.000Z' WHERE id = ?1", [y.id]).unwrap();
         assert_eq!(to(&c, ("articles", a), &target), None);
-        assert!(quote_embeds(&c, a, &articles::get(&c, a, None).unwrap().content).unwrap().contains("![[念念不忘/"));
+        assert!(quote_embeds(&c, a, &articles::get(&c, a, None).unwrap().content, None).unwrap().contains("![[念念不忘/"));
     }
 
     #[test]
@@ -1314,11 +1368,73 @@ mod tests {
         articles::update(&c, a, serde_json::from_value(json!({"content": "# 锁\n\n[[测试]]"})).unwrap(), Some(&key)).unwrap();
         articles::set_locked(&c, a, false, &key).unwrap();
         assert_eq!(to(&c, ("articles", a), "测试"), Some(("articles", b)));
+        // there and back: the same
+        undo(&c, &mut h).unwrap();
+        assert_eq!(to(&c, ("articles", a), "测试"), None);
+        crate::undo::redo(&c, &mut h).unwrap();
+        assert_eq!(to(&c, ("articles", a), "测试"), Some(("articles", b)));
         undo(&c, &mut h).unwrap();
         assert!(!c.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap());
         assert_eq!(article(&c, "# 测试"), b); // (the id is used again)
         assert_eq!(to(&c, ("articles", a), "测试"), None);
         exported(&c).unwrap();
+    }
+
+    #[test]
+    fn an_article_locked_before_the_table_doesnt_take_a_later_one() {
+        let c = memory_db();
+        let key = vault::test_key();
+        let (old, a) = (article(&c, "# 周记"), article(&c, "# 锁\n\n[[测试]] [[周记]]"));
+        articles::set_locked(&c, a, true, &key).unwrap();
+        c.execute("DELETE FROM links", []).unwrap(); // (as the upgrade leaves it)
+        c.execute("UPDATE articles SET updated_at = '2030-01-01T00:00:00.000Z' WHERE id = ?1", [a]).unwrap();
+        let b = article(&c, "# 测试");
+        c.execute("UPDATE articles SET created_at = '2030-02-01T00:00:00.000Z' WHERE id = ?1", [b]).unwrap();
+        let at = |t: &str| lookup(&c, &[Ask { target: t.into(), from: Some(("articles".into(), a)) }], Some(&key)).unwrap()[0].as_ref().map(|t| t.id);
+        assert_eq!((at("测试"), at("周记")), (None, Some(old)));
+        // picked: that one, the others as they were
+        repick(&c, a, Some(&key), &Pick { target: "测试".into(), module: "articles".into(), id: b }).unwrap();
+        assert_eq!((at("测试"), at("周记")), (Some(b), Some(old)));
+        assert_eq!(kept(&c, a, &key).unwrap().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_locked_articles_set_in_note_is_exported_as_it_shows() {
+        let c = memory_db();
+        let key = vault::test_key();
+        let (n, other) = (note(&c, "第一条").id, note(&c, "别的一条").id);
+        c.execute("UPDATE notes SET created_at = '2026-12-31T07:20:01.000Z' WHERE id = ?1", [n]).unwrap();
+        c.execute("UPDATE notes SET created_at = '2026-12-31T07:20:30.000Z' WHERE id = ?1", [other]).unwrap();
+        let minute: String = c.query_row("SELECT strftime('%Y-%m-%d %H:%M', created_at, 'localtime') FROM notes WHERE id = ?1", [n], |r| r.get(0)).unwrap();
+        let text = format!("# 锁\n\n![[念念不忘/{minute}]]");
+        let a = article(&c, &text);
+        articles::set_locked(&c, a, true, &key).unwrap();
+        assert!(quote_embeds(&c, a, &text, Some(&key)).unwrap().contains("> 第一条"));
+        notes::delete(&c, n).unwrap();
+        assert_eq!(quote_embeds(&c, a, &text, Some(&key)).unwrap(), text);
+    }
+
+    #[test]
+    fn a_work_renamed_onto_another_linked_one_leaves_the_link_alone() {
+        let c = memory_db();
+        let game = |t: &str| games::create(&c, serde_json::from_value(json!({"title": t})).unwrap()).unwrap().id;
+        let (x, y) = (game("甲"), game("乙"));
+        let (n, m) = (note(&c, "[[玩物有志/甲]] [[玩物有志/乙]]").id, note(&c, "[[玩物有志/甲]]").id);
+        games::update(&c, x, serde_json::from_value(json!({"title": "乙"})).unwrap()).unwrap();
+        assert_eq!((to(&c, ("notes", n), "玩物有志/甲"), to(&c, ("notes", n), "玩物有志/乙")), (None, Some(("games", y))));
+        assert_eq!(notes::get(&c, n).unwrap().content, "[[玩物有志/甲]] [[玩物有志/乙]]");
+        assert_eq!(to(&c, ("notes", m), "玩物有志/乙"), Some(("games", x)));
+    }
+
+    #[test]
+    fn a_link_to_a_heading_of_a_trashed_article_brought_in_is_to_it() {
+        let c = memory_db();
+        let (gone, a) = (article(&c, "# 旅行"), article(&c, "# 甲\n\n[[旅行#行程]] [[旅行/住处]]"));
+        c.execute("DELETE FROM links", []).unwrap();
+        c.execute("UPDATE articles SET trashed_at = '2026-01-01T00:00:00.000Z' WHERE id = ?1", [gone]).unwrap();
+        binned(&c, &[gone], &[a]).unwrap();
+        article(&c, "# 旅行");
+        assert_eq!((to(&c, ("articles", a), "旅行#行程"), to(&c, ("articles", a), "旅行/住处")), (None, None));
     }
 
     #[test]

@@ -180,6 +180,8 @@ export function picked(from: number | null, t: Pick) {
 /** Those the text about to be saved has. */
 export const picksIn = (from: number | null, text: string): Pick[] =>
   [...new Set(foundIn(text).map((f) => f.target))].flatMap((target) => picks.get(pickKey(from, target)) ?? []);
+/** All there are for it now: saved with it, they are done with, those whose links were taken out again too. */
+export const picksOf = (from: number | null): Pick[] => [...picks].filter(([k]) => k.startsWith(`${from ?? ""} `)).map(([, p]) => p);
 /** They are saved. */
 export function picksDone(from: number | null, done: Pick[]) {
   for (const p of done) {
@@ -190,7 +192,7 @@ export function picksDone(from: number | null, done: Pick[]) {
 
 /** What was being written is let go of. */
 export function dropPicks(from: number | null) {
-  for (const k of [...picks.keys()]) if (k.startsWith(`${from ?? ""} `)) picks.delete(k);
+  picksDone(from, picksOf(from));
 }
 
 export function useBacklinks(module: string, id: number | null) {

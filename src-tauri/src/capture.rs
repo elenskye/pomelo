@@ -57,6 +57,9 @@ pub struct Draft {
     /// The group last used (None: the first).
     pub group: Option<i64>,
     pub ask: String,
+    /// What the note's links were picked for (links.rs `Pick`).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub picked: Vec<Pick>,
 }
 
 #[derive(Debug, Serialize)]
@@ -126,7 +129,7 @@ pub fn save_note(conn: &Connection, content: &str, picked: Vec<Pick>) -> Result<
     let files = draft_files(&tx)?;
     let note = notes::create(&tx, notes::NotePatch { content: Some(content.into()), attachments: Some(files), picked, ..Default::default() })?;
     settings::set(&tx, FILES, &json!([]))?;
-    clear(&tx, |d| d.note.clear())?;
+    clear(&tx, |d| (d.note, d.picked) = Default::default())?;
     tx.commit()?;
     Ok(note)
 }

@@ -264,7 +264,7 @@ export default function TodoPage() {
   });
 
   const deleteEditing = async () => {
-    const t = editing;
+    const t = fresh;
     if (!t) return;
     const subs = kin.some((x) => x.parentId === t.id);
     const ok = await confirm({
@@ -511,33 +511,37 @@ export default function TodoPage() {
     </nav>
   );
 
-  const parentTitle =
-    editing === null ? null : "parentTitle" in editing ? editing.parentTitle : (placeTasks.find((t) => t.id === editing.parentId)?.title ?? null);
   // Selection and editing/creating are set in two steps; only mount once both agree, or a panel could
   // start from the previous task's draft.
   const panelOpen =
     panel.selection !== null &&
     ((editing !== null && panel.selection === `t${editing.id}`) || (creating !== null && panel.selection === `new${JSON.stringify(creating)}`));
-  // the 小窗: where we are, and the task being edited (else the goal / group shown)
-  usePageContext({
-    module: "todo",
-    page: { today: "今天", month: "月历", review: "回看", group: group?.name ?? "分组", goal: goal?.name ?? "目标" }[view.kind],
-    record:
-      panelOpen && editing
-        ? { kind: "task", id: editing.id, label: `任务：${editing.title.replace(/\*\*/g, "")}` }
-        : goal
-          ? { kind: "goal", id: goal.id, label: `目标：${goal.name}` }
-          : group
-            ? { kind: "group", id: group.id, label: `分组：${group.name}` }
-            : null,
-  });
   // The panel shows and edits the task as it is now (its records act at once), wherever it was opened from: no list
   // here has them all (月历 and 回看 hold other days, a task done leaves 今天).
   const taskQ = useTask(panelOpen && editing ? editing.id : null);
   const fresh = editing && (taskQ.data ?? editing);
   // (its subtasks are in its group's or goal's list)
   const kin = useTasks(!panelOpen || !fresh ? null : fresh.goalId !== null ? { goalId: fresh.goalId } : { groupId: fresh.groupId }).data ?? placeTasks;
-
+  // gone (deleted by 柚子, Muse, ⌘Z): so is the panel, unless something is written in it
+  const lost = taskQ.isError && !taskQ.isFetching;
+  useEffect(() => {
+    if (lost && !panel.isDirty()) panel.done();
+  }, [lost]); // eslint-disable-line react-hooks/exhaustive-deps
+  const parentTitle =
+    editing === null ? null : "parentTitle" in editing ? editing.parentTitle : ((kin.find((t) => t.id === editing.parentId))?.title ?? null);
+  // the 小窗: where we are, and the task being edited (else the goal / group shown)
+  usePageContext({
+    module: "todo",
+    page: { today: "今天", month: "月历", review: "回看", group: group?.name ?? "分组", goal: goal?.name ?? "目标" }[view.kind],
+    record:
+      panelOpen && editing
+        ? { kind: "task", id: editing.id, label: `任务：${(fresh ?? editing).title.replace(/\*\*/g, "")}` }
+        : goal
+          ? { kind: "goal", id: goal.id, label: `目标：${goal.name}` }
+          : group
+            ? { kind: "group", id: group.id, label: `分组：${group.name}` }
+            : null,
+  });
   return (
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden">
       <PageHeader title={m.label} right={stats} />

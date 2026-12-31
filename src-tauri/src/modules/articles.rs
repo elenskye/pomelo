@@ -981,6 +981,8 @@ pub fn empty_trash(conn: &Connection) -> Result<usize, String> {
 
 /// Locks (seals the text with the vault key) or unlocks (back to plain text) an article.
 pub fn set_locked(conn: &Connection, id: i64, lock: bool, key: &Key) -> Result<Article, String> {
+    let tx = common::Tx::begin(conn)?;
+    let conn: &Connection = &tx;
     let r = load(conn, id)?;
     match (&r.sealed, lock) {
         (None, true) => {
@@ -994,7 +996,9 @@ pub fn set_locked(conn: &Connection, id: i64, lock: bool, key: &Key) -> Result<A
         }
         _ => {}
     }
-    get(conn, id, Some(key))
+    let out = get(conn, id, Some(key))?;
+    tx.commit()?;
+    Ok(out)
 }
 
 // ---------- tags (tags.rs) ----------

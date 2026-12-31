@@ -2,11 +2,11 @@
 // note / task is one ⌘Z step, 问柚子 chats in a conversation of the window's own.
 import { invoke } from "@tauri-apps/api/core";
 import type { FileInfo } from "@/shared/attachments/api";
-import { picksDone, picksIn } from "@/shared/links/links";
+import { picked as keep, picksDone, picksIn, picksOf, type Pick } from "@/shared/links/links";
 
 export type CaptureTab = "note" | "todo" | "ask" | "translate" | "prompts";
 /** tab "" until one was picked; due null: today; group null: the first. */
-export type Draft = { tab: CaptureTab | ""; note: string; todo: string; due: string | null; group: number | null; ask: string };
+export type Draft = { tab: CaptureTab | ""; note: string; todo: string; due: string | null; group: number | null; ask: string; picked?: Pick[] };
 export type Snapshot = {
   draft: Draft;
   files: FileInfo[];
@@ -22,13 +22,15 @@ export const EMPTY: Draft = { tab: "", note: "", todo: "", due: null, group: nul
 
 export const captureApi = {
   load: () => invoke<Snapshot>("capture_load"),
-  draft: (draft: Draft) => invoke<void>("capture_draft", { draft }),
+  /** (the note with what its links were picked for: `restore`) */
+  draft: (draft: Draft) => invoke<void>("capture_draft", { draft: { ...draft, picked: picksIn(null, draft.note) } }),
+  restore: (draft: Draft) => draft.picked?.forEach((p) => keep(null, p)),
   files: (ids: number[]) => invoke<FileInfo[]>("capture_files", { ids }),
   pin: (on: boolean) => invoke<void>("capture_pin", { on }),
   note: async (content: string) => {
-    const picked = picksIn(null, content);
+    const picked = picksIn(null, content), all = picksOf(null);
     await invoke<void>("capture_note", { content, picked });
-    picksDone(null, picked);
+    picksDone(null, all);
   },
   /** 存为 .md (not a note; the draft stays): the file's name. */
   saveMarkdown: (path: string, markdown: string) => invoke<string>("capture_save_markdown", { path, markdown }),

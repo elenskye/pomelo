@@ -492,7 +492,19 @@ pub fn create_task_on(conn: &Connection, patch: TaskPatch, today: &str) -> Resul
     let id = tx.last_insert_rowid();
     attachments::set(&tx, Owner::Task, id, &files)?;
     match done_on {
-        Some(_) => put_done_on(&tx, id, done_on, today)?, // a done parent stays done
+        // a done parent stays done, on the day of what was done last under it (one given a day of its own keeps that)
+        Some(_) => {
+            let up = place.parent_id.map(|p| task(&tx, p)).transpose()?.filter(|p| p.done);
+            let last: Option<String> = tx.query_row("SELECT max(done_at) FROM todo_tasks WHERE parent_id = ?1", [place.parent_id], |r| r.get(0)).map_err(err)?;
+            put_done_on(&tx, id, done_on, today)?;
+            let day = day_of(&tx, &task(&tx, id)?.done_at)?;
+            if let (Some(p), Some(d)) = (up, &day) {
+                let was = day_of(&tx, &p.done_at)?;
+                if was.is_some() && was == day_of(&tx, &last)? && was < day {
+                    redate(&tx, p.id, d)?;
+                }
+            }
+        }
         None => reopen_ancestors(&tx, id)?,
     }
     settle(&tx, id, today)?;
@@ -815,6 +827,7 @@ pub fn done_ids(conn: &Connection) -> Result<std::collections::HashSet<i64>, Str
     rows.collect::<Result<_, _>>().map_err(err)
 }
 
+#[cfg(test)]
 pub fn set_done(conn: &Connection, id: i64, done: bool) -> Result<(), String> {
     set_done_on(conn, id, done, &today(conn)?)
 }
@@ -908,11 +921,27 @@ pub fn log(conn: &Connection, id: i64) -> Result<Log, String> {
         .ok_or_else(|| gone("记录"))
 }
 
-/// A repeat / progress / check-in task that ended with the record of `was` ends with the last one left.
-fn follow_logs(conn: &Connection, task_id: i64, was: &str) -> Result<(), String> {
+/// A repeat / progress / check-in task that ended with the record `was` ends with the last one left; a progress one no
+/// longer full on its day without it, on the day it was.
+fn follow_logs(conn: &Connection, task_id: i64, was: &Log) -> Result<(), String> {
     let t = task(conn, task_id)?;
-    match last_log(conn, task_id)? {
-        Some(last) if t.done && day_of(conn, &t.done_at)?.as_deref() == Some(was) => redate(conn, task_id, &last),
+    let (true, Some(last), Some(done)) = (t.done, last_log(conn, task_id)?, day_of(conn, &t.done_at)?) else { return Ok(()) };
+    if done == was.day {
+        return redate(conn, task_id, &last);
+    }
+    let Some(target) = t.target.filter(|_| t.task_type == TaskType::Progress) else { return Ok(()) };
+    let (mut sum, mut by_then, mut full) = (0, 0, None);
+    for l in logs(conn, task_id)?.into_iter().rev() {
+        sum += l.amount;
+        if l.day <= done {
+            by_then = sum;
+        }
+        if sum >= target && full.is_none() {
+            full = Some(l.day);
+        }
+    }
+    match full {
+        Some(day) if was.day < done && by_then < target && by_then + was.amount >= target => redate(conn, task_id, &day),
         _ => Ok(()),
     }
 }
@@ -954,7 +983,7 @@ pub fn move_log(conn: &Connection, id: i64, day: &str, today: &str) -> Result<()
     let before = last_log(&tx, t.id)?.unwrap_or_else(|| l.day.clone());
     tx.execute("UPDATE todo_logs SET day = ?2 WHERE id = ?1", params![id, day]).map_err(err)?;
     recount(&tx, t.id, &before, today)?;
-    follow_logs(&tx, t.id, &l.day)?;
+    follow_logs(&tx, t.id, &l)?;
     settle(&tx, t.id, today)?;
     tx.commit().map_err(err)
 }
@@ -971,6 +1000,6 @@ pub fn delete_log_on(conn: &Connection, id: i64, today: &str) -> Result<(), Stri
     tx.execute("DELETE FROM todo_logs WHERE id = ?1", [id]).map_err(err)?;
     recount(&tx, l.task_id, &before, today)?;
     settle(&tx, l.task_id, today)?;
-    follow_logs(&tx, l.task_id, &l.day)?; // still full without it
+    follow_logs(&tx, l.task_id, &l)?; // still full without it
     tx.commit().map_err(err)
 }

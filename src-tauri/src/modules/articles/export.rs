@@ -123,7 +123,7 @@ pub fn pick(conn: &Connection, target: &Target, key: Option<&Key>) -> Result<(Ve
             left.push(Left { title: a.title.clone(), what: "加密的：芝麻开门锁着，没导出".into() });
             continue;
         }
-        let content = crate::modules::links::quote_embeds(conn, a.id, &a.content)?;
+        let content = crate::modules::links::quote_embeds(conn, a.id, &a.content, key)?;
         out.push(super::Article { content, ..a });
     }
     if out.is_empty() && left.is_empty() {

@@ -11,7 +11,7 @@ import { errorText, useToast } from "@/shared/feedback";
 import { attachmentsApi } from "@/shared/attachments/api";
 import { useDropTarget } from "@/shared/attachments/target";
 import { useOpenThing } from "@/shared/links/LinkParts";
-import { foundIn, LINKS_KEY, linksApi, linksChanged, shortDay, targetOf, useBacklinks, type Ask, type LinkModule, type Pick, type Thing } from "@/shared/links/links";
+import { foundIn, LINKS_KEY, linksApi, linksChanged, shortDay, targetOf, useBacklinks, type Ask, type LinkModule, type Pick } from "@/shared/links/links";
 import { api } from "@/shared/ipc";
 import { showDialog } from "@/shared/dialog";
 import { Button } from "@/shared/ui";
@@ -77,6 +77,7 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & NativeProps>(
   const carried = useRef<((on: boolean) => void) | null>(null);
   const tools = useRef<ToolsHandle | null>(null);
   const send = <T,>(what: object) => active.current === null || readyRef.current !== active.current ? Promise.resolve(null) : invoke<T | null>("native_do", { open: active.current, what });
+  const settleRef = useRef<(saved?: string | null) => Promise<void>>(async () => {});
   const go = useRef<(t: Target) => Promise<void>>(async () => {});
   go.current = async (t) => {
     if (t.kind === "web") await api.openLink(/^www\./.test(t.to) ? `https://${t.to}` : t.to);
@@ -156,6 +157,7 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & NativeProps>(
       quiet.current = !renamed;
       linksChanged(qc);
       window.setTimeout(() => { quiet.current = false; });
+      void settleRef.current(a.content);
     };
     const offs = Promise.all([
       listen<{ open: number; article: Article }>("native-saved", ({ payload: p }) => { if (own(p.open)) took(p.article); }),
@@ -259,6 +261,7 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & NativeProps>(
         const result = await invoke<SaveResult>(command, { open });
         if (active.current !== open) return "stay" as const;
         if (result === "ok" && leaving.current) {
+          await settle(null);
           // its receipt may come once this is gone: the list must know all the same
           void qc.invalidateQueries({ queryKey: ARTICLES_KEY, predicate: (q) => q.queryKey[1] !== "one" });
           linksChanged(qc);
@@ -276,16 +279,43 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & NativeProps>(
       }
     } catch (e) { report(e); return "failed" as const; }
   };
-  // Picked from a list, and the name alone says another one (two have it; or that link had lost its thing): kept with the
-  // article once the link is in its saved text.
-  const chose = (p: Pick) => void (async () => {
-    const target = foundIn(`[[${p.target}]]`)[0]?.target ?? p.target, open = active.current;
-    const says = async () => (await linksApi.lookup([{ target, from: id.current !== null ? ["articles", id.current] : null }]))[0];
-    const same = (t: Thing | null) => t?.module === p.module && t.id === p.id;
-    if (same(await says()) || (await save("native_flush")) !== "ok" || active.current !== open || id.current === null || same(await says())) return;
-    await linksApi.repick(id.current, { target, module: p.module, id: p.id });
-    linksChanged(qc);
-  })().catch(report);
+  // Picked from a list: what the link is to is kept with the article, which the name alone may not say (two have it; or that
+  // link had lost its thing). It waits for the save the link comes with (never asks for one: that would end what an IME is
+  // composing), and is tried at once too: a link taken out and put back leaves the text as it was saved.
+  const wanted = useRef<(Pick & { tried?: boolean })[]>([]);
+  const settling = useRef(Promise.resolve());
+  /** `saved`: this text was just saved (null: the last one, for good, whatever it is). */
+  const settle = (saved?: string | null) => {
+    settling.current = settling.current.then(async () => {
+      if (!wanted.current.length) return;
+      // (left before the receipt of its first save came)
+      for (let i = 0; saved === null && id.current === null && i < 10; i++) await new Promise((r) => window.setTimeout(r, 50));
+      const at = id.current;
+      if (at === null) return;
+      const has = new Set(foundIn(saved ?? last.current?.content ?? "").map((f) => f.target.trim().toLowerCase()));
+      let changed = false;
+      for (const p of [...wanted.current]) {
+        const there = saved === null || has.has(p.target.trim().toLowerCase());
+        if (there) {
+          const [t] = await linksApi.lookup([{ target: p.target, from: ["articles", at] }]);
+          if (t?.module !== p.module || t.id !== p.id) {
+            await linksApi.repick(at, { target: p.target, module: p.module, id: p.id });
+            changed = true;
+          }
+        }
+        if (saved !== undefined && (there || p.tried)) wanted.current = wanted.current.filter((x) => x !== p);
+        else if (there) p.tried = true;
+      }
+      if (changed) linksChanged(qc);
+    }).catch(report);
+    return settling.current;
+  };
+  settleRef.current = settle;
+  const chose = (p: Pick) => {
+    const target = foundIn(`[[${p.target}]]`)[0]?.target ?? p.target;
+    wanted.current = [...wanted.current.filter((x) => x.target.trim().toLowerCase() !== target.trim().toLowerCase()), { ...p, target }];
+    void settle();
+  };
   const saver: LeaveSaver = {
     native: true,
     leave: () => save("native_leave"),

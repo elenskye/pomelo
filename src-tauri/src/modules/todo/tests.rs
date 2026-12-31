@@ -641,9 +641,16 @@ fn a_parent_done_with_its_children_follows_the_last_of_them() {
     c.execute("UPDATE todo_tasks SET done_at = NULL WHERE id = ?1", [k1]).unwrap();
     on(k1, "2026-10-13");
     assert_eq!((day(mid).as_str(), day(top).as_str()), ("2026-10-13", "2026-10-13"));
+    // one added already done: the same
+    let add = |d: &str| create_task_on(&c, tp(json!({"parentId": mid, "title": "late", "doneOn": d})), today).unwrap();
+    add("2026-10-02");
+    assert_eq!((day(mid).as_str(), day(top).as_str()), ("2026-10-13", "2026-10-13"));
+    delete_task(&c, add("2026-10-18").id).unwrap();
+    assert_eq!((day(mid).as_str(), day(top).as_str()), ("2026-10-18", "2026-10-18"));
     // mid on a day of its own: a child going past it doesn't move it
     on(mid, "2026-10-14");
     on(k2, "2026-10-16");
+    add("2026-10-17");
     assert_eq!((day(mid).as_str(), day(top).as_str()), ("2026-10-14", "2026-10-14"));
 }
 
@@ -768,6 +775,28 @@ fn deleting_the_last_record_of_an_after_rule_takes_the_next_date_back() {
     skip_on(&c, hair, today).unwrap();
     delete_log_on(&c, id(hair, "2026-10-05"), today).unwrap();
     assert_eq!(due(hair), "2026-11-19");
+}
+
+/// An earlier record gone or moved past the day it was full: full on the day it is without it.
+#[test]
+fn progress_no_longer_full_on_its_day_was_full_later() {
+    let c = memory_db();
+    let a = create_group(&c, "A").unwrap().id;
+    let today = "2026-10-20";
+    let mk = || {
+        let t = create_task(&c, tp(json!({"groupId": a, "title": "t", "taskType": "progress", "target": 2}))).unwrap().id;
+        ["2026-10-01", "2026-10-03", "2026-10-05", "2026-10-08"].iter().for_each(|d| log_on(&c, t, d, 1, today).unwrap());
+        assert_eq!(done_day(&c, t).as_deref(), Some("2026-10-03"));
+        (t, logs(&c, t).unwrap().last().unwrap().id)
+    };
+    let (t, first) = mk();
+    delete_log_on(&c, first, today).unwrap();
+    assert_eq!(done_day(&c, t).as_deref(), Some("2026-10-05"));
+    let (t, first) = mk();
+    move_log(&c, first, "2026-10-02", today).unwrap();
+    assert_eq!(done_day(&c, t).as_deref(), Some("2026-10-03"));
+    move_log(&c, first, "2026-10-07", today).unwrap();
+    assert_eq!(done_day(&c, t).as_deref(), Some("2026-10-05"));
 }
 
 #[test]

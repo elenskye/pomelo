@@ -154,6 +154,7 @@ export function Capture() {
       setMeta(rest);
       setPinned(pin);
       if (first) {
+        captureApi.restore(draft);
         latest.current = draft;
         setD(draft);
         putFiles(fs);
