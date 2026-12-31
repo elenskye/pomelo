@@ -52,7 +52,7 @@ const TODO_READ: &str = "pomelo_todo";
 
 pub const OFF: &str = "柚儿园的 MCP 没开：在柚子手册「服务」里打开。";
 /// What `initialize` tells an Agent on this Mac.
-const INSTRUCTIONS: &str = "柚儿园（Pomelo OS）里站主的个人记录，只读：各模块的查询、按字搜索和读整条。有的模块站主设成不给（会说明），不要猜它的内容。";
+const INSTRUCTIONS: &str = "柚儿园（Pomelo OS）里 Elen 的个人记录，只读：各模块的查询、按字搜索和读整条。有的模块 Elen 设成不给（会说明），不要猜它的内容。";
 const REMOTE_OFF: &str = "柚儿园没开云端 MCP：在柚子手册「服务」里打开。";
 
 /// The two databases, read only.
