@@ -50,6 +50,7 @@ pub fn label(tool: &str, op: Option<&Op>, module: &str) -> Option<String> {
             format!("{}{}", if new { "新" } else { "改" }, Kind::MEDIA.into_iter().find(|k| k.module() == module).map_or("书影游", |k| k.label()))
         }
         (TASK, Some(_)) if is("object", "goal") || is("object", "group") => format!("{}{}", if add { "新" } else { "改" }, if is("object", "goal") { "目标" } else { "分组" }),
+        (TASK, Some(_)) if is("object", "log") => "改记录".into(),
         (TASK, Some(_)) => match call.and_then(|c| c["action"].as_str()).unwrap_or("") {
             "add" if call.is_some_and(|c| c.get("parent").is_some()) => "加子任务",
             "add" => "新任务",
@@ -102,6 +103,10 @@ pub fn aliased(tool: &str, args: Value) -> Value {
             }
             if o.get("done").is_some_and(|d| d == false) {
                 o.remove("done");
+            }
+            // done and when: 「day」 whichever it was written as
+            if o.contains_key("done") || o.get("action").is_some_and(|a| a == "done") {
+                renamed(&mut o, "done_date", "day");
             }
             if o.get("action").is_some_and(|a| a == "edit") {
                 let alone = !o.keys().any(|k| !["object", "action", "id", "find", "done", "amount", "day", "replace"].contains(&k.as_str()));
@@ -190,6 +195,7 @@ pub fn plan(c: &Connection, tool: &str, args: &Value, question: &str, today: &st
         return Err(format!("没有 {TODAY} 这个字段：哪天写 day"));
     }
     let mut left: Vec<String> = vec![];
+    let log = tool == TASK && word(&o, "object").as_deref() == Some("log");
     // (what a `find` means, its records by name in the order to try them)
     let (what, pools): (&str, Vec<Vec<(i64, String)>>) = match tool {
         TASK => task_args(c, &mut o, add, question, today)?,
@@ -213,7 +219,7 @@ pub fn plan(c: &Connection, tool: &str, args: &Value, question: &str, today: &st
             }
         }
         if ids.is_empty() {
-            return Err(format!("没找到叫「{f}」的{what}：请问 Elen 是哪一个，要新加就用 action=add"));
+            return Err(if log { format!("没有叫「{f}」的任务的记录：请问 Elen 是哪一次") } else { format!("没找到叫「{f}」的{what}：请问 Elen 是哪一个，要新加就用 action=add") });
         }
     } else if !add && !has(&o, "id") {
         return Err(format!("没说是哪一个{what}：写 id 或 find"));
@@ -263,7 +269,8 @@ fn calls_of(c: &Connection, tool: &str, mut o: Map<String, Value>, today: &str) 
     };
     let id = o.get("id").cloned();
     let progress = match id.as_ref().and_then(Value::as_i64) {
-        Some(id) if done => todo::task(c, id)?.task_type == todo::TaskType::Progress,
+        // (one that is done, with a day: its completion moves there)
+        Some(id) if done => { let t = todo::task(c, id)?; t.task_type == todo::TaskType::Progress && !(t.done && has(&o, "day") && !has(&o, "amount")) }
         _ => false,
     };
     if action == "done" && progress {
@@ -287,12 +294,23 @@ fn tasks(c: &Connection, done: bool) -> Result<Vec<(i64, String)>, String> {
     rows.collect::<Result<_, _>>().map_err(err)
 }
 
+/// The records of the tasks, the last first: (id, the task's title).
+fn logged(c: &Connection) -> Result<Vec<(i64, String)>, String> {
+    use crate::modules::common::err;
+    let mut st = c.prepare("SELECT l.id, t.title FROM todo_logs l JOIN todo_tasks t ON t.id = l.task_id ORDER BY l.day DESC, l.id DESC").map_err(err)?;
+    let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+    rows.collect::<Result<_, _>>().map_err(err)
+}
+
 type Pools = (&'static str, Vec<Vec<(i64, String)>>);
 
 fn task_args(c: &Connection, o: &mut Map<String, Value>, add: bool, question: &str, today: &str) -> Result<Pools, String> {
     o.entry("object").or_insert(json!("task"));
     let (object, action) = (word(o, "object").unwrap_or_default(), word(o, "action").unwrap_or_default());
-    days(o, if matches!(action.as_str(), "add" | "edit") { &["start_date", "due_date"] } else { &["day"] }, question, today);
+    days(o, if object != "log" && matches!(action.as_str(), "add" | "edit") { &["start_date", "due_date", "done_date"] } else { &["day"] }, question, today);
+    if object == "log" {
+        return Ok(("记录", vec![logged(c)?]));
+    }
     let groups: Vec<(i64, String)> = todo::groups(c)?.into_iter().map(|g| (g.id, g.name)).collect();
     let goals = todo::goals(c)?;
     let named = |active: bool| goals.iter().filter(|g| (g.status == todo::GoalStatus::Active) == active).map(|g| (g.id, g.name.clone())).collect::<Vec<_>>();
@@ -316,6 +334,8 @@ fn task_args(c: &Connection, o: &mut Map<String, Value>, add: bool, question: &s
     }
     Ok(match action.as_str() {
         "undone" => ("任务", vec![tasks(c, true)?, tasks(c, false)?]),
+        // (one done already, with a day: moved there)
+        "done" | "edit" if has(o, "day") => ("任务", vec![tasks(c, false)?, tasks(c, true)?]),
         "edit" if !has(o, "done") && !has(o, "amount") => ("任务", vec![tasks(c, false)?, tasks(c, true)?]),
         _ => ("未完成任务", vec![tasks(c, false)?]),
     })

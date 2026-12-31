@@ -359,6 +359,10 @@ pub fn mark_gone(pomelo: &Connection, card: &mut Card) {
         }
         let now = ops::fingerprint(pomelo, &w.kind, w.id);
         w.gone = now.is_none() || (w.before.is_some() && now == w.before);
+        // a record opens as its task
+        if let Some(t) = (w.kind == "log").then(|| todo::log(pomelo, w.id).and_then(|l| todo::task(pomelo, l.task_id)).ok()).flatten() {
+            *w = Written { gone: w.gone, before: w.before.take(), ..ops::task_rec(&t) };
+        }
     }
 }
 

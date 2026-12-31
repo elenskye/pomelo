@@ -464,7 +464,7 @@
   },
   {
     "function": {
-      "description": "按字和按意思一起，跨模块搜柚儿园里的记录\n内容分散在各处时用，如「有没有提到过某某」\n- 范围：待办、书影、绘画、出行、记账、投递、笔记、文章\n  - 重要的日子、收藏的网址、自建的清单 list 和进度 progress\n- 结果带编号 [n]，回答里用到时在那句话后面标出\n- 以前聊过的话用 pomelo_recall\n- 看某条的全部内容用 pomelo_read",
+      "description": "按字和按意思一起，跨模块搜柚儿园里的记录\n内容分散在各处时用，如「有没有提到过某某」\n- 范围：待办、书影游、绘画、出行、记账、投递、笔记、文章\n  - 重要的日子、收藏的网址、自建的清单 list 和进度 progress\n- 结果带编号 [n]，回答里用到时在那句话后面标出\n- 以前聊过的话用 pomelo_recall\n- 看某条的全部内容用 pomelo_read",
       "name": "pomelo_search",
       "parameters": {
         "properties": {
@@ -679,7 +679,7 @@
   },
   {
     "function": {
-      "description": "提议新加或改一条待办：分组 → 目标 → 任务 → 子任务\n- add 新加，edit 只写要改的字段\n- 只给任务的\n  - done 完成、打卡或做完这一次，undone 取消\n  - log 记进度，skip 跳过这一次",
+      "description": "提议新加或改一条待办：分组 → 目标 → 任务 → 子任务\n- add 新加，edit 只写要改的字段\n- 任务\n  - done 完成、打卡或做完这一次，undone 取消\n  - log 记进度，skip 跳过这一次\n  - 不是今天做的写 day，已完成的再 done 改完成日\n- object=log 用 edit 改某次的 day",
       "name": "pomelo_write_task",
       "parameters": {
         "properties": {
@@ -695,7 +695,7 @@
             "type": "string"
           },
           "amount": {
-            "description": "log 数量，默认 1",
+            "description": "默认 1",
             "type": "integer"
           },
           "clear": {
@@ -706,11 +706,15 @@
             "type": "array"
           },
           "day": {
-            "description": "默认今天",
+            "description": "哪天，默认今天",
+            "type": "string"
+          },
+          "done_date": {
+            "description": "完成日，写了就算做完",
             "type": "string"
           },
           "due_date": {
-            "description": "截止日，重复任务不写",
+            "description": "截止日，重复的不写",
             "type": "string"
           },
           "find": {
@@ -718,11 +722,9 @@
             "type": "string"
           },
           "goal": {
-            "description": "目标名",
             "type": "string"
           },
           "group": {
-            "description": "分组名",
             "type": "string"
           },
           "id": {
@@ -745,16 +747,17 @@
             "enum": [
               "task",
               "goal",
-              "group"
+              "group",
+              "log"
             ],
             "type": "string"
           },
           "parent": {
-            "description": "上一层任务名",
+            "description": "上一层任务",
             "type": "string"
           },
           "repeat": {
-            "description": "daily、weekly:1,3、monthly:1,15、yearly:10-01（每两年加 /2）、every:3d、every:2w\n- 做完再过多久 after:3d / 1w / 1m / 1y\n- 打卡只能 daily、weekly",
+            "description": "daily、weekly:1,3、monthly:1,15、yearly:10-01（每两年加 /2）、every:3d / 2w\n- 做完再过多久 after:3d / 1w / 1m / 1y\n- 打卡只能前两种",
             "type": "string"
           },
           "repeat_done": {
@@ -766,7 +769,6 @@
             "type": "string"
           },
           "repeat_total": {
-            "description": "一共几次",
             "type": "integer"
           },
           "replace": {
@@ -778,7 +780,7 @@
             "type": "string"
           },
           "start_date": {
-            "description": "YYYY-MM-DD，任务要同时有截止",
+            "description": "YYYY-MM-DD，任务要有截止",
             "type": "string"
           },
           "status": {
@@ -791,11 +793,10 @@
             "type": "string"
           },
           "target": {
-            "description": "进度目标数",
+            "description": "进度目标",
             "type": "integer"
           },
           "type": {
-            "description": "普通 / 重复 / 打卡 / 进度",
             "enum": [
               "normal",
               "repeat",
@@ -1680,6 +1681,7 @@ audio_find：在已有逐字稿或字幕中按词句找时间点
   - 找到几条会列在卡片里供选择
   - 一条都没找到会告诉你，那就先问清楚
 - 日期写 YYYY-MM-DD，没说的不写
+  - 不是今天做完的任务（「昨天就交了」）写上那天，不写就算今天
 - 分类、分组、目标、状态、渠道、类型、课程、模板、账户的名称从下面列出的里选
 
 ## 改卡片

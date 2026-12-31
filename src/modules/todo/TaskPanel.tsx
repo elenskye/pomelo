@@ -2,7 +2,9 @@
 // Root tasks can move between groups and goals; subtasks stay under their parent. Dates per type:
 // 普通 / 打卡 / 进度条 = 时间: 不设 or a 时间段; 重复 = none to enter (Rust derives each occurrence
 // from the rule and the counts), only 完成后 takes a start date. For saved tasks the type's records
-// (skip / check-in calendar / amounts) act immediately. A task made from a note links back to it.
+// (done / skip this time, check-in calendar, amounts, the day of each record) act immediately; 完成时间 is a field of
+// the draft: a normal task always has it (a day = done then, empty = not done), another type once it has ended.
+// A task made from a note links back to it.
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { invoke } from "@tauri-apps/api/core";
@@ -19,7 +21,7 @@ import { addDays, formatDay, localToday, mondayOf, pad, parseYmd, slashDate, toY
 import { errorText, useToast } from "@/shared/feedback";
 import { SidePanel } from "@/shared/panel";
 import { Button, Field, IconButton, Segmented, TextArea, TextInput } from "@/shared/ui";
-import { TASK_TYPES, useLogs, useTodoMutations, type Goal, type Task, type TaskPatch, type TaskType, type TodoGroup } from "./api";
+import { TASK_TYPES, useLogs, useTodoMutations, type Goal, type Log, type Task, type TaskPatch, type TaskType, type TodoGroup } from "./api";
 
 type Draft = {
   title: string;
@@ -36,6 +38,7 @@ type Draft = {
   target: string;
   unit: string;
   link: string;
+  doneOn: string; // 完成时间
   files: FileInfo[];
 };
 
@@ -265,7 +268,74 @@ function CheckinCalendar(props: { task: Task }) {
   );
 }
 
-/** Progress task: count an amount on a day; recent entries can be removed. */
+/** What was done when, newest first: each day can be changed, each record removed. `label` is what goes before / after the day. */
+function LogList(props: { logs: Log[]; before?: (l: Log, i: number) => string; after?: (l: Log) => string }) {
+  const m = useTodoMutations();
+  if (props.logs.length === 0) return null;
+  return (
+    <div className="rounded-card border py-1 text-sm">
+      <ul className="max-h-40 overflow-y-auto">
+        {props.logs.slice(0, 30).map((l, i) => (
+          <li key={l.id} className="flex items-center gap-1 border-b px-3 py-1 last:border-b-0">
+            {props.before && <span className="tabular-nums">{props.before(l, i)}</span>}
+            <DateInput bare ariaLabel="日期" value={l.day} max={localToday()} onChange={(day) => m.moveLog.mutate({ id: l.id, day })} />
+            {props.after && <span className="tabular-nums">{props.after(l)}</span>}
+            <span className="ml-auto">
+              <IconButton label="删除这条记录" danger onClick={() => m.deleteLog.mutate(l.id)}>
+                <X size={12} />
+              </IconButton>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Repeat task: this occurrence done (today or an earlier day) or skipped, and every one done so far. */
+function RepeatLog(props: { task: Task; current: boolean; onDone: () => void }) {
+  const t = props.task;
+  const today = localToday();
+  const [day, setDay] = useState(today);
+  const { data: logs = [] } = useLogs(t.id);
+  const m = useTodoMutations();
+  const toast = useToast();
+  // the date moves on in Rust: close so a stale draft can't save over it
+  const closing = (text: string) => ({
+    onSuccess: () => {
+      toast(text);
+      props.onDone();
+    },
+  });
+  return (
+    <>
+      {props.current && t.dueDate && (
+        <div className="space-y-2 rounded-card border px-3 py-2 text-sm">
+          {t.done ? (
+            <span>已全部完成，共 {t.count} 次</span>
+          ) : (
+            <>
+              <div className="tabular-nums">
+                第 {t.count + 1} 次：{slashDate(t.dueDate)}
+                {t.lastDate && t.lastDate !== t.dueDate && <span className="block text-muted-foreground">最后一次：{slashDate(t.lastDate)}</span>}
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <DateInput ariaLabel="哪天做的" value={day} max={today} onChange={setDay} />
+                <Button onClick={() => m.setDone.mutate({ id: t.id, done: true, day }, closing("已完成这一次"))}>完成</Button>
+                <span className="ml-auto">
+                  <Button onClick={() => m.skip.mutate(t.id, closing("已跳过这一次"))}>跳过这一次</Button>
+                </span>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      <LogList logs={logs} before={(_, i) => `第 ${t.count - i} 次`} />
+    </>
+  );
+}
+
+/** Progress task: count an amount on a day. */
 function ProgressLog(props: { task: Task }) {
   const t = props.task;
   const today = localToday();
@@ -285,20 +355,7 @@ function ProgressLog(props: { task: Task }) {
       <p className="text-xs text-muted-foreground">
         累计 {t.totalAmount} / {t.target} {unit}
       </p>
-      {logs.length > 0 && (
-        <ul className="max-h-40 overflow-y-auto rounded-card border text-sm">
-          {logs.slice(0, 30).map((l) => (
-            <li key={l.id} className="flex items-center justify-between border-b px-3 py-1 last:border-b-0">
-              <span>
-                {formatDay(l.day)} · +{l.amount} {unit}
-              </span>
-              <IconButton label="删除这条记录" danger onClick={() => m.deleteLog.mutate(l.id)}>
-                <X size={12} />
-              </IconButton>
-            </li>
-          ))}
-        </ul>
-      )}
+      <LogList logs={logs} after={(l) => `+${l.amount} ${unit}`} />
     </div>
   );
 }
@@ -362,6 +419,7 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
       target: task?.target?.toString() ?? "",
       unit: task?.unit ?? "",
       link: task?.link ?? "",
+      doneOn: task?.doneAt ? toYmd(new Date(task.doneAt)) : "",
       files: props.files,
     };
   }, [task, props.create, props.files]);
@@ -390,6 +448,7 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
   ]);
 
   const num = (s: string) => (s.trim() ? Number(s) : null);
+  const saved = task !== null && task.taskType === d.taskType; // type records only for the saved type
   const save = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -419,7 +478,9 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
         toast(`已添加「${d.title.trim().replace(/\*\*/g, "")}」`);
       } else {
         const move = !isSub && d.where !== initial.where ? placeOf(d.where) : {};
-        if (dirty) await m.updateTask.mutateAsync({ id: task.id, patch: { ...fields, ...move } });
+        // only when changed: old tasks may be done without a time
+        const doneOn = saved && d.doneOn !== initial.doneOn ? { doneOn: d.doneOn || null } : {};
+        if (dirty) await m.updateTask.mutateAsync({ id: task.id, patch: { ...fields, ...move, ...doneOn } });
         toast("已保存");
       }
       props.onDone();
@@ -428,7 +489,13 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
     }
   };
 
-  const saved = task !== null && task.taskType === d.taskType; // type records only for the saved type
+  const doneOn = saved && (task.taskType === "normal" || task.done) && (
+    <Field label="完成时间">
+      <div>
+        <DateInput clearable={task.taskType === "normal"} ariaLabel="完成时间" value={d.doneOn} max={today} onChange={(v) => set("doneOn", v)} />
+      </div>
+    </Field>
+  );
   const range = (
     <Field label="时间">
       <div className="space-y-2">
@@ -458,7 +525,7 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
       error={error}
       meta={
         task
-          ? [`添加于 ${localDay(task.createdAt)}`, task.done && (task.doneAt ? `完成于 ${localDay(task.doneAt)}` : "已完成")].filter(Boolean).join(" · ")
+          ? [`添加于 ${localDay(task.createdAt)}`, task.done && !task.doneAt && "已完成"].filter(Boolean).join(" · ")
           : undefined
       }
     >
@@ -488,7 +555,12 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
         )}
       </Field>
 
-      {d.taskType === "normal" && range}
+      {d.taskType === "normal" && (
+        <>
+          {range}
+          {doneOn}
+        </>
+      )}
       {d.taskType === "repeat" && (
         <>
           <Field label="重复">
@@ -515,33 +587,8 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
               </div>
             </Field>
           )}
-          {saved && task.dueDate && d.rule === task.repeatRule && (
-            <div className="flex items-center justify-between gap-2 rounded-card border px-3 py-2 text-sm">
-              {task.done ? (
-                <span>已全部完成，共 {task.count} 次</span>
-              ) : (
-                <>
-                  <span className="tabular-nums">
-                    第 {task.count + 1} 次：{slashDate(task.dueDate)}
-                    {task.lastDate && task.lastDate !== task.dueDate && <span className="block text-muted-foreground">最后一次：{slashDate(task.lastDate)}</span>}
-                  </span>
-                  <Button
-                    onClick={() =>
-                      // the date moves on in Rust: close so a stale draft can't save over it
-                      m.skip.mutate(task.id, {
-                        onSuccess: () => {
-                          toast("已跳过这一次");
-                          props.onDone();
-                        },
-                      })
-                    }
-                  >
-                    跳过这一次
-                  </Button>
-                </>
-              )}
-            </div>
-          )}
+          {doneOn}
+          {saved && <RepeatLog task={task} current={d.rule === task.repeatRule} onDone={props.onDone} />}
         </>
       )}
       {d.taskType === "checkin" && (
@@ -552,6 +599,7 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
             </div>
           </Field>
           {range}
+          {doneOn}
           {saved && <CheckinCalendar task={task} />}
         </>
       )}
@@ -568,6 +616,7 @@ function TaskForm(props: PanelProps & { files: FileInfo[] }) {
             </Field>
           </div>
           {range}
+          {doneOn}
           {saved && (
             <Field label="记一笔">
               <ProgressLog task={task} />

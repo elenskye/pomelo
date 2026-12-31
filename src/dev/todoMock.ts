@@ -89,15 +89,37 @@ const subtree = (id: number): TTask[] => tTasks.filter((t) => t.parentId === id)
 const reopenUp = (t: TTask) => {
   for (let p = tTasks.find((x) => x.id === t.parentId); p; p = tTasks.find((x) => x.id === p!.parentId)) Object.assign(p, { done: false, doneAt: null });
 };
-export const markDone = (t: TTask) => {
-  for (const x of [t, ...subtree(t.id)]) if (!x.done) Object.assign(x, { done: true, doneAt: now() });
+const dayOf = (at: string | null) => (at ? ymd(new Date(at)) : null);
+/** A day as a doneAt: today = now, the day it already is on = as it was, another day = its noon. */
+const stamp = (day?: string | null, had: string | null = null) => (had && dayOf(had) === day ? had : !day || day === mockToday() ? now() : new Date(`${day}T12:00:00`).toISOString());
+const checkDone = (day: string) => {
+  if (day > mockToday()) throw "不能是未来的日子";
+};
+const lastDone = (id: number) => tTasks.filter((x) => x.parentId === id && x.doneAt).reduce((a, x) => (x.doneAt! > a ? x.doneAt! : a), "");
+export const markDone = (t: TTask, at = now()) => {
+  for (const x of [t, ...subtree(t.id)]) if (!x.done) Object.assign(x, { done: true, doneAt: at });
   for (let c = t; c.parentId; ) {
     const p = tTasks.find((x) => x.id === c.parentId)!;
     if (tTasks.some((x) => x.parentId === p.id && !x.done)) break;
-    Object.assign(p, { done: true, doneAt: p.doneAt ?? now() });
+    if (!p.done) Object.assign(p, { done: true, doneAt: lastDone(p.id) || at });
     c = p;
   }
 };
+/** Moves a done task's day; parents done along with it follow. */
+const redate = (t: TTask, day: string) => {
+  const was = dayOf(t.doneAt);
+  if (was === day) return;
+  t.doneAt = stamp(day, t.doneAt);
+  for (let p = tTasks.find((x) => x.id === t.parentId); p?.done && was && dayOf(p.doneAt) === was; p = tTasks.find((x) => x.id === p!.parentId)) p.doneAt = lastDone(p.id);
+};
+const putDoneOn = (t: TTask, day: string | null) => {
+  if (day) checkDone(day);
+  if (day && t.done) redate(t, day);
+  else if (t.taskType !== "normal") throw t.done ? "只有普通任务能清空完成时间" : "还没结束，没有完成时间";
+  else if (day) markDone(t, stamp(day));
+  else if (t.done) Object.assign(t, { done: false, doneAt: null }), reopenUp(t);
+};
+const lastLog = (id: number) => logsOf(id).reduce<string | null>((a, l) => (!a || l.day > a ? l.day : a), null);
 /** Check-in: every scheduled day from the start (or the day it was added) to the end is checked. */
 export const allChecked = (t: TTask) => {
   const days: string[] = [];
@@ -118,13 +140,19 @@ const settle = (t: TTask) => {
         : t.taskType === "progress"
           ? o.totalAmount >= (t.target ?? Infinity)
           : null;
-  if (reached === true && !t.done) markDone(t);
+  const over = t.taskType === "checkin" && !allChecked(t);
+  if (reached === true && !t.done) markDone(t, stamp(over ? null : lastLog(t.id)));
   if (reached === false && t.done) Object.assign(t, { done: false, doneAt: null });
+};
+/** An ended task that ended with the record of `was` ends with the last one left. */
+const followLogs = (t: TTask, was: string) => {
+  const last = lastLog(t.id);
+  if (t.done && last && t.taskType !== "normal" && dayOf(t.doneAt) === was) redate(t, last);
 };
 const advance = (t: TTask, completed: string) => {
   const anchor = t.dueDate!;
   const next = ruleNext(t.repeatRule!, anchor > completed ? anchor : completed, completed);
-  if ((t.repeatTotal && t.doneBefore + logsOf(t.id).length >= t.repeatTotal) || (t.repeatUntil && next > t.repeatUntil)) return markDone(t);
+  if ((t.repeatTotal && t.doneBefore + logsOf(t.id).length >= t.repeatTotal) || (t.repeatUntil && next > t.repeatUntil)) return markDone(t, stamp(completed));
   t.dueDate = next;
 };
 /** Mirrors TaskFields::validated: clears what doesn't belong to the type (mutates, may throw). */
@@ -176,7 +204,7 @@ const addTGoal = (groupId: number, name: string, p: Partial<TGoal> = {}) => {
   tGoals.push(g);
   return g;
 };
-const addTTask = (p: Partial<TTask> & { title: string; doneCount?: number }) => {
+const addTTask = (p: Partial<TTask> & { title: string; doneCount?: number; doneOn?: string | null }) => {
   let place = { groupId: p.groupId ?? 0, goalId: p.goalId ?? null, parentId: p.parentId ?? null };
   if (p.parentId) {
     const parent = tTasks.find((t) => t.id === p.parentId);
@@ -187,7 +215,9 @@ const addTTask = (p: Partial<TTask> & { title: string; doneCount?: number }) => 
     place = { groupId: tGoals.find((g) => g.id === p.goalId)!.groupId, goalId: p.goalId, parentId: null };
   } else if (!tGroups.some((g) => g.id === place.groupId)) throw "请选择分组";
   const sibs = tTasks.filter((t) => t.groupId === place.groupId && t.goalId === place.goalId && t.parentId === place.parentId);
-  const { doneCount, ...fields } = p;
+  const { doneCount, doneOn, ...fields } = p;
+  if (doneOn && (fields.taskType ?? "normal") !== "normal") throw "只有普通任务能直接加成已完成的";
+  if (doneOn) checkDone(doneOn);
   const t: TTask = {
     note: null, link: null, planDate: null, startDate: null, dueDate: null, done: false, doneAt: null, collapsed: false, createdAt: now(), updatedAt: now(),
     taskType: "normal", repeatRule: null, repeatTotal: null, repeatUntil: null, target: null, unit: null, period: null, doneBefore: 0, fromNote: null,
@@ -200,7 +230,8 @@ const addTTask = (p: Partial<TTask> & { title: string; doneCount?: number }) => 
     t.dueDate = firstDue(t);
   }
   tTasks.push(t);
-  reopenUp(t);
+  if (doneOn) putDoneOn(t, doneOn);
+  else reopenUp(t);
   settle(t);
   return t;
 };
@@ -257,6 +288,9 @@ const doneItems = (from: string, to: string) => {
   addLog(apply.id, dayOffset(0), 1);
   addTTask({ groupId: proj.id, title: "整理照片", dueDate: dayOffset(-3), note: "挑 20 张" });
   addTTask({ groupId: proj.id, title: "交房租", taskType: "repeat", repeatRule: "monthly:1,15", planDate: dayOffset(0) });
+  const hair = addTTask({ groupId: later.id, title: "理发", taskType: "repeat", repeatRule: "after:30d", planDate: dayOffset(-40) });
+  [38, 8].forEach((n) => addLog(hair.id, dayOffset(-n)));
+  hair.dueDate = dayOffset(22);
   addTTask({ groupId: later.id, title: "办护照" });
 }
 
@@ -308,7 +342,7 @@ export const todoHandlers: Record<string, (a: Args) => unknown> = {
       .sort((x, y) => x.sortOrder - y.sortOrder || x.id - y.id)
       .map(tTaskOut),
   todo_task_create: undoable("添加任务", (a) => {
-    const { attachments, ...p } = a.patch as TTask & { doneCount?: number; attachments?: number[] };
+    const { attachments, ...p } = a.patch as TTask & { doneCount?: number; doneOn?: string | null; attachments?: number[] };
     const t = addTTask(p);
     aSet("task", t.id, attachments);
     return tTaskOut(t);
@@ -316,7 +350,8 @@ export const todoHandlers: Record<string, (a: Args) => unknown> = {
   todo_task_update: undoable("修改任务", (a) => {
     const t = tTasks.find((x) => x.id === a.id);
     if (!t) throw "找不到这个任务，可能已经被删除了";
-    const { groupId, goalId, doneCount, attachments, ...p } = a.patch as Partial<TTask> & { doneCount?: number; attachments?: number[] };
+    const { groupId, goalId, doneCount, doneOn, attachments, ...p } = a.patch as Partial<TTask> & { doneCount?: number; doneOn?: string | null; attachments?: number[] };
+    if (doneOn) checkDone(doneOn);
     aSet("task", t.id, attachments);
     if ((goalId !== undefined && goalId !== t.goalId) || (groupId !== undefined && groupId !== t.groupId)) {
       if (t.parentId) throw "子任务跟着上一层任务走，不能单独移动";
@@ -332,23 +367,30 @@ export const todoHandlers: Record<string, (a: Args) => unknown> = {
     }
     Object.assign(t, next);
     settle(t);
+    if (doneOn !== undefined) putDoneOn(t, doneOn);
     return tTaskOut(t);
   }),
   todo_task_set_done: undoable("勾选任务", (a) => {
     const t = tTasks.find((x) => x.id === a.id)!;
     const today = mockToday();
-    if (t.taskType === "normal") {
-      if (a.done) markDone(t);
+    const given = a.done ? ((a.day as string | null | undefined) ?? null) : null;
+    if (given) checkDone(given);
+    const day = given ?? today;
+    if (a.done && t.done && t.taskType !== "checkin") {
+      if (given) redate(t, given);
+    } else if (t.taskType === "normal") {
+      if (a.done) markDone(t, stamp(given));
       else Object.assign(t, { done: false, doneAt: null }), reopenUp(t);
     } else if (t.taskType === "repeat") {
-      if (a.done && !t.done) addLog(t.id, today), advance(t, today);
-      else if (!a.done && t.done) Object.assign(t, { done: false, doneAt: null });
+      if (a.done) addLog(t.id, day), advance(t, lastLog(t.id)!);
+      else if (t.done) Object.assign(t, { done: false, doneAt: null });
     } else if (t.taskType === "checkin") {
-      if (a.done && !logsOf(t.id).some((l) => l.day === today)) addLog(t.id, today);
+      if (given && !scheduled(t.repeatRule, given)) throw "这天不用打卡";
+      if (a.done && !logsOf(t.id).some((l) => l.day === day)) addLog(t.id, day);
       if (!a.done) tLogs = tLogs.filter((l) => !(l.taskId === t.id && l.day === today));
       settle(t);
-    } else if (a.done && !t.done) {
-      addLog(t.id, today);
+    } else if (a.done) {
+      addLog(t.id, day);
       settle(t);
     } else if (!a.done && t.done) Object.assign(t, { done: false, doneAt: null });
     return null;
@@ -373,7 +415,27 @@ export const todoHandlers: Record<string, (a: Args) => unknown> = {
   todo_log_delete: undoable("删除记录", (a) => {
     const l = tLogs.find((x) => x.id === a.id)!;
     tLogs = tLogs.filter((x) => x.id !== a.id);
-    settle(tTasks.find((t) => t.id === l.taskId)!);
+    const t = tTasks.find((x) => x.id === l.taskId)!;
+    settle(t);
+    followLogs(t, l.day);
+    return null;
+  }),
+  todo_log_move: undoable("修改记录", (a) => {
+    const l = tLogs.find((x) => x.id === a.id);
+    if (!l) throw "找不到这条记录，可能已经被删除了";
+    const [t, day, was] = [tTasks.find((x) => x.id === l.taskId)!, String(a.day), l.day];
+    checkDone(day);
+    if (day === was) return null;
+    if (t.taskType === "checkin") {
+      if (!scheduled(t.repeatRule, day)) throw "这天不用打卡";
+      if (logsOf(t.id).some((x) => x.day === day)) throw "这天已经打过卡了";
+    }
+    const before = lastLog(t.id)!;
+    l.day = day;
+    const after = lastLog(t.id)!;
+    if (t.taskType === "repeat" && !t.done && !counted(t.repeatRule) && t.dueDate === ruleNext(t.repeatRule!, before, before)) t.dueDate = ruleNext(t.repeatRule!, after, after);
+    followLogs(t, was);
+    settle(t);
     return null;
   }),
   todo_task_delete: undoable("删除任务", (a) => {

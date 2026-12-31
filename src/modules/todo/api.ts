@@ -66,7 +66,7 @@ export type Task = {
   fromNote: number | null;
 };
 
-type Log = { id: number; taskId: number; day: string; amount: number; createdAt: string };
+export type Log = { id: number; taskId: number; day: string; amount: number; createdAt: string };
 
 /** A task with where it lives (今天 / 回看 lists). */
 export type PlacedTask = Task & { groupName: string; goalName: string | null; parentTitle: string | null };
@@ -89,6 +89,8 @@ export type TaskPatch = Partial<
   attachments?: number[];
   /** Create only: the note it is made from. */
   fromNote?: number;
+  /** 完成时间 (a day): done then; null = not done. Normal tasks, and the day an ended one of another type ended. */
+  doneOn?: string | null;
 };
 type GoalPatch = Partial<Pick<Goal, "groupId" | "name" | "icon" | "status" | "startDate" | "endDate" | "note" | "review">> & { attachments?: number[] };
 
@@ -108,7 +110,8 @@ const api = {
   tasks: (p: Place) => invoke<Task[]>("todo_tasks", { groupId: p.groupId ?? null, goalId: p.goalId ?? null }),
   createTask: (patch: TaskPatch) => invoke<Task>("todo_task_create", { patch }),
   updateTask: (v: { id: number; patch: TaskPatch }) => invoke<Task>("todo_task_update", v),
-  setDone: (v: { id: number; done: boolean }) => invoke<void>("todo_task_set_done", v),
+  /** `day`: done on (default today). */
+  setDone: (v: { id: number; done: boolean; day?: string }) => invoke<void>("todo_task_set_done", v),
   deleteTask: (id: number) => invoke<void>("todo_task_delete", { id }),
   agenda: (today: string) => invoke<Agenda>("todo_agenda", { today }),
   doneBetween: (from: string, to: string) => invoke<DoneItem[]>("todo_done_between", { from, to }),
@@ -117,6 +120,7 @@ const api = {
   logs: (taskId: number) => invoke<Log[]>("todo_logs", { taskId }),
   log: (v: { taskId: number; day?: string; amount?: number }) => invoke<void>("todo_log", v),
   deleteLog: (id: number) => invoke<void>("todo_log_delete", { id }),
+  moveLog: (v: { id: number; day: string }) => invoke<void>("todo_log_move", v),
   reorderGroups: (ids: number[]) => invoke<void>("todo_groups_reorder", { ids }),
   reorderGoals: (v: { groupId: number; ids: number[] }) => invoke<void>("todo_goals_reorder", v),
   reorderTasks: (ids: number[]) => invoke<void>("todo_tasks_reorder", { ids }),
@@ -162,6 +166,7 @@ export function useTodoMutations() {
     skip: useMutation({ mutationFn: api.skip, onSuccess, onError }),
     log: useMutation({ mutationFn: api.log, onSuccess, onError }),
     deleteLog: useMutation({ mutationFn: api.deleteLog, onSuccess, onError }),
+    moveLog: useMutation({ mutationFn: api.moveLog, onSuccess, onError }),
     reorderGroups: useMutation({ mutationFn: api.reorderGroups, onSuccess, onError }),
     reorderGoals: useMutation({ mutationFn: api.reorderGoals, onSuccess, onError }),
     reorderTasks: useMutation({ mutationFn: api.reorderTasks, onSuccess, onError }),

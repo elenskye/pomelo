@@ -300,7 +300,7 @@ pub fn search_tool(access: &Access) -> Value {
     let modules = searchable(access);
     json!({ "type": "function", "function": {
         "name": SEARCH,
-        "description": "按字和按意思一起，跨模块搜柚儿园里的记录\n内容分散在各处时用，如「有没有提到过某某」\n- 范围：待办、书影、绘画、出行、记账、投递、笔记、文章\n  - 重要的日子、收藏的网址、自建的清单 list 和进度 progress\n- 结果带编号 [n]，回答里用到时在那句话后面标出",
+        "description": "按字和按意思一起，跨模块搜柚儿园里的记录\n内容分散在各处时用，如「有没有提到过某某」\n- 范围：待办、书影游、绘画、出行、记账、投递、笔记、文章\n  - 重要的日子、收藏的网址、自建的清单 list 和进度 progress\n- 结果带编号 [n]，回答里用到时在那句话后面标出",
         "parameters": { "type": "object", "properties": {
             "query": { "type": "string", "description": "要找的事，用自然的说法，如「租房」「找工作时的焦虑」" },
             "modules": { "type": "array", "items": { "type": "string", "enum": modules }, "description": "只在这些模块里找，不填就是全部" },

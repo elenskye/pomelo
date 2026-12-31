@@ -90,7 +90,7 @@ pub fn properties(keys: &[&str], mcp: bool) -> Value {
     let allowed: Vec<_> = keys.iter().filter_map(|key| Kind::parse(key)).flat_map(filters).collect();
     let mut filters = json!({"text":s("名称或备注含有的字"), "all":{"type":"boolean","description":"无其他条件时填 true"}});
     if allowed.contains(&"from") {
-        filters["from"] = s("起日（含）");
+        filters["from"] = s("起日（含），任务按截止日");
         filters["to"] = s("止日（含）");
     }
     if allowed.contains(&"type") {
