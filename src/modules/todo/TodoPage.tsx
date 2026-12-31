@@ -266,7 +266,7 @@ export default function TodoPage() {
   const deleteEditing = async () => {
     const t = editing;
     if (!t) return;
-    const subs = placeTasks.some((x) => x.parentId === t.id);
+    const subs = kin.some((x) => x.parentId === t.id);
     const ok = await confirm({
       title: `删除「${t.title.replace(/\*\*/g, "")}」？`,
       message: subs ? "它下面的子任务会一起删除。" : undefined,
@@ -535,6 +535,8 @@ export default function TodoPage() {
   // here has them all (月历 and 回看 hold other days, a task done leaves 今天).
   const taskQ = useTask(panelOpen && editing ? editing.id : null);
   const fresh = editing && (taskQ.data ?? editing);
+  // (its subtasks are in its group's or goal's list)
+  const kin = useTasks(!panelOpen || !fresh ? null : fresh.goalId !== null ? { goalId: fresh.goalId } : { groupId: fresh.groupId }).data ?? placeTasks;
 
   return (
     <div className="relative flex h-full min-h-0 flex-col overflow-hidden">
@@ -567,7 +569,7 @@ export default function TodoPage() {
           task={fresh}
           create={creating ?? undefined}
           parentTitle={parentTitle}
-          hasChildren={!!editing && placeTasks.some((t) => t.parentId === editing.id)}
+          hasChildren={!!editing && kin.some((t) => t.parentId === editing.id)}
           groups={groups}
           goals={goals}
           onClose={() => void panel.request(null)}

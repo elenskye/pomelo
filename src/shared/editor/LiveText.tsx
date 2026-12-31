@@ -166,6 +166,7 @@ export const LiveText = forwardRef<
   const [caret, setCaret] = useState(0);
   const [focused, setFocused] = useState(false);
   const [active, setActive] = useState(0);
+  const [, again] = useState(0);
   /** Where the word begins that is being typed (the list is for it), and the one Esc put the list away for. */
   const word = useRef<number | null>(null);
   const [dismissed, setDismissed] = useState<number | null>(null);
@@ -343,6 +344,7 @@ export const LiveText = forwardRef<
   // first draw; a value set from outside (cleared after 记下, another note / work) starts afresh
   useLayoutEffect(() => {
     if (props.value === doc.current.text && ref.current?.childNodes.length) return;
+    if (!doc.current.text !== !props.value) again((n) => n + 1); // (the placeholder comes or goes with it)
     doc.current = { text: props.value, sel: start(props.value) };
     history.clear();
     word.current = null;
