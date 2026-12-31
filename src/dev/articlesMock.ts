@@ -380,7 +380,6 @@ export const articleHandlers: Record<string, (a: Args) => unknown> = {
     const n = (k: string) => ar.rows.filter(VIEW[k]).length;
     return { counts: { all: n("all"), pinned: n("pinned"), untagged: n("untagged"), archived: n("archived"), trash: n("trash"), locked: n("locked") }, ...tree() };
   },
-  articles_titles: () => ar.rows.filter((r) => !r.trashedAt && r.title).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).map((r) => ({ id: r.id, title: r.title })),
   article_get: (a) => full(get(Number(a.id))),
   article_create: (a) => {
     const p = a.patch as { content?: string; pinned?: boolean };

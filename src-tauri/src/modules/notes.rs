@@ -79,9 +79,11 @@ impl tags::Items for NoteItems {
     fn write(&self, conn: &Connection, id: i64, text: &str) -> Result<(), String> {
         let next = clean_content(text)?;
         conn.execute(&format!("UPDATE notes SET content = ?1, updated_at = {NOW} WHERE id = ?2"), params![next, id]).map_err(err)?;
-        sync_tags(conn, id, &next)
+        sync_tags(conn, id, &next)?;
+        super::links::wrote(conn, (KEY, id), &next, &[])
     }
     fn remove(&self, conn: &Connection, ids: &[i64]) -> Result<(), String> {
+        super::links::before_gone(conn, &ids.iter().map(|id| (KEY, *id)).collect::<Vec<_>>())?;
         for id in ids {
             conn.execute("DELETE FROM notes WHERE id = ?1", [id]).map_err(err)?;
         }
@@ -273,6 +275,9 @@ pub struct NotePatch {
     /// Attachment file ids, in order (replaces the list).
     #[serde(default)]
     pub attachments: Option<Vec<i64>>,
+    /// What was picked from the list for links in the text (links.rs `wrote`).
+    #[serde(default)]
+    pub picked: Vec<super::links::Pick>,
 }
 
 type Links = HashMap<i64, Vec<Brief>>;
@@ -424,6 +429,7 @@ pub fn create(conn: &Connection, p: NotePatch) -> Result<Note, String> {
     .map_err(err)?;
     let id = tx.last_insert_rowid();
     sync_tags(&tx, id, &content)?;
+    super::links::wrote(&tx, (KEY, id), &content, &p.picked)?;
     set_refs(&tx, id, &refs)?;
     attachments::set(&tx, Owner::Note, id, &files)?;
     tx.commit()?;
@@ -449,7 +455,7 @@ pub fn update(conn: &Connection, id: i64, p: NotePatch) -> Result<Note, String> 
     };
     let pinned = p.pinned.unwrap_or(old.pinned);
     let edited = content != old.content || refs != old_refs || files != old_files;
-    if !edited && pinned == old.pinned {
+    if !edited && pinned == old.pinned && p.picked.is_empty() {
         return Ok(old);
     }
     let tx = common::Tx::begin(conn)?;
@@ -460,7 +466,10 @@ pub fn update(conn: &Connection, id: i64, p: NotePatch) -> Result<Note, String> 
         set_refs(&tx, id, &refs)?;
         attachments::set(&tx, Owner::Note, id, &files)?;
     } else {
-        tx.execute("UPDATE notes SET pinned = ?1 WHERE id = ?2", params![pinned, id]).map_err(err)?;
+        tx.execute("UPDATE notes SET pinned = ?1 WHERE id = ?2 AND pinned <> ?1", params![pinned, id]).map_err(err)?;
+    }
+    if edited || !p.picked.is_empty() {
+        super::links::wrote(&tx, (KEY, id), &content, &p.picked)?;
     }
     tx.commit()?;
     get(conn, id)
@@ -468,10 +477,13 @@ pub fn update(conn: &Connection, id: i64, p: NotePatch) -> Result<Note, String> 
 
 /// Links to and from it go too; the other notes stay.
 pub fn delete(conn: &Connection, id: i64) -> Result<(), String> {
-    if conn.execute("DELETE FROM notes WHERE id = ?1", [id]).map_err(err)? == 0 {
+    let tx = common::Tx::begin(conn)?;
+    super::links::before_gone(&tx, &[(KEY, id)])?;
+    if tx.execute("DELETE FROM notes WHERE id = ?1", [id]).map_err(err)? == 0 {
         return Err(gone());
     }
-    attachments::prune(conn)
+    attachments::prune(&tx)?;
+    tx.commit()
 }
 
 /// Moves `from` (and its sub-tags) to `to` in every note using it; returns how many changed.
@@ -556,6 +568,9 @@ pub struct NoteRecord {
     pub created_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
+    /// 柚子链接 that aren't what their names say (links.rs). v50 and older: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<super::links::LinkRecord>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -580,6 +595,7 @@ pub fn validate_records(rec: &NotesRecord) -> Result<(), String> {
         let ctx = |e: String| format!("{LABEL}第 {} 条：{e}", i + 1);
         clean_content(&n.content).map_err(ctx)?;
         attachments::check_records(&n.attachments).map_err(ctx)?;
+        super::links::check_records(&n.links).map_err(ctx)?;
         if let Some(s) = &n.created_at {
             check_stamp(s).map_err(ctx)?;
             if let Some(j) = stamps.insert(s, i) {
@@ -607,7 +623,7 @@ pub fn count(conn: &Connection) -> Result<i64, String> {
     conn.query_row("SELECT count(*) FROM notes", [], |r| r.get(0)).map_err(err)
 }
 
-/// Replaces all notes. Caller owns the transaction.
+/// Replaces all notes. Caller owns the transaction, and sets what their links are to after it (transfer.rs).
 pub fn replace_all(conn: &Connection, rec: &NotesRecord) -> Result<usize, String> {
     validate_records(rec)?;
     // tasks made from notes find theirs again by createdAt (others are unlinked)
@@ -660,6 +676,7 @@ pub fn export(conn: &Connection) -> Result<NotesRecord, String> {
         .collect::<Result<_, _>>()
         .map_err(err)?;
     let (refs, _) = links(conn)?;
+    let mut linked = super::links::exported(conn)?;
     let files = attachments::all_of(conn, Owner::Note)?;
     let notes = rows
         .into_iter()
@@ -671,6 +688,7 @@ pub fn export(conn: &Connection) -> Result<NotesRecord, String> {
                 attachments: attachments::records_of(files.get(&id).map(Vec::as_slice).unwrap_or_default(), conn)?,
                 created_at: Some(created_at),
                 updated_at: Some(updated_at),
+                links: linked.remove(&(KEY, id)).unwrap_or_default(),
             })
         })
         .collect::<Result<_, String>>()?;

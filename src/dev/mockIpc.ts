@@ -213,7 +213,6 @@ export const handlers: Record<string, (a: Args) => unknown> = {
   ...noteHandlers,
   articles_list: articleHandlers.articles_list,
   articles_overview: articleHandlers.articles_overview,
-  articles_titles: articleHandlers.articles_titles,
   article_get: (a) => withBack(articleHandlers.article_get(a)),
   search_articles_similar: articleHandlers.search_articles_similar,
   // (no command of its own: nativeMock.ts writes with these two, as native_editor/save.rs does)

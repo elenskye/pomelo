@@ -23,7 +23,6 @@ export type Summary = {
   createdAt: string;
   updatedAt: string;
 };
-export type Link = { id: number; title: string };
 export type Article = {
   id: number;
   title: string;
@@ -60,7 +59,6 @@ export const articlesApi = {
   /** 意思相近 below the word results (search/query.rs). */
   similar: (filter: Filter) => invoke<Summary[]>("search_articles_similar", { filter }),
   overview: () => invoke<Overview>("articles_overview"),
-  titles: () => invoke<Link[]>("articles_titles"),
   get: (id: number) => invoke<Article>("article_get", { id }),
   update: (v: { id: number; patch: { pinned?: boolean; archived?: boolean } }) => invoke<Article>("article_update", v),
   trash: (id: number) => invoke<void>("article_trash", { id }),
@@ -91,7 +89,6 @@ export const useArticles = (filter: Filter) => useQuery({ queryKey: [...ARTICLES
 export const useSimilarArticles = (filter: Filter, enabled: boolean) =>
   useQuery({ queryKey: [...ARTICLES_KEY, "similar", filter], queryFn: () => articlesApi.similar(filter), enabled, retry: false, staleTime: 30_000 });
 export const useArticlesOverview = (enabled = true) => useQuery({ queryKey: [...ARTICLES_KEY, "overview"], queryFn: articlesApi.overview, enabled });
-export const useTitles = () => useQuery({ queryKey: [...ARTICLES_KEY, "titles"], queryFn: articlesApi.titles });
 export const oneKey = (id: number | null) => [...ARTICLES_KEY, "one", id];
 
 // A read sent while a save is on its way can come back with the text from before it (the commands run off the main thread,

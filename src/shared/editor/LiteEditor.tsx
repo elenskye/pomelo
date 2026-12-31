@@ -11,7 +11,7 @@ import { LiveText, type Flavor, type LiveTextHandle, type Suggest } from "./Live
 import { linkInsert, typingLink, useLinkSource } from "@/shared/links/LinkParts";
 import { LinkPicker, linkText } from "@/shared/links/LinkPicker";
 import { selectionAnchor, type Anchor } from "@/shared/fit";
-import type { LinkModule } from "@/shared/links/links";
+import { picked, type LinkModule } from "@/shared/links/links";
 
 export type { LiveTextHandle } from "./LiveText";
 
@@ -64,6 +64,7 @@ export const LiteEditor = forwardRef<
 >(function LiteEditor(props, handle) {
   const src = useLinkSource(props.links?.except ?? null);
   const on = !!props.links;
+  const note = props.links?.except?.[0] === "notes" ? props.links.except[1] : null;
   const suggest = useMemo((): Suggest | undefined => {
     const tags = props.tags ? tagSuggest(props.tags) : undefined;
     if (!on) return tags;
@@ -78,10 +79,11 @@ export const LiteEditor = forwardRef<
       show: (item) => (src.isLink(item) ? src.show(item) : `#${item}`),
       insert: (item, after) => {
         const t = src.isLink(item) ? src.thing(item) : null;
+        if (t) picked(note, t);
         return t ? linkInsert(t, after) : (tags?.insert(item, after) ?? item);
       },
     };
-  }, [props.tags, on, src.version]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [props.tags, on, note, src.version]); // eslint-disable-line react-hooks/exhaustive-deps
   const inner = useRef<LiveTextHandle | null>(null);
   const setRef = useCallback(
     (h: LiveTextHandle | null) => {
@@ -121,6 +123,7 @@ export const LiteEditor = forwardRef<
         except={props.links?.except ?? null}
         onClose={() => setLinking(null)}
         onPick={(t) => {
+          picked(note, t);
           const [from, to] = linking.sel;
           const text = linkText(t.target, inner.current?.text().slice(from, to) ?? "");
           inner.current?.edit(from, to, text, [from + text.length, from + text.length]);

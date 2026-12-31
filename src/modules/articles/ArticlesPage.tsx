@@ -27,7 +27,7 @@ import { Button, IconButton, PageHeader, Picked, SearchInput, Segmented } from "
 import { TagTree, type TagScope } from "@/modules/notes/TagTree";
 import { Unlock, useOpenVault } from "@/modules/vault/Gate";
 import { VAULT_STATUS_KEY, useVaultStatus, vaultApi, type VaultStatus } from "@/modules/vault/api";
-import { articlesApi, listDate, oneKey, useArticle, useArticleMutations, useArticles, useArticlesOverview, useSimilarArticles, useTitles, type Article, type Filter, type Summary, type View } from "./api";
+import { articlesApi, listDate, oneKey, useArticle, useArticleMutations, useArticles, useArticlesOverview, useSimilarArticles, type Article, type Filter, type Summary, type View } from "./api";
 import { NativeEditor, type NativeProps, type Stuck } from "./NativeEditor";
 import { drawDoc, type Look } from "./bear";
 import { BearDialog, ExportDialog, useImportFiles } from "./Transfer";
@@ -348,7 +348,6 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
   const similar = useSimilarArticles(filter, q !== "");
   const near = q ? (similar.data ?? []).filter((n) => !list.some((x) => x.id === n.id)) : [];
   const overview = useArticlesOverview().data;
-  const titles = useTitles().data ?? [];
   const tagNames = useMemo(() => (overview?.tags ?? []).map((t) => t.tag), [overview]);
   const scope: TagScope = useMemo(
     () => ({ ...BASE_SCOPE, actions: [{ value: "export", label: "导出…", run: (t: string) => setExporting({ target: { tag: t }, label: `#${t} · ${overview?.tags.find((x) => x.tag === t)?.count ?? 0} 篇` }) }] }),
@@ -782,13 +781,6 @@ function Writing({ asked, onTaken }: { asked: { id: number } | null; onTaken: ()
                 setAdopt(undefined);
               }}
               onSaved={(a) => setMade((x) => (x?.id === a.id ? a : x))}
-              onOpenTitle={(t) => {
-                // the whole target, else before #小标题 or /小标题 (articles.rs `names`)
-                const tries = [t, t.split("#")[0], t.replace(/\/[^/]*$/, "")].map((x) => x.trim().toLowerCase()).filter(Boolean);
-                const hit = tries.map((k) => titles.find((x) => x.title.toLowerCase() === k)).find(Boolean);
-                if (hit) void open(hit.id);
-                else toast(`没有叫「${t}」的笔记`);
-              }}
               onOpenTag={(t) => void go(null, t)}
               readOnly={!!article?.trashedAt}
               head={head(fresh ? null : article)}

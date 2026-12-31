@@ -238,7 +238,7 @@ export function NoteCard(props: {
         </div>
       ) : (
         <Folding>
-          <NoteBody content={n.content} onTag={props.onTag} />
+          <NoteBody id={n.id} content={n.content} onTag={props.onTag} />
         </Folding>
       )}
 

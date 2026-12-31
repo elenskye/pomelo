@@ -56,7 +56,7 @@ impl History {
         self.undo.iter().chain(&self.redo).any(|e| e.forward.windows(text.len()).any(|w| w == text.as_bytes()))
     }
 
-    fn push(&mut self, store: Store, label: &str, forward: Vec<u8>) {
+    pub(crate) fn push(&mut self, store: Store, label: &str, forward: Vec<u8>) {
         self.undo.push(Entry { store, label: label.into(), forward });
         if self.undo.len() > LIMIT {
             self.undo.remove(0);

@@ -12,6 +12,9 @@ pub struct Migration {
     pub sql: &'static str,
 }
 
+/// From here on 柚子链接 say what they are to (modules/links.rs): an older database's are filled in once it is up to date.
+const LINKS: i64 = 44;
+
 pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 1, name: "settings", sql: include_str!("../migrations/0001_settings.sql") },
     Migration { version: 2, name: "books", sql: include_str!("../migrations/0002_books.sql") },
@@ -56,6 +59,7 @@ pub const MIGRATIONS: &[Migration] = &[
     Migration { version: 41, name: "todo_icons", sql: include_str!("../migrations/0041_todo_icons.sql") },
     Migration { version: 42, name: "articles", sql: include_str!("../migrations/0042_articles.sql") },
     Migration { version: 43, name: "games", sql: include_str!("../migrations/0043_games.sql") },
+    Migration { version: LINKS, name: "links", sql: include_str!("../migrations/0044_links.sql") },
 ];
 
 pub fn open(path: &Path) -> Result<Connection, String> {
@@ -187,6 +191,10 @@ pub fn migrate_as(conn: &mut Connection, migrations: &[Migration], backups_dir: 
             .map_err(|e| format!("数据库升级 {:04}_{} 失败：{e}", m.version, m.name))?;
         tx.pragma_update(None, "user_version", m.version)
             .map_err(|e| e.to_string())?;
+        // (in the last one's transaction: links.rs reads the tables as they are today)
+        if current < LINKS && m.version == latest && migrations.iter().any(|x| x.version == LINKS && x.name == "links") {
+            crate::modules::links::backfill(&tx).map_err(|e| format!("数据库升级 {:04}_{} 失败：{e}", m.version, m.name))?;
+        }
         tx.commit().map_err(|e| e.to_string())?;
     }
     Ok(latest)

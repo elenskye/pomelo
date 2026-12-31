@@ -773,7 +773,7 @@ pub fn get(conn: &Connection, id: i64, key: Option<&Key>) -> Result<Article, Str
     assemble(conn, r, content)
 }
 
-/// Titles of the articles not in the trash (for `[[` and opening a link), last edited first.
+/// Titles of the articles not in the trash (for what an import left unlinked), last edited first.
 pub fn titles(conn: &Connection) -> Result<Vec<Link>, String> {
     let mut st = conn.prepare("SELECT id, title FROM articles WHERE trashed_at IS NULL AND title <> '' ORDER BY updated_at DESC, id DESC").map_err(err)?;
     let rows = st.query_map([], |r| Ok(Link { id: r.get(0)?, title: r.get(1)? })).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
@@ -805,6 +805,9 @@ fn put_text(conn: &Connection, id: i64, text: &str, key: Option<&Key>) -> Result
         }
     }
     .map_err(err)?;
+    if r.sealed.is_none() {
+        super::links::wrote(conn, (KEY, id), &text, &[])?;
+    }
     tags::sync(conn, &TABLES, id, &tags::tags_in(&text, true))
 }
 
@@ -831,6 +834,7 @@ impl tags::Items for ArticleItems<'_> {
         put_text(conn, id, text, self.key)
     }
     fn remove(&self, conn: &Connection, ids: &[i64]) -> Result<(), String> {
+        super::links::before_gone(conn, &ids.iter().map(|id| (KEY, *id)).collect::<Vec<_>>())?;
         for id in ids {
             conn.execute(&format!("UPDATE articles SET trashed_at = {NOW} WHERE id = ?1 AND trashed_at IS NULL"), [id]).map_err(err)?;
         }
@@ -864,13 +868,15 @@ pub fn create(conn: &Connection, p: Patch) -> Result<Article, String> {
     .map_err(err)?;
     let id = tx.last_insert_rowid();
     tags::sync(&tx, &TABLES, id, &tags::tags_in(&content, true))?;
+    super::links::wrote(&tx, (KEY, id), &content, &[])?;
     attachments::set(&tx, Owner::Article, id, &files)?;
     tx.commit()?;
     get(conn, id, None)
 }
 
 /// An article written elsewhere (imports): its own times (missing or unreadable = now; a taken created_at is
-/// nudged by 1 ms) and states, the files its text uses. The caller owns the transaction.
+/// nudged by 1 ms) and states, the files its text uses. The caller owns the transaction, and says what its links are to
+/// once all are in (links.rs `wrote`).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn insert(conn: &Connection, content: &str, created: Option<&str>, updated: Option<&str>, pinned: bool, archived: bool, trashed_at: Option<&str>, files: &[i64]) -> Result<i64, String> {
     let content = clean_content(content)?;
@@ -938,8 +944,10 @@ pub fn update(conn: &Connection, id: i64, p: Patch, key: Option<&Key>) -> Result
 /// To the trash (restorable).
 pub fn trash(conn: &Connection, id: i64) -> Result<(), String> {
     load(conn, id)?;
-    conn.execute(&format!("UPDATE articles SET trashed_at = {NOW} WHERE id = ?1 AND trashed_at IS NULL"), [id]).map_err(err)?;
-    Ok(())
+    let tx = common::Tx::begin(conn)?;
+    super::links::before_gone(&tx, &[(KEY, id)])?;
+    tx.execute(&format!("UPDATE articles SET trashed_at = {NOW} WHERE id = ?1 AND trashed_at IS NULL"), [id]).map_err(err)?;
+    tx.commit()
 }
 
 pub fn restore(conn: &Connection, id: i64) -> Result<(), String> {
@@ -950,10 +958,13 @@ pub fn restore(conn: &Connection, id: i64) -> Result<(), String> {
 
 /// For good (its links to files go too).
 pub fn delete(conn: &Connection, id: i64) -> Result<(), String> {
-    if conn.execute("DELETE FROM articles WHERE id = ?1", [id]).map_err(err)? == 0 {
+    let tx = common::Tx::begin(conn)?;
+    super::links::before_gone(&tx, &[(KEY, id)])?; // (from the trash: done when it went there)
+    if tx.execute("DELETE FROM articles WHERE id = ?1", [id]).map_err(err)? == 0 {
         return Err(gone());
     }
-    attachments::prune(conn)
+    attachments::prune(&tx)?;
+    tx.commit()
 }
 
 /// Empties the trash; returns how many went.
@@ -969,10 +980,12 @@ pub fn set_locked(conn: &Connection, id: i64, lock: bool, key: &Key) -> Result<A
     match (&r.sealed, lock) {
         (None, true) => {
             conn.execute("UPDATE articles SET sealed = ?1, content = '' WHERE id = ?2", params![vault::seal_article(key, &r.content), id]).map_err(err)?;
+            super::links::forget(conn, (KEY, id))?;
         }
         (Some(blob), false) => {
             let text = vault::unseal_article(key, blob)?;
             conn.execute("UPDATE articles SET content = ?1, sealed = NULL WHERE id = ?2", params![text, id]).map_err(err)?;
+            super::links::unlocked(conn, id, &text)?;
         }
         _ => {}
     }
@@ -1046,10 +1059,6 @@ pub async fn articles_list(state: State<'_, AppState>, filter: Filter) -> Result
 #[tauri::command]
 pub async fn articles_overview(state: State<'_, AppState>) -> Result<Overview, String> {
     state.with_db(|c| overview(c))
-}
-#[tauri::command]
-pub async fn articles_titles(state: State<'_, AppState>) -> Result<Vec<Link>, String> {
-    state.with_db(|c| titles(c))
 }
 /// A locked one comes open only while 芝麻开门 is (else `open` is false and the page offers Touch ID).
 #[tauri::command]

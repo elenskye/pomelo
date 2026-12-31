@@ -11,7 +11,7 @@ import { errorText, useToast } from "@/shared/feedback";
 import { attachmentsApi } from "@/shared/attachments/api";
 import { useDropTarget } from "@/shared/attachments/target";
 import { useOpenThing } from "@/shared/links/LinkParts";
-import { LINKS_KEY, linksApi, linksChanged, shortDay, useBacklinks, type LinkModule } from "@/shared/links/links";
+import { LINKS_KEY, linksApi, linksChanged, shortDay, targetOf, useBacklinks, type Ask, type LinkModule } from "@/shared/links/links";
 import { api } from "@/shared/ipc";
 import { showDialog } from "@/shared/dialog";
 import { Button } from "@/shared/ui";
@@ -66,8 +66,10 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & NativeProps>(
   // What the article's links name, asked again with whatever links show; the editor says when they name something else
   // (Tools.swift `aim`). Kept nowhere longer: the article may be encrypted.
   const [targets, setTargets] = useState<string[]>([]);
-  const things = useQuery({ queryKey: [...LINKS_KEY, "things", ...targets], enabled: ready !== null && targets.length > 0, staleTime: 0, gcTime: 0, queryFn: async () => {
-    const found = await linksApi.lookup(targets);
+  const article = props.article?.id ?? null;
+  const things = useQuery({ queryKey: [...LINKS_KEY, "things", article, ...targets], enabled: ready !== null && targets.length > 0, staleTime: 0, gcTime: 0, queryFn: async () => {
+    const from: Ask["from"] = article === null ? null : ["articles", article];
+    const found = await linksApi.lookup(targets.map((target) => ({ target, from })));
     return targets.map((to, i) => ({ to, gone: !found[i], hint: found[i]?.module === "notes" ? found[i].title || null : null }));
   } }).data;
   const openThing = useOpenThing();
@@ -90,10 +92,10 @@ export const NativeEditor = forwardRef<EditorHandle, EditorProps & NativeProps>(
     else if (t.kind === "note") openThing({ module: "notes", id: t.id, title: "" });
     else if (t.kind === "link") {
       const to = t.to.trim();
-      const [hit] = await linksApi.lookup([to]);
+      const [hit] = await linksApi.lookup([{ target: to, from: now.current.article ? ["articles", now.current.article.id] : null }]);
       if (active.current !== t.open) return;
       if (hit) openThing(hit);
-      else now.current.onOpenTitle(to);
+      else toast(`找不到「${targetOf(to).name}」`);
     }
   };
   const ask = () => {

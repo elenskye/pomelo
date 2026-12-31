@@ -2,6 +2,7 @@
 // note / task is one ⌘Z step, 问柚子 chats in a conversation of the window's own.
 import { invoke } from "@tauri-apps/api/core";
 import type { FileInfo } from "@/shared/attachments/api";
+import { picksDone, picksIn } from "@/shared/links/links";
 
 export type CaptureTab = "note" | "todo" | "ask" | "translate" | "prompts";
 /** tab "" until one was picked; due null: today; group null: the first. */
@@ -24,7 +25,11 @@ export const captureApi = {
   draft: (draft: Draft) => invoke<void>("capture_draft", { draft }),
   files: (ids: number[]) => invoke<FileInfo[]>("capture_files", { ids }),
   pin: (on: boolean) => invoke<void>("capture_pin", { on }),
-  note: (content: string) => invoke<void>("capture_note", { content }),
+  note: async (content: string) => {
+    const picked = picksIn(null, content);
+    await invoke<void>("capture_note", { content, picked });
+    picksDone(null, picked);
+  },
   /** 存为 .md (not a note; the draft stays): the file's name. */
   saveMarkdown: (path: string, markdown: string) => invoke<string>("capture_save_markdown", { path, markdown }),
   todo: (title: string, due: string | null, group: number) => invoke<void>("capture_todo", { title, due, group }),

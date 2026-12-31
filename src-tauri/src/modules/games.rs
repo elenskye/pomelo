@@ -250,16 +250,18 @@ pub fn update(conn: &Connection, id: i64, patch: GamePatch) -> Result<Game, Stri
         common::save_rereads(&tx, REPLAYS.0, REPLAYS.1, id, &f.replays)?;
     }
     if f.title != old.title {
-        links::follow_rename(&tx, KEY, &old.title, &f.title)?;
+        links::follow_rename(&tx, KEY, id, &old.title, &f.title)?;
     }
     tx.commit().map_err(err)?;
     get(conn, id)
 }
 
 pub fn delete(conn: &Connection, id: i64) -> Result<(), String> {
-    match conn.execute("DELETE FROM games WHERE id = ?1", [id]).map_err(err)? {
+    let tx = common::Tx::begin(conn)?;
+    links::before_gone(&tx, &[(KEY, id)])?;
+    match tx.execute("DELETE FROM games WHERE id = ?1", [id]).map_err(err)? {
         0 => Err(NOT_FOUND.into()),
-        _ => Ok(()),
+        _ => tx.commit(),
     }
 }
 

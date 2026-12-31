@@ -427,11 +427,12 @@ pub fn import_bear(conn: &Connection, dir: &Path, bear: &dyn Bear) -> Result<Rep
     Ok(report)
 }
 
-/// `[[links]]` in the new articles that name no article here.
+/// All of them are in: what their links are to; and the `[[links]]` that name no article here.
 fn dead_links(conn: &Connection, made: &[(i64, String)], report: &mut Report) -> Result<(), String> {
     let titles: Vec<String> = super::titles(conn)?.into_iter().map(|l| l.title).collect();
     for (id, title) in made {
         let content: String = conn.query_row("SELECT content FROM articles WHERE id = ?1", [id], |r| r.get(0)).map_err(err)?;
+        crate::modules::links::wrote(conn, (super::KEY, *id), &content, &[])?;
         let mut seen = HashSet::new();
         for t in links_in(&content) {
             if seen.insert(t.clone()) && !titles.iter().any(|x| names(&t, x)) {

@@ -31,6 +31,9 @@ pub struct ArticleRecord {
     pub created_at: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<String>,
+    /// 柚子链接 that aren't what their names say (links.rs; a locked one: none). v50 and older: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<crate::modules::links::LinkRecord>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -54,6 +57,7 @@ pub fn validate_records(rec: &ArticlesRecord) -> Result<(), String> {
         let ctx = |e: String| format!("{LABEL}第 {} 篇：{e}", i + 1);
         clean_content(&a.content).map_err(ctx)?;
         attachments::check_records(&a.attachments).map_err(ctx)?;
+        crate::modules::links::check_records(&a.links).map_err(ctx)?;
         for s in [&a.created_at, &a.updated_at, &a.trashed_at].into_iter().flatten() {
             super::super::notes::check_stamp(s).map_err(ctx)?;
         }
@@ -103,7 +107,7 @@ pub(super) fn rename_links(text: &str, files: &Names<Option<&str>>) -> String {
     out
 }
 
-/// Replaces all articles. Caller owns the transaction.
+/// Replaces all articles. Caller owns the transaction, and sets what their links are to after it (transfer.rs).
 pub fn replace_all(conn: &Connection, rec: &ArticlesRecord) -> Result<usize, String> {
     validate_records(rec)?;
     conn.execute("DELETE FROM articles", []).map_err(err)?;
@@ -141,6 +145,7 @@ pub fn export(conn: &Connection) -> Result<ArticlesRecord, String> {
     let rows = st.query_map([], row).map_err(err)?.collect::<Result<Vec<_>, _>>().map_err(err)?;
     let mut tags = tags_of(conn)?;
     let files = attachments::all_of(conn, Owner::Article)?;
+    let mut linked = crate::modules::links::exported(conn)?;
     let articles = rows
         .into_iter()
         .map(|r| {
@@ -157,6 +162,7 @@ pub fn export(conn: &Connection) -> Result<ArticlesRecord, String> {
                 trashed_at: r.trashed_at,
                 created_at: Some(r.created_at),
                 updated_at: Some(r.updated_at),
+                links: linked.remove(&(KEY, r.id)).unwrap_or_default(),
             })
         })
         .collect::<Result<_, String>>()?;

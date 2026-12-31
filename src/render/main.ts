@@ -123,7 +123,7 @@ async function draw(job: Job): Promise<Answer> {
       return shown(".diagram > svg");
     }
     case "note": {
-      const [[found], sticker] = await Promise.all([linksApi.lookup([job.source]), stickers(), palette()]);
+      const [[found], sticker] = await Promise.all([linksApi.lookup([{ target: job.source, from: null }]), stickers(), palette()]);
       if (found?.module !== "notes") return { gone: true };
       await show(noteCardHtml(found, sticker), job);
       // (its shadow is 1 px under it)

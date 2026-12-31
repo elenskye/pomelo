@@ -126,10 +126,10 @@ export function placeIn(body: HTMLElement, content: string, x: number, y: number
 const BULLETS = ["•", "◦", "▪"];
 
 /** Each line is a block, laid out as the box writing it (index.css .lv-ln). */
-export function NoteBody(props: { content: string; onTag?: (tag: string) => void }) {
+export function NoteBody(props: { id: number; content: string; onTag?: (tag: string) => void }) {
   let next = 0;
   const lines = props.content.split("\n");
-  const thing = useLinkThings(props.content);
+  const thing = useLinkThings(props.id, props.content);
   return (
     <div data-note-body className="selectable leading-relaxed break-words">
       {lines.map((line, i) => {

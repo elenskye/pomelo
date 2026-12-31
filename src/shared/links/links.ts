@@ -139,18 +139,23 @@ export function linksChanged(qc: QueryClient) {
 }
 
 export const linksApi = {
-  lookup: (targets: string[]) => invoke<(Thing | null)[]>("links_lookup", { targets }),
+  lookup: (asks: Ask[]) => invoke<(Thing | null)[]>("links_lookup", { asks }),
   suggest: (q: string, hidden: string[], except: [string, number] | null) => invoke<Thing[]>("links_suggest", { q, hidden, except }),
   backlinks: (module: string, id: number) => invoke<Backlink[]>("links_backlinks", { module, id }),
   thing: (module: string, id: number) => invoke<Thing | null>("links_thing", { module, id }),
 };
 
-/** What the targets name (null: 找不到), refreshed when anything a link can name changes (LINKS_KEY). */
-export function useLookup(targets: string[]): Map<string, Thing | null> {
-  const keys = [...new Set(targets)].sort();
+/** A link and whose text it is in (null: one not saved yet): two texts may have the same `[[目标]]` for different things. */
+export type Ask = { target: string; from: [LinkModule, number] | null };
+export const askKey = (a: Ask) => `${a.from ? a.from.join(":") : ""} ${a.target}`;
+
+/** What the links are to, by `askKey` (null: 找不到), refreshed when anything a link can name changes (LINKS_KEY). */
+export function useLookup(all: Ask[]): Map<string, Thing | null> {
+  const asks = new Map(all.map((a) => [askKey(a), a]));
+  const keys = [...asks.keys()].sort();
   const q = useQuery({
     queryKey: [...LINKS_KEY, "lookup", ...keys],
-    queryFn: () => linksApi.lookup(keys),
+    queryFn: () => linksApi.lookup(keys.map((k) => asks.get(k)!)),
     enabled: keys.length > 0,
     staleTime: 0,
     placeholderData: (prev) => prev,
@@ -158,6 +163,26 @@ export function useLookup(targets: string[]): Map<string, Thing | null> {
   const out = new Map<string, Thing | null>();
   if (q.data && q.data.length === keys.length) keys.forEach((k, i) => out.set(k, q.data![i]));
   return out;
+}
+
+// What was picked from a list for the links of a note being written (`from`: which; null: a new one), sent when it is saved
+// (`picksIn`): the name alone can't say which of two it is, nor that a link that had lost its thing is to a new one now.
+type Pick = { target: string; module: LinkModule; id: number };
+const picks = new Map<string, Pick>();
+const plain = (target: string) => foundIn(`[[${target}]]`)[0]?.target ?? target;
+export function picked(from: number | null, t: Thing) {
+  const target = plain(t.target);
+  picks.set(askKey({ target, from: from === null ? null : ["notes", from] }), { target, module: t.module, id: t.id });
+}
+/** Those the text about to be saved has. */
+export const picksIn = (from: number | null, text: string): Pick[] =>
+  [...new Set(foundIn(text).map((f) => f.target))].flatMap((target) => picks.get(askKey({ target, from: from === null ? null : ["notes", from] })) ?? []);
+/** They are saved. */
+export function picksDone(from: number | null, done: Pick[]) {
+  for (const p of done) {
+    const k = askKey({ target: p.target, from: from === null ? null : ["notes", from] });
+    if (picks.get(k) === p) picks.delete(k);
+  }
 }
 
 export function useBacklinks(module: string, id: number | null) {

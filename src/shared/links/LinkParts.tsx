@@ -13,7 +13,7 @@ import { Menu, type MenuAt } from "@/app/Menu";
 import { ClipBox } from "./ClipBox";
 import { buttonAnchor, type Anchor } from "@/shared/fit";
 import type { Hit } from "@/shared/open";
-import { LINKS_KEY, RECORD, dayText, foundIn, linksApi, shortDay, targetOf, useBacklinks, useLookup, type Backlink, type LinkModule, type Thing } from "./links";
+import { LINKS_KEY, RECORD, askKey, dayText, foundIn, linksApi, shortDay, targetOf, useBacklinks, useLookup, type Ask, type Backlink, type LinkModule, type Thing } from "./links";
 import "./links.css";
 
 /** Opens a thing in its module (the page picks it up with useOpenRequest). */
@@ -28,18 +28,20 @@ export function useOpenThing() {
   );
 }
 
-/** What a page's texts link to, looked up once for all of them (念念不忘's list); a text outside one looks up its own. */
+const asksOf = (text: string, from: Ask["from"]): Ask[] => (text.includes("[[") ? foundIn(text).map((f) => ({ target: f.target, from })) : []);
+
+/** What a page's notes link to, looked up once for all of them (念念不忘's list); a note outside one looks up its own. */
 const LookupCtx = createContext<Map<string, Thing | null> | null>(null);
-export function LinkLookup(props: { texts: string[]; children: ReactNode }) {
-  const map = useLookup(props.texts.flatMap((t) => (t.includes("[[") ? foundIn(t).map((f) => f.target) : [])));
+export function LinkLookup(props: { notes: { id: number; content: string }[]; children: ReactNode }) {
+  const map = useLookup(props.notes.flatMap((n) => asksOf(n.content, ["notes", n.id])));
   return <LookupCtx.Provider value={map}>{props.children}</LookupCtx.Provider>;
 }
-/** The things a text's links name (undefined: not known yet). */
-export function useLinkThings(text: string): (target: string) => Thing | null | undefined {
+/** The things a note's links are to (undefined: not known yet). */
+export function useLinkThings(id: number, text: string): (target: string) => Thing | null | undefined {
   const shared = useContext(LookupCtx);
-  const own = useLookup(shared || !text.includes("[[") ? [] : foundIn(text).map((f) => f.target));
+  const own = useLookup(shared ? [] : asksOf(text, ["notes", id]));
   const map = shared ?? own;
-  return (t) => map.get(t);
+  return (target) => map.get(askKey({ target, from: ["notes", id] }));
 }
 
 /** A module's sticker, small. */

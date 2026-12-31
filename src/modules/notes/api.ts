@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { FileInfo } from "@/shared/attachments/api";
 import { errorText, useToast } from "@/shared/feedback";
-import { LINKS_KEY, type Backlink } from "@/shared/links/links";
+import { LINKS_KEY, picksDone, picksIn, type Backlink } from "@/shared/links/links";
 
 export type Brief = { id: number; createdAt: string; excerpt: string };
 export type Note = {
@@ -30,13 +30,21 @@ export type TagCount = { tag: string; count: number; icon: string | null; order:
 /** pinned: tags in use that are pinned, in pin order. */
 type Overview = { total: number; days: { day: string; count: number }[]; tags: TagCount[]; pinned: string[] };
 
+/** A text saved with what its links were picked for (links.ts `picked`). */
+async function withPicks<T>(from: number | null, patch: NotePatch, save: (patch: NotePatch & { picked?: ReturnType<typeof picksIn> }) => Promise<T>): Promise<T> {
+  const picked = patch.content === undefined ? [] : picksIn(from, patch.content);
+  const out = await save(picked.length ? { ...patch, picked } : patch);
+  picksDone(from, picked);
+  return out;
+}
+
 const api = {
   list: (filter: NoteFilter) => invoke<Note[]>("notes_list", { filter }),
   /** 意思相近 for the search box (search/query.rs): by meaning, within the other filters. */
   similar: (filter: NoteFilter) => invoke<Note[]>("search_notes_similar", { filter }),
   overview: () => invoke<Overview>("notes_overview"),
-  create: (patch: NotePatch) => invoke<Note>("note_create", { patch }),
-  update: (v: { id: number; patch: NotePatch }) => invoke<Note>("note_update", v),
+  create: (patch: NotePatch) => withPicks(null, patch, (patch) => invoke<Note>("note_create", { patch })),
+  update: (v: { id: number; patch: NotePatch }) => withPicks(v.id, v.patch, (patch) => invoke<Note>("note_update", { id: v.id, patch })),
   remove: (id: number) => invoke<void>("note_delete", { id }),
   renameTag: (v: { from: string; to: string }) => invoke<number>("notes_tag_rename", v),
   setTag: (v: { tag: string; patch: { pinned?: boolean; icon?: string | null } }) => invoke<void>("notes_tag_set", v),

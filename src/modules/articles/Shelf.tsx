@@ -123,13 +123,13 @@ export function Shelf(props: {
         options={[{ value: null, label: "全部笔记" }, ...tags.map((t) => ({ value: t.tag as string | null, label: <span className="pm-hashtag">#{t.tag}</span> }))]}
         menuMaxHeight={300}
       />
-      <LinkLookup texts={notes.slice(0, 60).map((n) => n.content)}>
+      <LinkLookup notes={notes.slice(0, 60)}>
         <div className="ar-shelf-list pm-scroll -m-1 p-1">
           {notes.slice(0, 60).map((n) => (
             <div key={n.id} className={`ar-shelf-note ${drag?.note.id === n.id ? "faded" : ""}`} onPointerDown={start(n)} onDragStart={(e) => e.preventDefault()}>
               <span className="ar-shelf-when">{when(n.createdAt)}</span>
               <div className="ar-shelf-text">
-                <NoteBody content={n.content} />
+                <NoteBody id={n.id} content={n.content} />
               </div>
             </div>
           ))}
@@ -144,7 +144,7 @@ export function Shelf(props: {
               <GripVertical size={14} className="ml-auto" />
             </span>
             <div className="ar-shelf-text">
-              <NoteBody content={drag.note.content} />
+              <NoteBody id={drag.note.id} content={drag.note.content} />
             </div>
           </div>,
           document.body,

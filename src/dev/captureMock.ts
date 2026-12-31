@@ -31,7 +31,7 @@ export const captureHandlers: Record<string, (a: Args) => unknown> = {
   },
   capture_pin: (a) => void settings.set("capture.pin", a.on),
   capture_note: (a) => {
-    handlers.note_create({ patch: { content: a.content, attachments: settings.get("capture.files") ?? [] } });
+    handlers.note_create({ patch: { content: a.content, picked: a.picked, attachments: settings.get("capture.files") ?? [] } });
     settings.set("capture.files", []);
     capClear({ note: "" });
     return null;

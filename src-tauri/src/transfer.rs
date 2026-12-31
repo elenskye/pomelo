@@ -6,7 +6,7 @@
 //! planDate / repeatUntil, no finance (todo.rs adapts); v5 = no jobs; v6 = no notes; v7 = 书影 finishedMonth, finance
 //! snapshots by month, holdings by value, entries with an account (books.rs / finance.rs adapt); v8 = jobs with one current
 //! status, dates and 一步一步 links (jobs.rs adapts); v9 = no 书影 rereads, no notes tag settings; v10 = no 柚子
-//! (module `youzi`, youzi/transfer.rs: it lives in youzi.db, imported after pomelo.db); v11 = no 定时任务 (youzi keeps its own); v12 = 定时任务 without 思考 (on); v15 = no 五花八门 / 循序渐进 (`custom`); v16 = tasks without the note they came from (`fromNote`); v17 = 五花八门 with 日期 fields (read as 年份), 循序渐进 without 类型; v18 = no Seeker (youzi `seeker`); v19 = Seeker without the draft's job and the jobs' 公司资料 choices (exports with a page count, dropped). v20 = Seeker records without 技术栈 / 档案 links and 个人约定 (rules and facts as whole files); v21 = Seeker without English (records without a language: Chinese, the SEEKER.md rules both languages'); v22 = no Rater (youzi `rater`); v23 = Rater without its practice rounds (`rater.rounds`: kept as they are); v24 = Rater without its interviews (`rater.interviews`: kept); v25 = Seeker's job links name an export (`exportId`: its path is taken); v26 = Seeker with 确认版本 and exports carrying their draft (read for their language and materials, then dropped); v27 = Seeker's settings without company names (`companyNames`: none); v28 = Seeker rules as text and 个人约定 (`decision`) records (read as points / a rule of one point: seeker/catalog.rs `normalize`); v29 = Seeker with the rule group 共用准则 (its rules and name left out: catalog.rs `without_shared_rules`) and groups without an order; v30 = Seeker drafts without 批注 (`notes`: none); v31 = Rater interviews without 总结 (`summaries`: none, the file still replaces them); v32 = finance without 导入的账单 / 退款 (none); v33 = 账单 without an order or a name of their own (newest first, the file name); v37 = 柚子 under its old key `picky` (read as `youzi`); v38 = no 一网打尽 (`bookmarks`); v39 = 一步一步 groups and goals without an icon (none); v40 = no 见字如面 (`articles`); v41 = no 玩物有志 (`games`); v42 = 定时任务 without 留对话 (`keepChat`: off); v43 = 定时任务 with a model code from before 模型预设 (`cloud:` / `local:`: 柚子现在选的) and 思考 (dropped); v45 = 柚子 without a 记忆本 (`memoBook`: the old `memories` ignored, the book left as it is). v46 = 柚子's 子对话 templates without icon and setup (`sideTemplates[].icon` / `.setup`: nothing ticked). v47 = 柚子 without changed prompt parts and my skills (`prompts` / `mySkills`: left as they are). v48 = 子对话 templates ticking the tool groups of before 2.2.2 (read as today's 技能), my skills with `auto` (ignored). v49 = the skills I changed as whole SKILL.md files (`prompts[]`: their body is read, skills/md.rs).
+//! (module `youzi`, youzi/transfer.rs: it lives in youzi.db, imported after pomelo.db); v11 = no 定时任务 (youzi keeps its own); v12 = 定时任务 without 思考 (on); v15 = no 五花八门 / 循序渐进 (`custom`); v16 = tasks without the note they came from (`fromNote`); v17 = 五花八门 with 日期 fields (read as 年份), 循序渐进 without 类型; v18 = no Seeker (youzi `seeker`); v19 = Seeker without the draft's job and the jobs' 公司资料 choices (exports with a page count, dropped). v20 = Seeker records without 技术栈 / 档案 links and 个人约定 (rules and facts as whole files); v21 = Seeker without English (records without a language: Chinese, the SEEKER.md rules both languages'); v22 = no Rater (youzi `rater`); v23 = Rater without its practice rounds (`rater.rounds`: kept as they are); v24 = Rater without its interviews (`rater.interviews`: kept); v25 = Seeker's job links name an export (`exportId`: its path is taken); v26 = Seeker with 确认版本 and exports carrying their draft (read for their language and materials, then dropped); v27 = Seeker's settings without company names (`companyNames`: none); v28 = Seeker rules as text and 个人约定 (`decision`) records (read as points / a rule of one point: seeker/catalog.rs `normalize`); v29 = Seeker with the rule group 共用准则 (its rules and name left out: catalog.rs `without_shared_rules`) and groups without an order; v30 = Seeker drafts without 批注 (`notes`: none); v31 = Rater interviews without 总结 (`summaries`: none, the file still replaces them); v32 = finance without 导入的账单 / 退款 (none); v33 = 账单 without an order or a name of their own (newest first, the file name); v37 = 柚子 under its old key `picky` (read as `youzi`); v38 = no 一网打尽 (`bookmarks`); v39 = 一步一步 groups and goals without an icon (none); v40 = no 见字如面 (`articles`); v41 = no 玩物有志 (`games`); v42 = 定时任务 without 留对话 (`keepChat`: off); v43 = 定时任务 with a model code from before 模型预设 (`cloud:` / `local:`: 柚子现在选的) and 思考 (dropped); v45 = 柚子 without a 记忆本 (`memoBook`: the old `memories` ignored, the book left as it is). v46 = 柚子's 子对话 templates without icon and setup (`sideTemplates[].icon` / `.setup`: nothing ticked). v47 = 柚子 without changed prompt parts and my skills (`prompts` / `mySkills`: left as they are). v48 = 子对话 templates ticking the tool groups of before 2.2.2 (read as today's 技能), my skills with `auto` (ignored). v49 = the skills I changed as whole SKILL.md files (`prompts[]`: their body is read, skills/md.rs). v50 = 柚子链接 only by their names (no `links` on notes and articles: links.rs `guess`).
 //! All older versions are read.
 //! Import: every record is validated before anything is written; all modules replace in one
 //! transaction. A module's kinds lists (if present) replace its kinds first — only for modules
@@ -14,18 +14,18 @@
 //! Export → import into an empty DB reproduces everything except ids (see roundtrip test).
 //! Adding a module: new `Payload` variant + arms below + `export_payloads`.
 
-use crate::modules::{articles, bookmarks, books, custom, days, drawing, films, finance, games, jobs, kinds, notes, packing, todo};
+use crate::modules::{articles, bookmarks, books, custom, days, drawing, films, finance, games, jobs, kinds, links, notes, packing, todo};
 use crate::modules::common::err;
 use crate::{backup, AppState};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use tauri::State;
 
 pub const FORMAT: &str = "pomelo-export";
-pub const FORMAT_VERSION: u32 = 50;
+pub const FORMAT_VERSION: u32 = 51;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -175,6 +175,7 @@ impl Payload {
 }
 
 struct Parsed {
+    format_version: u32,
     payloads: Vec<Payload>,
     /// 柚子's part (youzi.db).
     youzi: Option<crate::youzi::transfer::YouziRecord>,
@@ -299,7 +300,7 @@ fn parse(text: &str) -> Result<Parsed, String> {
             }
         }
     }
-    Ok(Parsed { payloads, youzi, kinds: kind_lists, skipped })
+    Ok(Parsed { format_version: file.format_version, payloads, youzi, kinds: kind_lists, skipped })
 }
 
 #[derive(Debug, Serialize)]
@@ -363,11 +364,30 @@ pub fn apply(conn: &mut Connection, text: &str, overwrite: bool, backups_dir: &P
     // notes before todo: tasks find the notes they came from (by createdAt)
     let mut order: Vec<&Payload> = parsed.payloads.iter().collect();
     order.sort_by_key(|p| !matches!(p, Payload::Notes(_)));
+    let before = links::before_import(&tx)?;
     for p in order {
         p.replace(&tx)?;
     }
+    relink(&tx, &parsed, &before)?;
     tx.commit().map_err(err)?;
     Ok(summary)
+}
+
+/// Everything is in: what each 柚子链接 is to (links.rs).
+fn relink(conn: &Connection, parsed: &Parsed, before: &links::Before) -> Result<(), String> {
+    let replaced: Vec<&str> = parsed.payloads.iter().map(Payload::key).collect();
+    if !links::KINDS.iter().any(|(k, _)| replaced.contains(k)) {
+        return Ok(());
+    }
+    let mut told = HashMap::new();
+    for p in &parsed.payloads {
+        match p {
+            Payload::Notes(r) => told.extend(r.notes.iter().filter_map(|n| Some(((notes::KEY, n.created_at.clone()?), n.links.clone())))),
+            Payload::Articles(r) => told.extend(r.articles.iter().filter_map(|a| Some(((articles::KEY, a.created_at.clone()?), a.links.clone())))),
+            _ => {}
+        }
+    }
+    links::imported(conn, before, &replaced, (parsed.format_version > 50).then_some(&told))
 }
 
 fn read(path: &str) -> Result<String, String> {

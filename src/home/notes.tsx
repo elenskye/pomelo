@@ -318,7 +318,7 @@ export function StickyNote(props: { note: DeskNoteData; open: () => void }) {
         onClick={() => !dragged.current && props.open()}
         onKeyDown={(e) => e.key === "Enter" && props.open()}
       >
-        <NoteBody content={props.note.content} />
+        <NoteBody id={props.note.id} content={props.note.content} />
       </div>
       <div style={{ fontSize: 12, marginTop: 8, opacity: 0.7 }}>{ymdText(props.note.day)}</div>
     </div>

@@ -1,6 +1,6 @@
 // 柚子链接 for ?mock (links.rs, loosely): names → things over the mock's notes, articles and works; lookup, the `[[`
 // list, 柚子链接 (backlinks), a thing; 玩物有志's move from a 五花八门 list.
-import { escapeName, foundIn, shown, targetOf, type Backlink, type LinkModule, type Thing } from "@/shared/links/links";
+import { askKey, escapeName, foundIn, shown, targetOf, type Ask, type Backlink, type LinkModule, type Thing } from "@/shared/links/links";
 import { pad } from "@/shared/dates";
 
 type Args = Record<string, unknown>;
@@ -51,6 +51,29 @@ export function linkHandlers(d: LinkDeps) {
     const find = (n: string) => all.find((t) => t.module === module && t.names.some((x) => x.toLowerCase() === n.trim().toLowerCase()));
     return find(name) ?? (module === "articles" ? (find(name.split("#")[0]) ?? find(name.replace(/\/[^/]*$/, ""))) : undefined) ?? null;
   };
+  // what each link is to (links.rs `links`), written down as the texts are looked at; null: gone
+  const bound = new Map<string, { module: LinkModule; id: number }>();
+  const key = (module: LinkModule, id: number, target: string) => askKey({ target: target.toLowerCase(), from: [module, id] });
+  const linked = (all: ReturnType<typeof things>, module: LinkModule, id: number, target: string) => {
+    const to = bound.get(key(module, id, target));
+    if (!to) return resolve(all, target);
+    const t = all.find((x) => x.module === to.module && x.id === to.id);
+    return t && resolve([t], target) ? t : null;
+  };
+  const settle = (all: ReturnType<typeof things>) => {
+    const has = new Set<string>();
+    const text = (module: LinkModule, id: number, content: string) => {
+      for (const f of foundIn(content)) {
+        const k = key(module, id, f.target);
+        has.add(k);
+        const t = bound.has(k) ? null : resolve(all, f.target);
+        if (t) bound.set(k, { module: t.module, id: t.id });
+      }
+    };
+    for (const n of d.notes()) text("notes", n.id, n.content);
+    for (const a of d.articles()) if (!a.locked) text("articles", a.id, a.content);
+    for (const k of [...bound.keys()]) if (!has.has(k)) bound.delete(k);
+  };
   const clean = (t: ReturnType<typeof things>[number] | null): Thing | null => {
     if (!t) return null;
     const { names: _n, updated: _u, ...rest } = t;
@@ -58,10 +81,11 @@ export function linkHandlers(d: LinkDeps) {
   };
   const backlinks = (module: string, id: number): Backlink[] => {
     const all = things();
+    settle(all);
     const out: (Backlink & { at: string })[] = [];
     const add = (b: Backlink, at: string, text: string) => {
       const hit = foundIn(text).some((f) => {
-        const t = resolve(all, f.target);
+        const t = linked(all, b.module, b.id, f.target);
         return t && t.module === module && t.id === id;
       });
       if (hit && !(b.module === module && b.id === id)) out.push({ ...b, at });
@@ -75,10 +99,13 @@ export function linkHandlers(d: LinkDeps) {
   };
   return {
     backlinks,
+    /** What was picked for a note's links (NotePatch.picked). */
+    pick: (note: number, picks: { target: string; module: LinkModule; id: number }[] | undefined) => picks?.forEach((p) => bound.set(key("notes", note, p.target), { module: p.module, id: p.id })),
     handlers: {
       links_lookup: (a: Args) => {
         const all = things();
-        return (a.targets as string[]).map((t) => clean(resolve(all, t)));
+        settle(all);
+        return (a.asks as Ask[]).map(({ target, from }) => clean(from ? linked(all, from[0], from[1], target) : resolve(all, target)));
       },
       links_suggest: (a: Args) => {
         const q = String(a.q ?? "").trim().toLowerCase();

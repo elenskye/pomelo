@@ -11,16 +11,22 @@
 //! - 柚子链接 of a thing (backlinks): the articles (readable, not in the trash) and notes whose text links to or sets
 //!   it in, newest first; a note's also has the notes quoting it (`note_refs`). A locked article's links can't be read;
 //!   linked to, it shows only its title.
-//! - A link to something gone stays as written (the page draws 找不到). Renaming a book / film / game rewrites the
-//!   links to it in notes and readable articles, in the same step (unless another one still has the old name).
+//! - A link is to one thing, not to whoever has its name: the table `links` keeps which (0044). Written down when the text
+//!   is saved (`wrote`: a target new to it is what has the name then, or what was picked from the list), kept as long as
+//!   the text has that target. That thing gone, in the trash or called something else: the link stays as written, 找不到,
+//!   and a new one of the same name doesn't take it over (taking the link out, saving, and writing it again does; so does
+//!   picking it from the list in a note). A target nothing had the name of yet is by name until the next save of that text,
+//!   or until what it names goes (`before_gone`). A locked article keeps none (they would tell what it says): by name.
+//! - Renaming a book / film / game rewrites the links to it in notes and readable articles, in the same step.
 //!   An article's title and a note's time are not followed (Bear doesn't either).
+//! - Data files: a note's or article's `links` lists only those that aren't what their names say (`exported`, `imported`).
 //! - Hidden modules: `[[` offers nothing of theirs; links to them still show.
 
 use super::articles::scan;
 use super::common::err;
 use super::{articles, notes, tags};
-use rusqlite::Connection;
-use serde::Serialize;
+use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
 /// The kinds of thing a link names: module key, its name in a link.
@@ -185,6 +191,47 @@ pub struct Names {
     things: Vec<Thing>,
     /// (module, lowercase name) → index, first added wins.
     by_name: HashMap<(&'static str, String), usize>,
+    /// (module, id) → index.
+    by_id: HashMap<Ref, usize>,
+    /// What the links written down are to (None: gone).
+    bound: HashMap<(Ref, String), Option<Ref>>,
+}
+
+/// A thing: module, id.
+pub type Ref = (&'static str, i64);
+
+/// The columns of `links` that say what a link is to, by module.
+const TO: [(&str, &str); 5] = [("articles", "to_article"), ("notes", "to_note"), ("books", "to_book"), ("films", "to_film"), ("games", "to_game")];
+
+fn from_col(module: &str) -> &'static str {
+    if module == "notes" { "from_note" } else { "from_article" }
+}
+/// A target as `links` keeps it.
+fn key_of(target: &str) -> String {
+    target.trim().to_lowercase()
+}
+/// A module's key as this file has it (from the page).
+fn known(module: &str) -> Option<&'static str> {
+    KINDS.iter().find(|(k, _)| *k == module).map(|(k, _)| *k)
+}
+
+/// Every link written down.
+fn bound(conn: &Connection) -> Result<HashMap<(Ref, String), Option<Ref>>, String> {
+    let mut st = conn.prepare("SELECT from_note, from_article, target, to_article, to_note, to_book, to_film, to_game FROM links").map_err(err)?;
+    let rows = st
+        .query_map([], |r| {
+            let from: Ref = match r.get::<_, Option<i64>>(0)? {
+                Some(id) => ("notes", id),
+                None => ("articles", r.get(1)?),
+            };
+            let mut to = None;
+            for (i, (module, _)) in TO.iter().enumerate() {
+                to = to.or(r.get::<_, Option<i64>>(3 + i)?.map(|id| (*module, id)));
+            }
+            Ok(((from, r.get::<_, String>(2)?), to))
+        })
+        .map_err(err)?;
+    rows.collect::<Result<_, _>>().map_err(err)
 }
 
 const GAME_STATUS: [(&str, &str); 3] = [("todo", "想玩"), ("doing", "在玩"), ("done", "通关")];
@@ -246,10 +293,11 @@ impl Names {
                 put(&mut things, &[title], t);
             }
         }
-        Ok(Self { things, by_name })
+        let by_id = things.iter().enumerate().map(|(i, t)| ((t.module, t.id), i)).collect();
+        Ok(Self { things, by_name, by_id, bound: bound(conn)? })
     }
 
-    /// The thing a target names.
+    /// The thing that has a target's name.
     pub fn resolve(&self, target: &str) -> Option<&Thing> {
         let (module, name) = target_of(target);
         let key = |n: &str| self.by_name.get(&(module, n.trim().to_lowercase())).map(|&i| &self.things[i]);
@@ -259,20 +307,268 @@ impl Names {
         })
     }
 
+    /// The thing a link in `from`'s text is to: the one written down, as long as it is here under that name.
+    pub fn linked(&self, from: Ref, target: &str) -> Option<&Thing> {
+        match self.bound.get(&(from, key_of(target))) {
+            Some(to) => to.and_then(|(m, id)| self.of(m, id)).filter(|t| match t.module {
+                "notes" => true, // its time stays
+                "articles" => articles::names(&target_of(target).1, &t.title),
+                _ => t.title.trim().to_lowercase() == key_of(&target_of(target).1),
+            }),
+            None => self.resolve(target),
+        }
+    }
+
     fn of(&self, module: &str, id: i64) -> Option<&Thing> {
-        self.things.iter().find(|t| t.module == module && t.id == id)
+        self.by_id.get(&(known(module)?, id)).map(|&i| &self.things[i])
     }
 }
 
-/// Each target → the thing it names (None: 找不到).
-pub fn lookup(conn: &Connection, targets: &[String]) -> Result<Vec<Option<Thing>>, String> {
+/// A link a page draws: its target, and the note or article whose text it is in (None: a text not saved yet).
+#[derive(Debug, Clone, Deserialize)]
+pub struct Ask {
+    pub target: String,
+    #[serde(default)]
+    pub from: Option<(String, i64)>,
+}
+
+/// Each link → the thing it is to (None: 找不到).
+pub fn lookup(conn: &Connection, asks: &[Ask]) -> Result<Vec<Option<Thing>>, String> {
     let names = Names::load(conn)?;
-    Ok(targets.iter().map(|t| names.resolve(t).cloned()).collect())
+    Ok(asks
+        .iter()
+        .map(|a| match a.from.as_ref().and_then(|(m, id)| Some((known(m)?, *id))) {
+            Some(from) => names.linked(from, &a.target),
+            None => names.resolve(&a.target),
+        })
+        .map(|t| t.cloned())
+        .collect())
 }
 
 /// A thing (module, id) as a link draws it.
 pub fn thing(conn: &Connection, module: &str, id: i64) -> Result<Option<Thing>, String> {
     Ok(Names::load(conn)?.of(module, id).cloned())
+}
+
+// ---------- what each link is to (`links`) ----------
+
+/// A thing picked from the list for a target (two may have the name; the one it was to before may be gone).
+#[derive(Debug, Clone, Deserialize)]
+pub struct Pick {
+    pub target: String,
+    pub module: String,
+    pub id: i64,
+}
+
+fn put(conn: &Connection, from: Ref, key: &str, to: Option<Ref>) -> Result<(), String> {
+    let col = from_col(from.0);
+    conn.execute(&format!("DELETE FROM links WHERE {col} = ?1 AND target = ?2"), params![from.1, key]).map_err(err)?;
+    let id = |module: &str| to.filter(|t| t.0 == module).map(|t| t.1);
+    conn.execute(
+        &format!("INSERT INTO links ({col}, target, to_article, to_note, to_book, to_film, to_game) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)"),
+        params![from.1, key, id("articles"), id("notes"), id("books"), id("films"), id("games")],
+    )
+    .map_err(err)?;
+    Ok(())
+}
+
+/// The targets in a text, once each, as written.
+fn targets_of(from: Ref, text: &str) -> Vec<String> {
+    let mut seen = HashSet::new();
+    found_in(text, from.0 == "articles").into_iter().map(|f| f.target).filter(|t| seen.insert(key_of(t))).collect()
+}
+
+/// `from`'s text was saved: what its new links are to, and those no longer in it forgotten.
+pub fn wrote(conn: &Connection, from: Ref, text: &str, picks: &[Pick]) -> Result<(), String> {
+    let mut st = conn.prepare_cached(&format!("SELECT target FROM links WHERE {} = ?1", from_col(from.0))).map_err(err)?;
+    let had: HashSet<String> = st.query_map([from.1], |r| r.get(0)).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
+    let targets = targets_of(from, text);
+    let now: HashSet<String> = targets.iter().map(|t| key_of(t)).collect();
+    for key in had.difference(&now) {
+        conn.execute(&format!("DELETE FROM links WHERE {} = ?1 AND target = ?2", from_col(from.0)), params![from.1, key]).map_err(err)?;
+    }
+    let pick = |t: &str| picks.iter().rev().find(|p| key_of(&p.target) == key_of(t) && p.module == target_of(t).0);
+    let new: Vec<&String> = targets.iter().filter(|t| !had.contains(&key_of(t)) || pick(t).is_some()).collect();
+    if new.is_empty() {
+        return Ok(());
+    }
+    let names = Names::load(conn)?;
+    for t in new {
+        let picked = pick(t).and_then(|p| names.of(&p.module, p.id));
+        if let Some(to) = picked.or_else(|| names.linked(from, t)) {
+            put(conn, from, &key_of(t), Some((to.module, to.id)))?;
+        }
+    }
+    Ok(())
+}
+
+/// `from`'s links are kept no longer (an article that gets locked).
+pub fn forget(conn: &Connection, from: Ref) -> Result<(), String> {
+    conn.execute(&format!("DELETE FROM links WHERE {} = ?1", from_col(from.0)), [from.1]).map_err(err)?;
+    Ok(())
+}
+
+/// The notes and readable articles with links in their texts (the trash too): who, text, last edited.
+fn sources(conn: &Connection) -> Result<Vec<(Ref, String, String)>, String> {
+    let mut out = vec![];
+    for (module, sql) in [("notes", "SELECT id, content, updated_at FROM notes WHERE content LIKE '%[[%'"), ("articles", "SELECT id, content, updated_at FROM articles WHERE sealed IS NULL AND content LIKE '%[[%'")] {
+        let mut st = conn.prepare(sql).map_err(err)?;
+        for r in st.query_map([], |r| Ok(((module, r.get(0)?), r.get(1)?, r.get(2)?))).map_err(err)? {
+            out.push(r.map_err(err)?);
+        }
+    }
+    Ok(out)
+}
+
+/// Before things go (deleted, or to the trash): the links that were to them only by name are written down as theirs.
+pub fn before_gone(conn: &Connection, going: &[Ref]) -> Result<(), String> {
+    let names = Names::load(conn)?;
+    let going: HashSet<Ref> = going.iter().copied().filter(|t| names.by_id.contains_key(t)).collect();
+    if going.is_empty() {
+        return Ok(());
+    }
+    for (from, text, _) in sources(conn)? {
+        for t in targets_of(from, &text) {
+            if names.bound.contains_key(&(from, key_of(&t))) {
+                continue;
+            }
+            if let Some(to) = names.resolve(&t).map(|x| (x.module, x.id)).filter(|to| going.contains(to)) {
+                put(conn, from, &key_of(&t), Some(to))?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn created(conn: &Connection, (module, id): Ref) -> Result<String, String> {
+    conn.query_row(&format!("SELECT created_at FROM {module} WHERE id = ?1"), [id], |r| r.get(0)).map_err(err)
+}
+
+/// Links whose things were never written down (from before `links`; an article unlocked): what has the name now, if it was
+/// there when the text was last edited; else it was about something that is gone.
+fn guess(conn: &Connection, names: &Names, from: Ref, text: &str, edited: &str) -> Result<(), String> {
+    for t in targets_of(from, text) {
+        let to = names.resolve(&t).map(|x| (x.module, x.id));
+        let to = match to {
+            Some(to) if created(conn, to)?.as_str() <= edited => Some(to),
+            _ => None,
+        };
+        put(conn, from, &key_of(&t), to)?;
+    }
+    Ok(())
+}
+
+/// The database just got the table: every link gets its thing (db.rs, in the upgrade's transaction).
+pub fn backfill(conn: &Connection) -> Result<(), String> {
+    let from = sources(conn)?;
+    if from.is_empty() {
+        return Ok(());
+    }
+    let names = Names::load(conn)?;
+    from.iter().try_for_each(|(from, text, edited)| guess(conn, &names, *from, text, edited))
+}
+
+/// An article is readable again.
+pub fn unlocked(conn: &Connection, id: i64, text: &str) -> Result<(), String> {
+    let edited: String = conn.query_row("SELECT updated_at FROM articles WHERE id = ?1", [id], |r| r.get(0)).map_err(err)?;
+    guess(conn, &Names::load(conn)?, ("articles", id), text, &edited)
+}
+
+// ---------- data files ----------
+
+/// A link that isn't what its name says: the createdAt of the thing it is to (in the module its target says), or none: gone.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LinkRecord {
+    pub target: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub to: Option<String>,
+}
+
+pub fn check_records(links: &[LinkRecord]) -> Result<(), String> {
+    let mut seen = HashSet::new();
+    if links.iter().any(|l| l.target.trim().is_empty() || !seen.insert(key_of(&l.target))) {
+        return Err("柚子链接的记录不对".into());
+    }
+    Ok(())
+}
+
+/// The links to say in a data file, by note or article.
+pub fn exported(conn: &Connection) -> Result<HashMap<Ref, Vec<LinkRecord>>, String> {
+    let names = Names::load(conn)?;
+    let mut out: HashMap<Ref, Vec<LinkRecord>> = HashMap::new();
+    for (from, text, _) in sources(conn)? {
+        for t in targets_of(from, &text) {
+            let Some(to) = names.bound.get(&(from, key_of(&t))) else { continue };
+            if to.is_some() && names.resolve(&t).map(|x| (x.module, x.id)) == *to {
+                continue;
+            }
+            let to = to.map(|to| created(conn, to)).transpose()?;
+            out.entry(from).or_default().push(LinkRecord { target: key_of(&t), to });
+        }
+    }
+    Ok(out)
+}
+
+/// What the links here are to before a data file replaces things: (whose module, its createdAt, target) → the thing's
+/// createdAt (None: gone).
+pub struct Before(HashMap<(&'static str, String, String), Option<String>>);
+pub fn before_import(conn: &Connection) -> Result<Before, String> {
+    let mut out = HashMap::new();
+    for ((from, key), to) in bound(conn)? {
+        out.insert((from.0, created(conn, from)?, key), to.map(|to| created(conn, to)).transpose()?);
+    }
+    Ok(Before(out))
+}
+
+/// The thing of a target's module added at `at` (works may share a moment: the one with the name first).
+fn at(conn: &Connection, target: &str, at: &str) -> Result<Option<Ref>, String> {
+    use rusqlite::OptionalExtension;
+    let (module, name) = target_of(target);
+    let name_first = if module == "notes" { "id" } else { "lower(trim(title)) <> ?2, id" };
+    let sql = format!("SELECT id FROM {module} WHERE created_at = ?1 AND ?2 = ?2 ORDER BY {name_first} LIMIT 1");
+    Ok(conn.query_row(&sql, params![at, name.to_lowercase()], |r| r.get(0)).optional().map_err(err)?.map(|id| (module, id)))
+}
+
+/// A data file replaced the modules `replaced`: every link gets its thing again. Theirs: as `told` ((module, createdAt) →
+/// its `links`), else by name (`None`: a file from before `links`, see `guess`); the others': as they were.
+pub fn imported(conn: &Connection, before: &Before, replaced: &[&str], told: Option<&HashMap<(&'static str, String), Vec<LinkRecord>>>) -> Result<(), String> {
+    conn.execute("DELETE FROM links", []).map_err(err)?;
+    let names = Names::load(conn)?;
+    for (from, text, edited) in sources(conn)? {
+        let stamp = created(conn, from)?;
+        if !replaced.contains(&from.0) {
+            for t in targets_of(from, &text) {
+                if let Some(to) = before.0.get(&(from.0, stamp.clone(), key_of(&t))) {
+                    let to = to.as_deref().map(|s| at(conn, &t, s)).transpose()?.flatten();
+                    put(conn, from, &key_of(&t), to)?;
+                }
+            }
+            continue;
+        }
+        let Some(told) = told else {
+            guess(conn, &names, from, &text, &edited)?;
+            continue;
+        };
+        let said = told.get(&(from.0, stamp)).map(Vec::as_slice).unwrap_or_default();
+        for t in targets_of(from, &text) {
+            match said.iter().find(|l| key_of(&l.target) == key_of(&t)) {
+                Some(LinkRecord { to: None, .. }) => put(conn, from, &key_of(&t), None)?,
+                // (its module isn't here yet, only this one was taken in: by name)
+                Some(LinkRecord { to: Some(s), .. }) => {
+                    if let Some(to) = at(conn, &t, s)? {
+                        put(conn, from, &key_of(&t), Some(to))?;
+                    }
+                }
+                None => {
+                    if let Some(x) = names.resolve(&t) {
+                        put(conn, from, &key_of(&t), Some((x.module, x.id)))?;
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 // ---------- 柚子链接 (backlinks) ----------
@@ -299,7 +595,7 @@ impl Index {
         let mut add = |from: Backlink, sort: String, text: &str, markdown: bool| {
             let mut seen = HashSet::new();
             for f in found_in(text, markdown) {
-                let Some(t) = names.resolve(&f.target) else { continue };
+                let Some(t) = names.linked((from.module, from.id), &f.target) else { continue };
                 if (t.module, t.id) == (from.module, from.id) || !seen.insert((t.module, t.id)) {
                     continue;
                 }
@@ -388,49 +684,40 @@ pub fn suggest(conn: &Connection, q: &str, hidden: &[String], except: Option<(&s
 
 // ---------- renaming a work ----------
 
-/// After a book / film / game named `old` became `new`: the links to it in notes and readable articles are rewritten
-/// (unless something else of that module still has the old name — the links name that one now).
-pub fn follow_rename(conn: &Connection, module: &str, old: &str, new: &str) -> Result<usize, String> {
-    if old.trim().eq_ignore_ascii_case(new.trim()) && old.trim() == new.trim() {
+/// After the book / film / game `id` named `old` became `new`: the links to it in notes and readable articles are
+/// rewritten (those of another one with the same name stay).
+pub fn follow_rename(conn: &Connection, module: &'static str, id: i64, old: &str, new: &str) -> Result<usize, String> {
+    let (old, new) = (old.trim(), new.trim());
+    if old == new {
         return Ok(0);
     }
-    let table = match module {
-        "books" | "films" | "games" => module,
-        _ => return Ok(0),
-    };
-    let still: i64 = conn.query_row(&format!("SELECT count(*) FROM {table} WHERE lower(trim(title)) = lower(trim(?1))"), [old], |r| r.get(0)).map_err(err)?;
-    if still > 0 {
-        return Ok(0);
-    }
-    let rewrite = |text: &str, markdown: bool| -> Option<String> {
-        let mut out = text.to_string();
-        let mut changed = false;
-        for f in found_in(text, markdown).into_iter().rev() {
-            let (m, name) = target_of(&f.target);
-            if m == module && name.to_lowercase() == old.trim().to_lowercase() {
-                out.replace_range(f.span.0..f.span.1, &written(module, new.trim()));
-                changed = true;
-            }
-        }
-        changed.then_some(out)
-    };
-    let pattern = format!("%[[{}/%", label(module));
+    let names = Names::load(conn)?; // (it has its new name already)
     let mut n = 0;
-    let mut st = conn.prepare("SELECT id, content FROM notes WHERE content LIKE ?1").map_err(err)?;
-    let rows: Vec<(i64, String)> = st.query_map([&pattern], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
-    for (id, content) in rows {
-        if let Some(next) = rewrite(&content, false) {
-            notes::rewrite(conn, id, &next)?;
-            n += 1;
+    for (from, text, _) in sources(conn)? {
+        let its = |target: &str| match names.bound.get(&(from, key_of(target))) {
+            Some(to) => *to == Some((module, id)),
+            // by name only: the old one's, when nothing else has it now
+            None => target_of(target).0 == module && key_of(&target_of(target).1) == key_of(old) && names.resolve(target).is_none(),
+        };
+        let mut out = text.clone();
+        let mut moved = HashSet::new();
+        for f in found_in(&text, from.0 == "articles").into_iter().rev().filter(|f| its(&f.target)) {
+            out.replace_range(f.span.0..f.span.1, &written(module, new));
+            moved.insert(key_of(&f.target));
         }
-    }
-    let mut st = conn.prepare("SELECT id, content FROM articles WHERE sealed IS NULL AND content LIKE ?1").map_err(err)?;
-    let rows: Vec<(i64, String)> = st.query_map([&pattern], |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?.collect::<Result<_, _>>().map_err(err)?;
-    for (id, content) in rows {
-        if let Some(next) = rewrite(&content, true) {
-            articles::rewrite(conn, id, &next)?;
-            n += 1;
+        if moved.is_empty() {
+            continue;
         }
+        // its new target first: saving the text then finds it written down
+        let key = key_of(&format!("{}/{new}", label(module)));
+        if moved.contains(&key) || !names.bound.contains_key(&(from, key.clone())) {
+            put(conn, from, &key, Some((module, id)))?;
+        }
+        match from.0 {
+            "notes" => notes::rewrite(conn, from.1, &out)?,
+            _ => articles::rewrite(conn, from.1, &out)?,
+        }
+        n += 1;
     }
     Ok(n)
 }
@@ -439,7 +726,7 @@ pub fn follow_rename(conn: &Connection, module: &str, old: &str, new: &str) -> R
 
 /// An article's text with each `![[念念不忘/…]]` line made a quote of that note (its text, then its time), for the
 /// Markdown, PDF and Word exports. A note that's gone stays as written.
-pub fn quote_embeds(conn: &Connection, text: &str) -> Result<String, String> {
+pub fn quote_embeds(conn: &Connection, article: i64, text: &str) -> Result<String, String> {
     let found: Vec<Found> = found_in(text, true).into_iter().filter(|f| f.embed && target_of(&f.target).0 == "notes").collect();
     if found.is_empty() {
         return Ok(text.to_string());
@@ -447,7 +734,7 @@ pub fn quote_embeds(conn: &Connection, text: &str) -> Result<String, String> {
     let names = Names::load(conn)?;
     let mut out = text.to_string();
     for f in found.into_iter().rev() {
-        let Some(t) = names.resolve(&f.target) else { continue };
+        let Some(t) = names.linked(("articles", article), &f.target) else { continue };
         // the whole `![[…]]`, alone on its line
         let (a, b) = (f.span.0 - 3, shut(&text[f.span.0..]).map(|j| f.span.0 + j + 2).unwrap_or(f.span.1));
         let line_start = text[..a].rfind('\n').map_or(0, |i| i + 1);
@@ -471,8 +758,8 @@ use tauri::State;
 // `async`: asked at every save and at every letter after `[[`, each reading all notes and articles — not on the main
 // thread (articles.rs).
 #[tauri::command]
-pub async fn links_lookup(state: State<'_, AppState>, targets: Vec<String>) -> Result<Vec<Option<Thing>>, String> {
-    state.with_db(|c| lookup(c, &targets))
+pub async fn links_lookup(state: State<'_, AppState>, asks: Vec<Ask>) -> Result<Vec<Option<Thing>>, String> {
+    state.with_db(|c| lookup(c, &asks))
 }
 
 #[tauri::command]
@@ -567,7 +854,7 @@ mod tests {
 
         // the export quotes a set-in note
         let text = articles::get(&c, a, None).unwrap().content;
-        let q = quote_embeds(&c, &text).unwrap();
+        let q = quote_embeds(&c, a, &text).unwrap();
         assert!(q.contains("> 地铁上读 [[摸鱼读读/夜航西飞]]") && q.contains("> —— 念念不忘 · "), "{q}");
     }
 
@@ -580,10 +867,15 @@ mod tests {
         games::update(&c, g.id, serde_json::from_value(json!({"title": "Journey"})).unwrap()).unwrap();
         assert_eq!(notes::get(&c, n.id).unwrap().content, "玩 [[玩物有志/Journey]] 和 [[玩物有志/Journey|那段]]");
         assert_eq!(articles::get(&c, a, None).unwrap().content, "# 冬天\n\n![[玩物有志/Journey]] 和 `[[玩物有志/风之旅人]]`");
-        // another one still has the old name: the links are its now
+        // another of the same name: only the links to the one renamed follow
         let g2 = games::create(&c, serde_json::from_value(json!({"title": "Journey"})).unwrap()).unwrap();
         games::update(&c, g2.id, serde_json::from_value(json!({"title": "Journey 2"})).unwrap()).unwrap();
         assert!(notes::get(&c, n.id).unwrap().content.contains("[[玩物有志/Journey]]"));
+        let g3 = games::create(&c, serde_json::from_value(json!({"title": "Journey"})).unwrap()).unwrap();
+        games::update(&c, g.id, serde_json::from_value(json!({"title": "风之旅人"})).unwrap()).unwrap();
+        assert_eq!(notes::get(&c, n.id).unwrap().content, "玩 [[玩物有志/风之旅人]] 和 [[玩物有志/风之旅人|那段]]");
+        assert_eq!(to(&c, ("notes", n.id), "玩物有志/风之旅人"), Some(("games", g.id)));
+        assert!(backlinks(&c, "games", g3.id).unwrap().is_empty());
         // books and films as games
         let b = books::create(&c, serde_json::from_value(json!({"title": "三体"})).unwrap()).unwrap();
         let f = films::create(&c, serde_json::from_value(json!({"title": "三体"})).unwrap()).unwrap();
@@ -606,5 +898,211 @@ mod tests {
         // the minute alone: the first one written
         let minute = &ta[..ta.len() - 3];
         assert_eq!(names.resolve(minute).map(|t| t.id), Some(a.id));
+    }
+
+    /// What a link in a saved text is to.
+    fn to(c: &Connection, from: (&str, i64), target: &str) -> Option<(&'static str, i64)> {
+        lookup(c, &[Ask { target: target.into(), from: Some((from.0.into(), from.1)) }]).unwrap().remove(0).map(|t| (t.module, t.id))
+    }
+    fn edit(c: &Connection, id: i64, text: &str) {
+        notes::update(c, id, serde_json::from_value(json!({"content": text})).unwrap()).unwrap();
+    }
+    fn write(c: &Connection, id: i64, text: &str) {
+        articles::update(c, id, serde_json::from_value(json!({"content": text})).unwrap(), None).unwrap();
+    }
+    fn rows(c: &Connection) -> i64 {
+        c.query_row("SELECT count(*) FROM links", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_new_one_of_the_same_name_takes_no_links_over() {
+        let c = memory_db();
+        let old = article(&c, "# 测试");
+        let n = note(&c, "[[测试|那篇]] 和 [[测试#一]]");
+        let a = article(&c, "# 别的\n\n[[测试]]");
+        assert_eq!(backlinks(&c, "articles", old).unwrap().len(), 2);
+        // in the trash: gone, whatever comes; back from it: its own again
+        articles::trash(&c, old).unwrap();
+        let new = article(&c, "# 测试");
+        for from in [("notes", n.id), ("articles", a)] {
+            assert_eq!(to(&c, from, "测试"), None);
+        }
+        assert!(backlinks(&c, "articles", new).unwrap().is_empty());
+        articles::restore(&c, old).unwrap();
+        assert_eq!(to(&c, ("notes", n.id), "测试#一"), Some(("articles", old)));
+        assert_eq!(backlinks(&c, "articles", old).unwrap().len(), 2);
+        assert!(backlinks(&c, "articles", new).unwrap().is_empty());
+        // called something else: gone; its name again: back
+        write(&c, old, "# 旧的");
+        assert_eq!(to(&c, ("articles", a), "测试"), None);
+        write(&c, old, "# 测试");
+        assert_eq!(to(&c, ("articles", a), "测试"), Some(("articles", old)));
+        // deleted for good, and the text of what links to it saved again
+        articles::trash(&c, old).unwrap();
+        articles::delete(&c, old).unwrap();
+        edit(&c, n.id, "[[测试|那篇]] 和 [[测试#一]]。");
+        write(&c, a, "# 别的\n\n还是 [[测试]]");
+        assert_eq!((to(&c, ("notes", n.id), "测试"), to(&c, ("articles", a), "测试")), (None, None));
+        // ids are used again (SQLite gives the last one's to the next)
+        articles::trash(&c, new).unwrap();
+        articles::delete(&c, new).unwrap();
+        let third = article(&c, "# 测试");
+        assert!(backlinks(&c, "articles", third).unwrap().is_empty());
+        // taken out, saved, written again: the one there now
+        write(&c, a, "# 别的");
+        write(&c, a, "# 别的\n\n[[测试]]");
+        assert_eq!(to(&c, ("articles", a), "测试"), Some(("articles", third)));
+        // or picked from the list
+        notes::update(&c, n.id, serde_json::from_value(json!({"content": "[[测试|那篇]] 和 [[测试#一]]。", "picked": [{"target": "测试", "module": "articles", "id": third}]})).unwrap()).unwrap();
+        assert_eq!((to(&c, ("notes", n.id), "测试"), to(&c, ("notes", n.id), "测试#一")), (Some(("articles", third)), None));
+        // nothing of a deleted note stays
+        let before = rows(&c);
+        notes::delete(&c, n.id).unwrap();
+        assert_eq!(rows(&c), before - 2);
+    }
+
+    #[test]
+    fn works_and_notes_that_go_take_their_links_with_them() {
+        let c = memory_db();
+        for module in ["books", "films", "games"] {
+            let add = || match module {
+                "books" => books::create(&c, serde_json::from_value(json!({"title": "同名"})).unwrap()).unwrap().id,
+                "films" => films::create(&c, serde_json::from_value(json!({"title": "同名"})).unwrap()).unwrap().id,
+                _ => games::create(&c, serde_json::from_value(json!({"title": "同名"})).unwrap()).unwrap().id,
+            };
+            let target = written(module, "同名");
+            let early = note(&c, &format!("先写 [[{target}]]")); // nothing has the name yet
+            let id = add();
+            let n = note(&c, &format!("[[{target}]]"));
+            assert_eq!(to(&c, ("notes", early.id), &target), Some((known(module).unwrap(), id)));
+            match module {
+                "books" => books::delete(&c, id),
+                "films" => films::delete(&c, id),
+                _ => games::delete(&c, id),
+            }
+            .unwrap();
+            let again = add();
+            assert_eq!((to(&c, ("notes", n.id), &target), to(&c, ("notes", early.id), &target)), (None, None), "{module}");
+            assert!(backlinks(&c, module, again).unwrap().is_empty());
+        }
+        // a note, written in the same minute as another
+        let (x, y) = (note(&c, "甲"), note(&c, "乙"));
+        c.execute("UPDATE notes SET created_at = '2026-11-02T13:14:05.000Z' WHERE id = ?1", [x.id]).unwrap();
+        c.execute("UPDATE notes SET created_at = '2026-11-02T13:15:05.000Z' WHERE id = ?1", [y.id]).unwrap();
+        let target = Names::load(&c).unwrap().of("notes", x.id).unwrap().target.clone();
+        let a = article(&c, &format!("# 放\n\n![[{target}]]"));
+        notes::delete(&c, x.id).unwrap();
+        c.execute("UPDATE notes SET created_at = '2026-11-02T13:14:09.000Z' WHERE id = ?1", [y.id]).unwrap();
+        assert_eq!(to(&c, ("articles", a), &target), None);
+        assert!(quote_embeds(&c, a, &articles::get(&c, a, None).unwrap().content).unwrap().contains("![[念念不忘/"));
+    }
+
+    #[test]
+    fn undo_brings_the_links_back() {
+        use crate::undo::{record, redo, undo, History};
+        let c = memory_db();
+        let old = article(&c, "# 测试");
+        let n = note(&c, "[[测试]]");
+        let mut h = History::default();
+        let mut step = |f: &dyn Fn(&Connection) -> Result<(), String>| {
+            let (_, set) = record(&c, |c| f(c)).unwrap();
+            h.push(crate::backup::Store::Pomelo, "", set.unwrap());
+        };
+        step(&|c| articles::trash(c, old));
+        step(&|c| articles::delete(c, old));
+        step(&|c| articles::create(c, serde_json::from_value(json!({"content": "# 测试"})).unwrap()).map(|_| ()));
+        assert_eq!(to(&c, ("notes", n.id), "测试"), None);
+        for _ in 0..3 {
+            undo(&c, &mut h).unwrap();
+        }
+        assert_eq!(to(&c, ("notes", n.id), "测试"), Some(("articles", old)));
+        for _ in 0..3 {
+            redo(&c, &mut h).unwrap();
+        }
+        assert_eq!(to(&c, ("notes", n.id), "测试"), None);
+    }
+
+    #[test]
+    fn links_from_before_the_table() {
+        let mut c = Connection::open_in_memory().unwrap();
+        c.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+        crate::db::migrate_with(&mut c, &crate::db::MIGRATIONS[..43], None).unwrap();
+        c.execute_batch(
+            "INSERT INTO notes (id, content, created_at, updated_at) VALUES
+               (1, '[[测试|一]] [[常在]]', '2026-11-02T01:00:00.000Z', '2026-11-21T01:00:00.000Z'),
+               (2, '[[测试]] [[没有过]]', '2026-12-31T09:00:00.000Z', '2026-12-31T09:00:00.000Z');
+             INSERT INTO articles (id, title, content, created_at, updated_at) VALUES
+               (5, '常在', '# 常在', '2026-10-01T00:00:00.000Z', '2026-12-30T00:00:00.000Z'),
+               (6, '测试', '# 测试', '2026-12-31T08:32:30.000Z', '2026-12-31T08:32:30.000Z');",
+        )
+        .unwrap();
+        crate::db::migrate_with(&mut c, crate::db::MIGRATIONS, None).unwrap();
+        assert_eq!(to(&c, ("notes", 1), "测试"), None); // written before the one that has the name now
+        assert_eq!(to(&c, ("notes", 1), "常在"), Some(("articles", 5)));
+        assert_eq!(to(&c, ("notes", 2), "测试"), Some(("articles", 6)));
+        assert_eq!(backlinks(&c, "articles", 6).unwrap().iter().map(|b| b.id).collect::<Vec<_>>(), [2]);
+        assert_eq!(notes::get(&c, 1).unwrap().content, "[[测试|一]] [[常在]]");
+    }
+
+    #[test]
+    fn a_locked_article_keeps_none() {
+        let c = memory_db();
+        let key = crate::modules::vault::test_key();
+        let old = article(&c, "# 测试");
+        let a = article(&c, "# 锁\n\n[[测试]]");
+        articles::set_locked(&c, a, true, &key).unwrap();
+        assert_eq!(rows(&c), 0);
+        articles::set_locked(&c, a, false, &key).unwrap();
+        assert_eq!((rows(&c), to(&c, ("articles", a), "测试")), (1, Some(("articles", old))));
+    }
+
+    #[test]
+    fn data_files_say_the_links_their_names_dont() {
+        let mut c = memory_db();
+        let old = article(&c, "# 测试");
+        let n = note(&c, "[[测试]] [[摸鱼读读/三体]] [[常在]]");
+        let stay = article(&c, "# 常在");
+        edit(&c, n.id, "[[测试]] [[摸鱼读读/三体]] [[常在]] ");
+        books::create(&c, serde_json::from_value(json!({"title": "三体"})).unwrap()).unwrap();
+        let second = books::create(&c, serde_json::from_value(json!({"title": "三体"})).unwrap()).unwrap().id;
+        for (i, t) in ["2026-01-01", "2026-01-02"].iter().enumerate() {
+            c.execute("UPDATE books SET created_at = ?1 || 'T00:00:00.000Z' WHERE id = ?2", params![t, second - 1 + i as i64]).unwrap();
+        }
+        notes::update(&c, n.id, serde_json::from_value(json!({"content": "[[测试]] [[摸鱼读读/三体]] [[常在]]", "picked": [{"target": "摸鱼读读/三体", "module": "books", "id": second}]})).unwrap()).unwrap();
+        articles::trash(&c, old).unwrap();
+        articles::delete(&c, old).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(3));
+        article(&c, "# 测试");
+        let want = |c: &Connection| {
+            let id: i64 = c.query_row("SELECT id FROM notes", [], |r| r.get(0)).unwrap();
+            let created = |t: Option<Ref>| t.map(|t| created(c, t).unwrap());
+            ["测试", "摸鱼读读/三体", "常在"].map(|t| created(to(c, ("notes", id), t)))
+        };
+        let had = want(&c);
+        assert_eq!((had[0].clone(), had[1].as_deref()), (None, Some("2026-01-02T00:00:00.000Z")));
+        assert_eq!(had[2], Some(created(&c, ("articles", stay)).unwrap()));
+        let (text, _) = crate::transfer::export(&mut c).unwrap();
+        let file: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(file["modules"]["notes"]["notes"][0]["links"], json!([{"target": "测试"}, {"target": "摸鱼读读/三体", "to": "2026-01-02T00:00:00.000Z"}]));
+        // all of it, somewhere else
+        let dir = crate::db::tests::temp_dir("links-transfer");
+        let mut d = memory_db();
+        crate::transfer::apply(&mut d, &text, true, &dir).unwrap();
+        assert_eq!(want(&d), had);
+        assert_eq!(crate::transfer::export(&mut d).unwrap().0.replace(char::is_whitespace, "").len(), text.replace(char::is_whitespace, "").len());
+        // only one module of it: the links of what stays are to the same things
+        for keep in ["books", "articles", "notes"] {
+            let mut one = file.clone();
+            let whole = one["modules"].as_object().unwrap().clone();
+            one["modules"] = json!({ keep: whole[keep] });
+            crate::transfer::apply(&mut d, &one.to_string(), true, &dir).unwrap();
+            assert_eq!(want(&d), had, "{keep}");
+        }
+        // a file from before: by name, but for what came after the text
+        let mut v50 = file.clone();
+        v50["formatVersion"] = json!(50);
+        v50["modules"]["notes"]["notes"][0].as_object_mut().unwrap().remove("links");
+        crate::transfer::apply(&mut d, &v50.to_string(), true, &dir).unwrap();
+        assert_eq!(want(&d)[0], None);
     }
 }

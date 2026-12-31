@@ -660,7 +660,6 @@ pub fn run() {
             modules::notes::notes_list,
             modules::articles::articles_list,
             modules::articles::articles_overview,
-            modules::articles::articles_titles,
             modules::articles::article_get,
             modules::articles::article_update,
             modules::articles::article_trash,

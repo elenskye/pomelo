@@ -115,6 +115,7 @@ export const noteHandlers: Record<string, (a: Args) => unknown> = {
     const n: NRow = { id: newId(), content: nClean(p.content), pinned: !!p.pinned, refs: [...new Set(p.refs ?? [])], createdAt: now(), updatedAt: now() };
     nt.notes.push(n);
     aSet("note", n.id, p.attachments);
+    links().pick(n.id, (a.patch as Args).picked as never);
     return nOut(n);
   }),
   note_update: undoable("修改笔记", (a) => {
@@ -122,6 +123,7 @@ export const noteHandlers: Record<string, (a: Args) => unknown> = {
     if (!n) throw "找不到这条笔记，可能已经被删除了";
     const p = a.patch as { content?: string; pinned?: boolean; refs?: number[]; attachments?: number[] };
     if (p.content !== undefined) Object.assign(n, { content: nClean(p.content), updatedAt: now() });
+    links().pick(n.id, (a.patch as Args).picked as never);
     aSet("note", n.id, p.attachments);
     if (p.refs) {
       if (p.refs.includes(n.id)) throw "笔记不能引用它自己";

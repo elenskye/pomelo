@@ -1133,7 +1133,7 @@ async function notesLive(check: Check) {
   try {
     // every letter drawn, clicked on its left half: that letter's place in the text
     const text = "甲 **粗的** ==亮== ++线++ **==又粗又亮==** #标签/子 https://example.com/x 完\n\n- 列表 **项** 尾\n  - 里面一层，写得长一点，长到这一行放不下，折到下一行去\n12. 编号\n  缩进 :pm-star: 图标\n**一行都粗**";
-    flushSync(() => root.render(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(NoteBody, { content: text }))));
+    flushSync(() => root.render(createElement(QueryClientProvider, { client: new QueryClient() }, createElement(NoteBody, { id: 0, content: text }))));
     await frame();
     const body = host.querySelector<HTMLElement>("[data-note-body]")!;
     const lines = [...body.querySelectorAll<HTMLElement>(".lv-ln")];

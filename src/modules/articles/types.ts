@@ -34,7 +34,6 @@ export type EditorProps = {
   onCreated: (a: Article) => void;
   /** A save landed: the article as it is now. */
   onSaved: (a: Article) => void;
-  onOpenTitle: (title: string) => void;
   onOpenTag: (tag: string) => void;
   readOnly?: boolean;
   /** Header row over the text (the article's ⋯, 专心写). */

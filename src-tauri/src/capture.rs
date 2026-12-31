@@ -21,6 +21,7 @@
 //!   made and edited here too; the page tells the main window (`capture-saved`).
 
 use crate::modules::common::{err, Tx};
+use crate::modules::links::Pick;
 use crate::modules::{attachments, notes, todo};
 use crate::youzi::talk;
 use crate::{settings, AppState};
@@ -120,10 +121,10 @@ fn clear(conn: &Connection, f: impl FnOnce(&mut Draft)) -> Result<(), String> {
 }
 
 /// The note with the draft's attachments; the draft empties in the same transaction (or nothing changes).
-pub fn save_note(conn: &Connection, content: &str) -> Result<notes::Note, String> {
+pub fn save_note(conn: &Connection, content: &str, picked: Vec<Pick>) -> Result<notes::Note, String> {
     let tx = Tx::begin(conn)?;
     let files = draft_files(&tx)?;
-    let note = notes::create(&tx, notes::NotePatch { content: Some(content.into()), attachments: Some(files), ..Default::default() })?;
+    let note = notes::create(&tx, notes::NotePatch { content: Some(content.into()), attachments: Some(files), picked, ..Default::default() })?;
     settings::set(&tx, FILES, &json!([]))?;
     clear(&tx, |d| d.note.clear())?;
     tx.commit()?;
@@ -348,8 +349,8 @@ pub fn capture_pin(state: State<AppState>, on: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn capture_note(app: AppHandle, state: State<AppState>, content: String) -> Result<(), String> {
-    state.with_undo("添加笔记", |c| save_note(c, &content))?;
+pub fn capture_note(app: AppHandle, state: State<AppState>, content: String, picked: Vec<Pick>) -> Result<(), String> {
+    state.with_undo("添加笔记", |c| save_note(c, &content, picked))?;
     let _ = app.emit_to("main", "capture-saved", ());
     Ok(())
 }
@@ -468,7 +469,7 @@ mod tests {
         let shot = attachments::store(&c, &attachments::folder_of(&dir), "截图.png", b"png bytes").unwrap();
         settings::set(&c, DRAFT, &json!(Draft { tab: "note".into(), note: "想到 #灵感".into(), todo: "买牛奶".into(), ..Default::default() })).unwrap();
         assert_eq!(set_files(&c, &[shot.id, shot.id]).unwrap().len(), 1);
-        let n = save_note(&c, "想到 #灵感").unwrap();
+        let n = save_note(&c, "想到 #灵感", vec![]).unwrap();
         assert_eq!((n.tags.clone(), n.attachments.len()), (vec!["灵感".to_string()], 1));
         let d = draft(&c).unwrap();
         assert_eq!((d.note.as_str(), d.todo.as_str(), d.tab.as_str()), ("", "买牛奶", "note"));
@@ -486,8 +487,8 @@ mod tests {
     fn a_failed_note_keeps_the_draft() {
         let c = memory_db();
         settings::set(&c, DRAFT, &json!(Draft { note: "keep".into(), ..Default::default() })).unwrap();
-        assert!(save_note(&c, " \n ").is_err());
-        assert!(save_note(&c, &"x".repeat(notes::MAX_CHARS + 1)).is_err());
+        assert!(save_note(&c, " \n ", vec![]).is_err());
+        assert!(save_note(&c, &"x".repeat(notes::MAX_CHARS + 1), vec![]).is_err());
         assert_eq!(draft(&c).unwrap().note, "keep");
         assert_eq!(notes::count(&c).unwrap(), 0);
         assert!(set_files(&c, &[999]).is_err());
@@ -541,7 +542,7 @@ mod tests {
     fn saving_is_one_undo_step_that_leaves_the_draft_alone() {
         let c = memory_db();
         let mut h = crate::undo::History::default();
-        crate::undo::tests::step(&c, &mut h, "添加笔记", |c| save_note(c, "第一条").map(|_| ()));
+        crate::undo::tests::step(&c, &mut h, "添加笔记", |c| save_note(c, "第一条", vec![]).map(|_| ()));
         settings::set(&c, DRAFT, &json!(Draft { note: "下一条".into(), ..Default::default() })).unwrap();
         crate::undo::undo(&c, &mut h).unwrap();
         assert_eq!(notes::count(&c).unwrap(), 0);
